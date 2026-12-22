@@ -147,6 +147,18 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   writeRaw(bak.bytes, recordOffset(slot) + def.offset, def.kind, raw);
 }
 
+/** Moves the memory in physical `slot` to display position `pos` (0 = first). Only the order table changes. */
+export function moveInOrder(bak: Bak, slot: number, pos: number): void {
+  assertSlot(bak, slot);
+  if (!Number.isInteger(pos) || pos < 0 || pos >= bak.recordCount) {
+    throw new Error(`Position ${pos} out of range (0..${bak.recordCount - 1})`);
+  }
+  const order = bak.order.filter((s) => s !== slot);
+  order.splice(pos, 0, slot);
+  bak.order = order;
+  for (let i = 0; i < order.length; i++) bak.bytes[ORDER_OFFSET + 2 + i] = order[i]!;
+}
+
 export interface ByteDiff { offset: number; a: number; b: number }
 
 export function diffBytes(a: Uint8Array, b: Uint8Array): ByteDiff[] {

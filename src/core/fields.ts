@@ -54,3 +54,15 @@ export const FIELDS: readonly FieldDef[] = [
 ];
 
 export const FIELD_BY_KEY: ReadonlyMap<string, FieldDef> = new Map(FIELDS.map((f) => [f.key, f]));
+
+// Friendly text accepted for a few numeric fields (CLI and CSV). Numbers are always accepted too.
+const CHARGE_MODE_NAMES: Readonly<Record<string, number>> = { slow: 0, normal: 1, fast: 2, user: 3 };
+
+/** Parses user text for a field: a number, or a name such as "fast" or "always". Returns NaN if not understood. */
+export function parseFieldInput(def: FieldDef, text: string): number {
+  const t = text.trim().toLowerCase();
+  if (def.key === 'charge_mode' && t in CHARGE_MODE_NAMES) return CHARGE_MODE_NAMES[t]!;
+  if (def.key === 'balance_start_V' && t === 'always') return 1.1;
+  if (t === '') return NaN;
+  return Number(t);
+}

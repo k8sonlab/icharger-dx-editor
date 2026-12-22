@@ -162,3 +162,22 @@ test('real backup: csv round trip is byte-identical', { skip: !existsSync(real) 
   same(bak.bytes, orig);
   assert.ok(bak.recordCount >= 1);
 });
+
+test('moveInOrder changes only the order table', async () => {
+  const { moveInOrder } = await import('../src/core/bak.ts');
+  const bak = parseBak(syntheticBak());
+  const before = Uint8Array.from(bak.bytes);
+  moveInOrder(bak, 2, 0); // order [1,0,2] -> [2,1,0]
+  assert.deepEqual(bak.order, [2, 1, 0]);
+  const changed = Array.from(bak.bytes, (v, i) => (v !== before[i] ? i : -1)).filter((i) => i >= 0);
+  assert.ok(changed.every((i) => i >= 0xa00 && i < 0xa00 + 2 + 3));
+  assert.throws(() => moveInOrder(bak, 5, 0), /out of range/);
+});
+
+test('parseFieldInput accepts names', async () => {
+  const { parseFieldInput } = await import('../src/core/fields.ts');
+  assert.equal(parseFieldInput(FIELD_BY_KEY.get('charge_mode')!, 'Fast'), 2);
+  assert.equal(parseFieldInput(FIELD_BY_KEY.get('balance_start_V')!, 'always'), 1.1);
+  assert.equal(parseFieldInput(FIELD_BY_KEY.get('cells')!, '4'), 4);
+  assert.ok(Number.isNaN(parseFieldInput(FIELD_BY_KEY.get('cells')!, 'x')));
+});

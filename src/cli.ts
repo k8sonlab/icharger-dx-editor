@@ -4,6 +4,8 @@
 //   node src/cli.ts show   <in.bak>
 //   node src/cli.ts export <in.bak> <out.csv>
 //   node src/cli.ts import <in.bak> <edits.csv> <out.bak> [--force]
+//   node src/cli.ts set    <in.bak> <out.bak> <slot> key=value [key=value ...] [--force]
+//   node src/cli.ts move   <in.bak> <out.bak> <slot> <position> [--force]
 //   node src/cli.ts diff   <a.bak> <b.bak>
 //
 // Safety: never writes over the input file; refuses to overwrite any existing output
@@ -11,8 +13,8 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describeOffset, diffBytes, listRecords, parseBak, getField } from './core/bak.ts';
-import { FIELDS } from './core/fields.ts';
+import { describeOffset, diffBytes, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
+import { FIELDS, FIELD_BY_KEY, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
 
 function load(path: string) {
@@ -61,6 +63,45 @@ function main(argv: string[]): void {
       console.log(`wrote ${out}. Check values on the charger before using a battery.`);
       break;
     }
+    case 'set': {
+      const [inp, out, slotText, ...pairs] = rest;
+      if (!inp || !out || slotText === undefined || pairs.length === 0) usage();
+      const slot = Number(slotText);
+      const bak = load(inp);
+      for (const pair of pairs) {
+        const eq = pair.indexOf('=');
+        if (eq < 1) throw new Error(`Expected key=value, got "${pair}"`);
+        const key = pair.slice(0, eq);
+        const text = pair.slice(eq + 1);
+        if (key === 'name') {
+          const have = getDisplayName(bak, slot).name;
+          setName(bak, slot, text);
+          console.log(`slot ${slot} name: ${have} -> ${text}`);
+          continue;
+        }
+        const def = FIELD_BY_KEY.get(key);
+        if (!def) throw new Error(`Unknown field "${key}". Fields: name, ${FIELDS.map((f) => f.key).join(', ')}`);
+        const value = parseFieldInput(def, text);
+        if (Number.isNaN(value)) throw new Error(`${key}: "${text}" is not understood`);
+        const have = getField(bak, slot, def);
+        setField(bak, slot, key, value);
+        console.log(`slot ${slot} ${key}: ${have.toFixed(def.decimals)} -> ${getField(bak, slot, def).toFixed(def.decimals)}`);
+      }
+      safeWrite(out, bak.bytes, [inp], force);
+      console.log(`wrote ${out}. Check values on the charger before using a battery.`);
+      break;
+    }
+    case 'move': {
+      const [inp, out, slotText, posText] = rest;
+      if (!inp || !out || slotText === undefined || posText === undefined) usage();
+      const bak = load(inp);
+      const before = [...bak.order];
+      moveInOrder(bak, Number(slotText), Number(posText));
+      console.log(`display order: [${before.join(', ')}] -> [${bak.order.join(', ')}]`);
+      safeWrite(out, bak.bytes, [inp], force);
+      console.log(`wrote ${out}. Only the order table changed.`);
+      break;
+    }
     case 'diff': {
       const [a, b] = rest;
       if (!a || !b) usage();
@@ -81,7 +122,7 @@ function main(argv: string[]): void {
 }
 
 function usage(): never {
-  console.error('usage: show <in.bak> | export <in.bak> <out.csv> | import <in.bak> <edits.csv> <out.bak> [--force] | diff <a.bak> <b.bak>');
+  console.error('usage: show <in.bak> | export <in.bak> <out.csv> | import <in.bak> <edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | diff <a.bak> <b.bak>');
   process.exit(2);
 }
 

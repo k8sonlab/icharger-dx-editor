@@ -15,6 +15,14 @@ node src/cli.ts export private/DX8_SAVE1.bak memories.csv
 node src/cli.ts import private/DX8_SAVE1.bak memories.csv private/edited.bak
 node src/cli.ts diff   private/DX8_SAVE1.bak private/edited.bak
 ```
+
+Quick edits without a CSV (writes a new file, never the input):
+```
+node src/cli.ts set  private/DX8_SAVE1.bak private/edited.bak 13 charge_current_A=8.8 charge_mode=fast name=MyPack
+node src/cli.ts move private/DX8_SAVE1.bak private/moved.bak 13 0   # show memory 13 first in the display order
+```
+`set` takes any field key from `docs/fields.csv` plus `name`. Charge mode accepts slow/normal/fast/user and balance start accepts `always`.
+`move` changes only the order table; the effect on the charger is still to be confirmed.
 - Import never writes over its inputs and refuses to overwrite an existing file without `--force`.
 - Only cells you actually changed are applied; every other byte is copied through untouched.
 - Values are range-checked. Low-confidence fields are read-only.
