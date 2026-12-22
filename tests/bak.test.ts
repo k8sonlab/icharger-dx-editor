@@ -60,7 +60,10 @@ test('range checks and read-only fields are enforced', () => {
   assert.throws(() => setField(bak, 0, 'charge_current_A', 50), /outside allowed range/);
   assert.throws(() => setField(bak, 0, 'full_charge_mV', 9000), /outside allowed range/);
   assert.throws(() => setField(bak, 0, 'charge_end_pct', 60), /outside allowed range/);
-  assert.throws(() => setField(bak, 0, 'discharge_end_pct', 20), /read-only/);
+  setField(bak, 0, 'discharge_end_pct', 30);
+  assert.equal(bak.bytes[0x1200 + 0x68], 30); // 30 % saved 1E at +0x68
+  assert.throws(() => setField(bak, 0, 'discharge_end_pct', 101), /outside allowed range/);
+  assert.throws(() => setField(bak, 0, 'keep_charging_flag', 1), /read-only/);
   assert.throws(() => setField(bak, 5, 'capacity_mAh', 1), /out of range/);
   assert.throws(() => setField(bak, 0, 'nope', 1), /Unknown field/);
 });
@@ -80,17 +83,28 @@ test('verified settings from the 3S / 8S / options diffs', () => {
   assert.equal(getField(bak, 0, FIELD_BY_KEY.get('log_interval_s')!), 1.5);
 
   assert.equal(getField(bak, 0, FIELD_BY_KEY.get('balance_start_V')!), 0.2);
-  assert.throws(() => setField(bak, 0, 'balance_start_V', 0.1), /read-only/);
+  setField(bak, 0, 'balance_start_V', 0.5);
+  assert.equal(bak.bytes[0x1200 + 0x48], 5); // CV-0.5 V saved 05 at +0x48
+  setField(bak, 0, 'balance_start_V', 1.1);
+  assert.equal(bak.bytes[0x1200 + 0x48], 11); // Always saved 0B
+  assert.throws(() => setField(bak, 0, 'balance_start_V', 1.2), /outside allowed range/);
 });
 
 test('offsets confirmed by single-change diffs of a real DX8 backup', () => {
   const bak = parseBak(syntheticBak());
   const get = (k: string) => getField(bak, 0, FIELD_BY_KEY.get(k)!);
   assert.equal(get('charge_mode'), 1); // Normal; Slow 0, Fast 2, User 3
-  assert.throws(() => setField(bak, 0, 'charge_mode', 2), /read-only/);
-  // Safety timer lives at +0x8D, not +0x93: 60 min saved 3C at +0x8D.
-  bak.bytes[0x1200 + 0x8d] = 60;
-  assert.equal(get('charge_safety_timer_min'), 60);
+  setField(bak, 0, 'charge_mode', 2);
+  assert.equal(bak.bytes[0x1200 + 0x47], 2); // Fast
+  assert.throws(() => setField(bak, 0, 'charge_mode', 4), /outside allowed range/);
+  setField(bak, 0, 'charge_safety_timer_min', 60);
+  assert.equal(bak.bytes[0x1200 + 0x8d], 60);
+  assert.throws(() => setField(bak, 0, 'charge_cut_temp_C', 90), /outside allowed range/);
+  setField(bak, 0, 'charge_cut_temp_C', 60);
+  assert.equal(bak.bytes[0x1200 + 0x91] | (bak.bytes[0x1200 + 0x92] << 8), 600);
+  setField(bak, 0, 'cycle_count', 7);
+  assert.equal(bak.bytes[0x1200 + 0x88], 7);
+  assert.throws(() => setField(bak, 0, 'cycle_mode_flag', 1), /read-only/);
   assert.equal(FIELD_BY_KEY.get('charge_safety_timer_min')!.offset, 0x8d);
 });
 
