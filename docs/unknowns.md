@@ -21,7 +21,7 @@ Confidence: **diff** = confirmed by changing it on the charger; **default** = th
 | Discharge | Discharge current (0.05-30 A) | +0x64 | matches names |
 | Discharge | Discharge volt (LiPo 3.0-4.1 V) | +0x5C | default 3.5 V |
 | Discharge | End current (1-100 %) | +0x68 | default: built-ins hold 50. Read-only |
-| Charge safety | Max capacity (50-200 %), Cut-Temp (20-80 C), Safety timer | +0x8F, +0x91, +0x93 | default: 120 %, 45 C, off. Read-only |
+| Charge safety | Max capacity (50-200 %), Cut-Temp (20-80 C), Safety timer | +0x8F, +0x91, +0x8D | default: 120 %, 45 C, off. Read-only |
 | Discharge safety | Max capacity, Cut-Temp | +0x95, +0x97 | default: 90 %, 45 C. Read-only |
 | Charge advanced | Restore lowest voltage (0.5-2.5 V) | +0x82 | default 1.0 V (custom memory holds 0.5 V). Read-only |
 

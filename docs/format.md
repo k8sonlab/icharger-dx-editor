@@ -23,13 +23,16 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - +0x3B u16 run counter, 0-999 [medium, one diff: 0 -> 12 gave 0x0C]. Earlier guesses (cell count, nibbles, regen mode) were wrong.
 - +0x3D u8 battery type, 0 LiPo, 1 LiIo, 2 LiFe, 3 LiHV, 4 LTO, 5 NiMH, 6 NiCd, 7 NiZn, 8 Pb, 9 Power [high].
 - +0x3E u8 cell count, 0 = auto [high: 3S -> 3, 8S -> 8, Auto -> 0, manual 1-8S].
-- +0x48 u8 balance start, volts below CV in 0.1 V (2 = CV-0.2 V, the manual default) [medium, one diff].
+- +0x47 u8 charge mode: 0 Slow, 1 Normal, 2 Fast, 3 User [high, diffs]. Not Balance leaves it at 3 and sets +0x41 = 1.
+- +0x48 u8 balance start, volts below CV in 0.1 V (2 = CV-0.2 V, the manual default, 5 = CV-0.5 V, 11 = Always) [high, diffs].
+- +0x2D u8 changed 0 -> 3 together with the Balance charge end setup (End Current AND Detect Balance); meaning not yet separated.
+- Cycle and restore bytes (one combined diff, medium): +0x88 cycle count, +0x84 restore charge time (min), +0x86 restore charge current (10 mA units), +0x8C keep charging after done (flag), +0x4F cycle mode (flag, guess).
 - +0x50 / +0x52 / +0x54 u16 charge mV per cell for LiPo / LiIo / LiFe; +0x56 / +0x58 / +0x5A storage mV; +0x5C / +0x5E discharge mV. The tool exposes only the LiPo slots and only lets them be edited on LiPo memories.
 - +0x62 u16 charge current, 10 mA units; +0x64 u16 discharge current, 10 mA units.
-- +0x66 u16 charge end current % (manual 1-50, default 10) [medium].
-- +0x68 u16 discharge end current % (manual 1-100, default 50; built-in LiIo..Power hold 50) [medium].
-- +0x82 u16 charge restore lowest voltage in mV (default 1000) [medium, matches default].
-- +0x8F u16 charge max capacity % (default 120); +0x91 u16 charge cut temperature in 0.1 C (450); +0x93 u16 charge safety timer in min (0 = off) [medium, match defaults].
+- +0x66 u16 charge end current % (manual 1-50, default 10) [high, diffs].
+- +0x68 u16 discharge end current % (manual 1-100, default 50; built-in LiIo..Power hold 50) [high, diff: 50 -> 30].
+- +0x82 u16 charge restore lowest voltage in mV (default 1000) [high, diff: 1000 -> 1500].
+- +0x8F u16 charge max capacity % (default 120, diff 150); +0x91 u16 charge cut temperature in 0.1 C (450, diff 600); +0x8D u16 charge safety timer in min (0 = off) [high, diff: off -> 60 min; the earlier +0x93 guess was wrong].
 - +0x95 u16 discharge max capacity % (default 90); +0x97 u16 discharge cut temperature in 0.1 C (450) [medium, match defaults].
 - +0x9A u16: 12000 in user records, 36500 in the factory LiPo slot; meaning unknown.
 - +0xBC: constant tail `05 00 00 ff`, then 0xFF padding.

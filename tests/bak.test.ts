@@ -83,6 +83,17 @@ test('verified settings from the 3S / 8S / options diffs', () => {
   assert.throws(() => setField(bak, 0, 'balance_start_V', 0.1), /read-only/);
 });
 
+test('offsets confirmed by single-change diffs of a real DX8 backup', () => {
+  const bak = parseBak(syntheticBak());
+  const get = (k: string) => getField(bak, 0, FIELD_BY_KEY.get(k)!);
+  assert.equal(get('charge_mode'), 1); // Normal; Slow 0, Fast 2, User 3
+  assert.throws(() => setField(bak, 0, 'charge_mode', 2), /read-only/);
+  // Safety timer lives at +0x8D, not +0x93: 60 min saved 3C at +0x8D.
+  bak.bytes[0x1200 + 0x8d] = 60;
+  assert.equal(get('charge_safety_timer_min'), 60);
+  assert.equal(FIELD_BY_KEY.get('charge_safety_timer_min')!.offset, 0x8d);
+});
+
 test('LiPo voltage slots are only editable on LiPo memories', () => {
   const bak = parseBak(syntheticBak());
   setField(bak, 0, 'full_charge_mV', 4150);
