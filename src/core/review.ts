@@ -1,0 +1,100 @@
+// Checks around an edit: is this really a DX8 file, what changed, and is anything risky.
+// Browser-safe, no Node-only APIs.
+
+import {
+  FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
+  diffBytes, getDisplayName, getField, type Bak,
+} from './bak.ts';
+import { BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, formatValue } from './fields.ts';
+
+// First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which
+// of them identify the model and which the firmware, so a mismatch means "do not edit".
+const KNOWN_HEADER = [0xe6, 0x75, 0x55, 0x04, 0xe8, 0x03, 0, 0, 0x83, 0x04, 0, 0, 0x84, 0x04, 0, 0];
+
+/** Structural problems. Any entry means the layout is not the one this tool understands. */
+export function layoutProblems(bak: Bak): string[] {
+  const out: string[] = [];
+  if (bak.bytes.length !== FILE_SIZE) out.push(`The file is ${bak.bytes.length} bytes, a DX8 backup is ${FILE_SIZE}.`);
+  if (bak.recordCount === 0) out.push('The file holds no memories.');
+  if ([...bak.order].sort((a, b) => a - b).some((v, i) => v !== i)) out.push('The list order table is damaged or has another layout.');
+  for (let s = 0; s < bak.recordCount; s++) {
+    const o = RECORDS_OFFSET + s * RECORD_SIZE;
+    const marker = bak.bytes[o]! | (bak.bytes[o + 1]! << 8);
+    if (marker !== 0 && marker !== USER_MARKER) { out.push(`Memory ${s} does not start with a known marker.`); break; }
+    if (bak.bytes[o + BATTERY_TYPE_OFFSET]! > 0x0f) { out.push(`Memory ${s} has an unknown battery type.`); break; }
+  }
+  return out;
+}
+
+/** False when the header differs from the only charger this tool was verified against. */
+export function isKnownCharger(bak: Bak): boolean {
+  return KNOWN_HEADER.every((v, i) => bak.bytes[i] === v);
+}
+
+export interface ReviewChange { slot: number | null; memory: string; label: string; from: string; to: string }
+
+/** The fewest memories that must move to turn one order into the other; the rest only shifted along. */
+function movedSlots(before: number[], after: number[]): number[] {
+  // Longest run of memories that kept their relative order (longest increasing subsequence).
+  const from = after.map((s) => before.indexOf(s));
+  const best: number[][] = [];
+  from.forEach((v, i) => {
+    let run: number[] = [];
+    for (let j = 0; j < i; j++) if (from[j]! < v && best[j]!.length > run.length) run = best[j]!;
+    best.push([...run, v]);
+  });
+  const kept = new Set(best.reduce((a, b) => (b.length > a.length ? b : a), []).map((i) => before[i]!));
+  return after.filter((s) => !kept.has(s));
+}
+
+/** Every edit between two versions of the same backup, in words. */
+export function listChanges(before: Bak, after: Bak): ReviewChange[] {
+  const out: ReviewChange[] = [];
+  for (const slot of after.order) {
+    const memory = getDisplayName(after, slot).name;
+    const oldName = getDisplayName(before, slot).name;
+    if (oldName !== memory) out.push({ slot, memory, label: 'Name', from: oldName, to: memory });
+    for (const f of FIELDS) {
+      const a = getField(before, slot, f);
+      const b = getField(after, slot, f);
+      if (a !== b) {
+        const label = f.section ? `${f.tab}, ${f.section}: ${f.label}` : `${f.tab}: ${f.label}`;
+        out.push({ slot, memory, label, from: formatValue(f, a), to: formatValue(f, b) });
+      }
+    }
+  }
+  const pos = (i: number) => `Position ${String(i).padStart(2, '0')}`;
+  for (const slot of movedSlots(before.order, after.order)) {
+    out.push({
+      slot: null, memory: getDisplayName(after, slot).name, label: 'Place in list',
+      from: pos(before.order.indexOf(slot)), to: pos(after.order.indexOf(slot)),
+    });
+  }
+  return out;
+}
+
+/** Offsets that changed although no known setting lives there. Must be empty before a file is saved. */
+export function unexpectedChanges(before: Bak, after: Bak): number[] {
+  const known = (offset: number): boolean => {
+    if (offset >= ORDER_OFFSET + 2 && offset < ORDER_OFFSET + 2 + before.recordCount) return true;
+    const rel = offset - RECORDS_OFFSET;
+    if (rel < 0 || rel >= before.recordCount * RECORD_SIZE) return false;
+    const r = rel % RECORD_SIZE;
+    if (r >= NAME_OFFSET && r < NAME_END) return true;
+    return FIELDS.some((f) => r >= f.offset && r < f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1));
+  };
+  return diffBytes(before.bytes, after.bytes).map((d) => d.offset).filter((o) => !known(o));
+}
+
+/** Plain-language cautions about settings that are allowed but deserve a second look. */
+export function cautions(bak: Bak, slot: number): string[] {
+  const v = (key: string) => getField(bak, slot, FIELD_BY_KEY.get(key)!);
+  const out: string[] = [];
+  if (v('battery_type') === 0 && v('full_charge_mV') > 4200) out.push('Charge voltage is above 4.20 V, the normal limit for LiPo.');
+  if (v('not_balance') === 1 && v('cells') !== 1) out.push('Balancing is off. The charger will not even out the cells of a multi-cell pack.');
+  if (v('charge_mode') === 3 && v('balance_over_charge_mV') > 0) out.push('Balance over charge is above 0, so cells can go past the set charge voltage.');
+  const mAh = v('capacity_mAh');
+  if (mAh > 0 && v('charge_current_A') * 1000 > mAh * 3) out.push(`Charge current is above 3C for a ${mAh} mAh battery.`);
+  if (v('charge_cut_temp_C') > 60) out.push('Charge cut temperature is above 60 °C.');
+  return out;
+}

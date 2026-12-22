@@ -1,7 +1,7 @@
 // Core parser/editor for DX8 .bak files. No Node-only APIs here (no fs),
 // so this module can be reused unchanged in a browser GUI.
 
-import { BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, type FieldDef } from './fields.ts';
+import { BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef } from './fields.ts';
 
 export const FILE_SIZE = 0x5a00;
 export const ORDER_OFFSET = 0x0a00;
@@ -10,7 +10,8 @@ export const RECORD_SIZE = 0x100;
 export const MAX_MEMORIES = 64; // 10 built-in + 54 custom, per the DX8 manual
 export const USER_MARKER = 0x55aa; // stored as bytes AA 55, read little-endian
 
-const NAME_END = 0x28; // exclusive; the capacity field starts here
+export const NAME_OFFSET = 0x02;
+export const NAME_END = 0x28; // exclusive; the capacity field starts here
 const NAME_LIMIT = 0x1f; // exclusive; a 29-char name from +0x02 ends at +0x1E, +0x1F stays 0
 
 export interface MemoryRecord {
@@ -87,15 +88,21 @@ export function getDisplayName(bak: Bak, slot: number): { name: string; guessed:
   return { name: stored, guessed: false };
 }
 
+export const NAME_MAX = NAME_LIMIT - NAME_OFFSET;
+
+/**
+ * Renames a memory. If the first letter was lost (0x00) and only shown as a guessed 'L', a new name that
+ * still starts with 'L' keeps that byte as it is, which is what the charger does when renaming such a
+ * memory. Any other name is written in full from the start of the name area.
+ */
 export function setName(bak: Bak, slot: number, name: string): void {
   assertSlot(bak, slot);
-  if (!/^[\x20-\x7e]*$/.test(name)) throw new Error('Name must be printable ASCII');
-  const base = recordOffset(slot);
-  const start = nameStart(bak, slot);
-  const max = NAME_LIMIT - start;
-  if (name.length > max) throw new Error(`Name longer than ${max} characters`);
-  for (let i = start; i < NAME_END; i++) bak.bytes[base + i] = 0;
-  for (let i = 0; i < name.length; i++) bak.bytes[base + start + i] = name.charCodeAt(i);
+  if (!/^[\x20-\x7e]+$/.test(name)) throw new Error('Name must be printable ASCII and not empty');
+  if (name.length > NAME_MAX) throw new Error(`Name longer than ${NAME_MAX} characters`);
+  const start = recordOffset(slot) + NAME_OFFSET;
+  const keepLost = getDisplayName(bak, slot).guessed && LOST_L_TAILS.some((t) => name.startsWith('L' + t));
+  bak.bytes.fill(0, start, recordOffset(slot) + NAME_END);
+  for (let i = keepLost ? 1 : 0; i < name.length; i++) bak.bytes[start + i] = name.charCodeAt(i);
 }
 
 export function listRecords(bak: Bak): MemoryRecord[] {
@@ -136,10 +143,8 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   const def = FIELD_BY_KEY.get(key);
   if (!def) throw new Error(`Unknown field "${key}"`);
   if (!def.writable) throw new Error(`Field "${key}" is read-only (confidence: ${def.confidence})`);
-  if (!Number.isFinite(value)) throw new Error(`Field "${key}": value is not a number`);
-  if (value < def.min || value > def.max) {
-    throw new Error(`Field "${key}": ${value} outside allowed range ${def.min}..${def.max}`);
-  }
+  const problem = valueProblem(def, value);
+  if (problem) throw new Error(`Field "${key}": ${problem}`);
   if (def.lipoOnly && bak.bytes[recordOffset(slot) + BATTERY_TYPE_OFFSET] !== 0) {
     throw new Error(`Field "${key}" holds the LiPo value; slot ${slot} is not a LiPo memory`);
   }

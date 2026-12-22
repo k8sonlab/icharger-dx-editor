@@ -126,16 +126,20 @@ test('LiPo voltage slots are only editable on LiPo memories', () => {
   assert.throws(() => setField(bak, 0, 'battery_type', 1), /read-only/);
 });
 
-test('name editing keeps the missing-first-byte quirk', () => {
+test('renaming works like the charger', () => {
   const bak = parseBak(syntheticBak());
-  setName(bak, 1, 'iPo_new');
-  assert.equal(getName(bak, 1), 'iPo_new');
+  // Lost first letter: the byte stays 0x00 and the other letters keep their place.
+  setName(bak, 1, 'LiPo_new');
   assert.equal(bak.bytes[0x1300 + 2], 0);
-  setName(bak, 1, 'x'.repeat(28)); // starts at +0x03, so 28 is the limit
-  assert.throws(() => setName(bak, 1, 'x'.repeat(29)), /longer/);
+  assert.equal(getName(bak, 1), 'iPo_new');
+  // Any other name is stored in full from +0x02, like the charger's own "Test" memory.
+  setName(bak, 1, 'Pack');
+  assert.equal(bak.bytes[0x1300 + 2], 0x50);
+  assert.equal(getName(bak, 1), 'Pack');
   setName(bak, 0, 'y'.repeat(29));
   assert.throws(() => setName(bak, 0, 'y'.repeat(30)), /longer/);
   assert.throws(() => setName(bak, 1, 'bad\u00e9'), /ASCII/);
+  assert.throws(() => setName(bak, 1, ''), /empty/);
 });
 
 test('guessed first letter is display-only', () => {
@@ -148,7 +152,7 @@ test('guessed first letter is display-only', () => {
   const renamed = parseBak(orig);
   assert.equal(applyCsv(renamed, csv.replace('LiPo_test', 'LiPo_new')).length, 1);
   assert.equal(listRecords(renamed)[1]!.name, 'LiPo_new');
-  assert.equal(renamed.bytes[0x1300 + 3], 0x4c); // an edited name keeps its real 'L'
+  assert.equal(renamed.bytes[0x1300 + 3], 0x69); // letters are not shifted
 });
 
 test('csv import applies edits and rejects bad values', () => {

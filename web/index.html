@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DX8 Memory Editor</title>
+<meta name="description" content="Edit the battery memories in an iCharger DX8 backup file, in your browser.">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>DX8 Memory Editor</strong> <span id="filename"></span></div>
+  <div class="actions" id="actions" hidden>
+    <button type="button" id="close">Close file</button>
+    <button type="button" id="review" class="primary">Review and save</button>
+  </div>
+</header>
+<p class="notice" id="notice" role="alert" hidden></p>
+<main id="app"></main>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<footer>
+  Unofficial tool, not affiliated with Junsi. Use at your own risk. <span id="version"></span>
+</footer>
+<noscript>This page needs JavaScript. Your file is processed in the browser and is not sent anywhere.</noscript>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

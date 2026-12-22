@@ -1,0 +1,77 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
+import { FIELDS, FIELD_BY_KEY, formatValue, parseFieldInput } from '../src/core/fields.ts';
+import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
+import { syntheticBak } from './helpers.ts';
+
+const size = { u8: 1, u16: 2, u32: 4 };
+
+test('field table: unique keys, no overlapping bytes, consistent choices', () => {
+  assert.equal(FIELD_BY_KEY.size, FIELDS.length);
+  const owner = new Map<number, string>();
+  for (const f of FIELDS) {
+    for (let i = f.offset; i < f.offset + size[f.kind]; i++) {
+      assert.equal(owner.get(i), undefined, `${f.key} overlaps ${owner.get(i)}`);
+      owner.set(i, f.key);
+    }
+    if (f.activeWhen) assert.ok(FIELD_BY_KEY.has(f.activeWhen.key));
+    for (const o of f.options ?? []) if (!o.unverified) assert.ok(o.value >= f.min && o.value <= f.max, `${f.key} ${o.label}`);
+  }
+});
+
+test('accepts the known layout and rejects others', () => {
+  const good = parseBak(syntheticBak());
+  assert.deepEqual(layoutProblems(good), []);
+  assert.equal(isKnownCharger(good), true);
+  const longer = new Uint8Array(0x6000).fill(0xff);
+  longer.set(syntheticBak());
+  assert.match(layoutProblems(parseBak(longer))[0]!, /bytes/);
+  const marker = syntheticBak();
+  marker[0x1200] = 0x77;
+  assert.match(layoutProblems(parseBak(marker))[0]!, /marker/);
+  const header = syntheticBak();
+  header[0] = 1;
+  assert.equal(isKnownCharger(parseBak(header)), false);
+});
+
+test('lists every edit in words and finds no stray bytes', () => {
+  const before = parseBak(syntheticBak());
+  const after = parseBak(syntheticBak());
+  assert.deepEqual(listChanges(before, after), []);
+  setField(after, 1, 'charge_mode', 2);
+  setField(after, 1, 'full_charge_mV', 4150);
+  setField(after, 1, 'charge_safety_timer_min', 60);
+  setName(after, 1, 'Pack');
+  moveInOrder(after, 2, 0);
+  const text = listChanges(before, after).map((c) => `${c.label}|${c.from}|${c.to}`);
+  assert.deepEqual(text, [
+    'Name|LiPo_test|Pack',
+    'Charge: Charge mode|Normal|Fast',
+    'Charge: Cell voltage|4.20 V|4.15 V',
+    'Charge, Safety: Safety timer|Off|60 min',
+    'Place in list|Position 02|Position 00',
+  ]);
+  assert.deepEqual(unexpectedChanges(before, after), []);
+  after.bytes[0x210] = 1; // global settings: never touched by this tool
+  assert.deepEqual(unexpectedChanges(before, after), [0x210]);
+});
+
+test('unverified choices are shown but cannot be written', () => {
+  const bak = parseBak(syntheticBak());
+  const mode = FIELD_BY_KEY.get('cycle_mode')!;
+  assert.equal(formatValue(mode, 4), 'CHG>DCHG STO');
+  assert.throws(() => setField(bak, 0, 'cycle_mode', 4), /outside allowed range/);
+  const timer = FIELD_BY_KEY.get('charge_safety_timer_min')!;
+  assert.equal(parseFieldInput(timer, 'off'), 0);
+  assert.throws(() => setField(bak, 0, 'capacity_mAh', 20), /outside allowed range/);
+  setField(bak, 0, 'capacity_mAh', 0);
+});
+
+test('cautions flag risky but allowed settings', () => {
+  const bak = parseBak(syntheticBak());
+  assert.deepEqual(cautions(bak, 0), []);
+  setField(bak, 0, 'full_charge_mV', 4300);
+  setField(bak, 0, 'not_balance', 1);
+  assert.equal(cautions(bak, 0).length, 2);
+});

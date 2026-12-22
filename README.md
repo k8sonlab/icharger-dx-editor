@@ -1,51 +1,82 @@
-# dx8-bak-tool
+# DX8 Memory Editor
 
-Unofficial tool to inspect, export to CSV, edit and re-import battery memories from an
-iCharger DX8 `.bak` backup. Not affiliated with Junsi. The file format is reverse-engineered
-from a single backup, so treat it as experimental and keep your original backups.
+Unofficial web editor and command line tool for the battery memories in an iCharger DX8 `.bak`
+backup. Not affiliated with Junsi. The file format was reverse-engineered from one charger, so keep
+your original backups and treat this as experimental.
 
-## Requirements
-Node.js >= 22.18. No runtime dependencies. (`npm install` is only needed for `npm run typecheck`.)
+**After restoring an edited file, check battery type, cells, voltages and currents on the charger's
+screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.
 
-## Usage
+## Web editor
+Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, review every
+change, and download a new file. Everything runs in the browser: the file is never uploaded, and the
+page's security policy blocks it from sending data. Files with an unknown header open view-only.
+
 ```
-node src/cli.ts show   private/DX8_SAVE1.bak
-node src/cli.ts export private/DX8_SAVE1.bak memories.csv
-# edit memories.csv in a spreadsheet or editor
-node src/cli.ts import private/DX8_SAVE1.bak memories.csv private/edited.bak
-node src/cli.ts diff   private/DX8_SAVE1.bak private/edited.bak
+npm install
+npm run dev      # local development
+npm run build    # static site in dist/, can be served from any web host
 ```
 
-Quick edits without a CSV (writes a new file, never the input):
+### Docker
 ```
-node src/cli.ts set  private/DX8_SAVE1.bak private/edited.bak 13 charge_current_A=8.8 charge_mode=fast name=MyPack
-node src/cli.ts move private/DX8_SAVE1.bak private/moved.bak 13 0   # show memory 13 first in the display order
+docker build -t dx8-editor .
+docker run --rm -p 8080:8080 dx8-editor     # http://localhost:8080
 ```
-`set` takes any field key from `docs/fields.csv` plus `name`. Charge mode accepts slow/normal/fast/user and balance start accepts `always`.
-`move` changes only the order table; the effect on the charger is still to be confirmed.
-- Import never writes over its inputs and refuses to overwrite an existing file without `--force`.
-- Only cells you actually changed are applied; every other byte is copied through untouched.
-- Values are range-checked. Low-confidence fields are read-only.
-- After restoring an edited file on the charger, check currents, voltages and cell count on its screen before connecting a battery.
 
-## Reference
-Setting names and ranges come from the DX8 English manual 1.0.2 (`icharger dx8 en manual.pdf`). What is mapped and what is still unknown: `docs/unknowns.md`.
+### Kubernetes (Helm)
+```
+helm install dx8 charts/dx8-editor                                                  # from this repo
+helm install dx8 oci://ghcr.io/varet80/charts/dx8-editor --version 0.1.0            # from a release
+```
+Set `ingress.enabled=true` and `ingress.hosts` to expose it. All settings: `charts/dx8-editor/values.yaml`.
 
-## Tests
+### GitHub Pages
+In Settings > Pages set the source to "GitHub Actions", then run the workflow "Publish to GitHub Pages".
+
+## Releases
+```
+git tag v0.1.0 && git push origin v0.1.0
+```
+The release workflow runs all checks, then publishes the container image (amd64 and arm64) and Helm
+chart to ghcr.io and creates a GitHub release with the static site as a zip. Tags with a suffix, such
+as `v0.2.0-rc.1`, become pre-releases. New ghcr.io packages start private: make them public in the
+package settings if others should pull them.
+
+## Command line
+Needs Node.js >= 22.18 and no installed packages.
+```
+node src/cli.ts show   private/orig.bak
+node src/cli.ts set    private/orig.bak private/edited.bak 13 charge_current_A=8.8 charge_mode=fast name=MyPack
+node src/cli.ts move   private/orig.bak private/moved.bak 13 0     # show memory 13 first in the list
+node src/cli.ts export private/orig.bak memories.csv
+node src/cli.ts import private/orig.bak memories.csv private/edited.bak
+node src/cli.ts diff   private/orig.bak private/edited.bak
+```
+- Output always goes to a new file. An existing one is only replaced with `--force`.
+- Only cells you changed are applied; every other byte is copied through untouched.
+- Values are range-checked. Choices accept their name or number. Field keys: `docs/fields.csv`.
+
+## Adding a setting
+Add one entry to `src/core/fields.ts`. The CLI, CSV and web form pick it up. Then run
+`npm run docs:fields` and add a test. What is known and unknown: `docs/format.md`, `docs/unknowns.md`.
+
+## Development
 ```
 npm test
+npm run typecheck
 ```
-Uses synthetic data. To also run the real-file round-trip test, put your backup at
-`private/DX8_SAVE1.bak` (the folder is git-ignored; never commit real backups).
+Tests use synthetic data. To also run the real-file round trip, put a backup at `private/DX8_SAVE1.bak`
+(git-ignored; never commit real backups).
 
-## Layout
 ```
-src/core/   parser, field table, CSV logic (no fs, reusable in a browser GUI)
-src/cli.ts  command line wrapper
-docs/       format.md (what is known), fields.csv (field map with confidence)
-tests/
+src/core/   parser, field table, CSV, review checks (no Node APIs, shared by CLI and web)
+src/cli.ts  command line
+web/        web editor (plain TypeScript, built with Vite)
+charts/     Helm chart
+deploy/     nginx configuration for the container
+docs/       file format notes and field map
 ```
-See `CLAUDE.md` for the project brief and next steps.
 
 ## License
-Choose one before publishing (MIT is common).
+None chosen yet.
