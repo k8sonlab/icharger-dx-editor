@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
-import { FIELDS, FIELD_BY_KEY, formatValue, parseFieldInput } from '../src/core/fields.ts';
+import { getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
+import { applyCsv, exportCsv } from '../src/core/csv.ts';
+import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, parseFieldInput } from '../src/core/fields.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 import { syntheticBak } from './helpers.ts';
 
@@ -74,4 +75,22 @@ test('cautions flag risky but allowed settings', () => {
   setField(bak, 0, 'full_charge_mV', 4300);
   setField(bak, 0, 'not_balance', 1);
   assert.equal(cautions(bak, 0).length, 2);
+});
+
+test('no field loses precision in the CSV or on screen', () => {
+  for (const f of FIELDS) {
+    const max = Math.round(f.max / f.scale);
+    for (let raw = Math.round(f.min / f.scale); raw <= max; raw += Math.max(1, Math.floor(max / 997))) {
+      const value = Math.round(raw * f.scale * 1e6) / 1e6;
+      assert.equal(Math.round(Number(value.toFixed(f.decimals)) / f.scale), raw, `${f.key} CSV ${raw}`);
+      assert.equal(Math.round(Number(displayNumber(f, value)) / (f.display?.factor ?? 1) / f.scale), raw, `${f.key} screen ${raw}`);
+    }
+  }
+  const bak = parseBak(syntheticBak());
+  const limit = FIELD_BY_KEY.get('regen_voltage_limit_V')!;
+  const at = recordOffset(0) + limit.offset;
+  bak.bytes.set([12345 & 0xff, 12345 >> 8], at);
+  assert.equal(applyCsv(bak, exportCsv(bak)).length, 0);
+  assert.equal(getField(bak, 0, limit), 12.345);
+  assert.equal(formatValue(limit, 12), '12.0 V');
 });

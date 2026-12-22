@@ -234,7 +234,7 @@ export const FIELDS: readonly FieldDef[] = [
   },
   {
     key: 'regen_voltage_limit_V', tab: 'Discharge', section: 'Regenerative', label: 'Voltage limit',
-    offset: 0x9a, kind: 'u16', scale: 0.001, decimals: 1, min: 2, max: 36.5, unit: 'V', activeWhen: { key: 'regen_mode', value: 2 },
+    offset: 0x9a, kind: 'u16', scale: 0.001, decimals: 3, min: 2, max: 36.5, unit: 'V', display: { unit: 'V', factor: 1, decimals: 1 }, activeWhen: { key: 'regen_mode', value: 2 },
     confidence: 'high', writable: true,
     notes: 'Manual: 2-36.5 V in 0.1 V steps, default 12 V. Diff: 12 V (12000 mV) -> 36.5 V (36500).',
   },
@@ -330,8 +330,9 @@ export function displayNumber(def: FieldDef, value: number): string {
   const d = def.display;
   if (!d) return value.toFixed(def.decimals);
   const shown = value * d.factor;
-  const short = shown.toFixed(d.decimals);
-  return Math.abs(Number(short) - shown) < 1e-9 ? short : shown.toFixed(d.decimals + 1);
+  let digits = d.decimals;
+  while (digits < 6 && Math.abs(Number(shown.toFixed(digits)) - shown) > 1e-9) digits++;
+  return shown.toFixed(digits);
 }
 
 /** Text for people: option names, units, "Off" and so on. */

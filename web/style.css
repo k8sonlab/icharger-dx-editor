@@ -51,8 +51,9 @@ footer { padding: .8rem 1.25rem; color: var(--soft); font-size: .85rem; }
 .side, .editor { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .side h2 { padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
 .memories { list-style: none; padding: .3rem; overflow-y: auto; max-height: calc(100dvh - 12rem); }
-.memories li { display: flex; align-items: center; border-radius: 6px; border-top: 2px solid transparent; }
-.memories li.over { border-top-color: var(--accent); }
+.memories li { display: flex; align-items: center; border-radius: 6px; border-block: 2px solid transparent; }
+.memories li.over-above { border-top-color: var(--accent); }
+.memories li.over-below { border-bottom-color: var(--accent); }
 .memories li.selected { background: var(--pick); }
 .pick { flex: 1; min-width: 0; display: flex; gap: .7rem; align-items: baseline; text-align: left; border: 0; background: none; padding: .45rem .6rem; }
 .pos { color: var(--soft); font-variant-numeric: tabular-nums; }

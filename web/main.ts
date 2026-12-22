@@ -5,7 +5,7 @@ import {
   BATTERY_TYPES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem,
   type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { NAME_MAX, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { NAME_END, NAME_MAX, NAME_OFFSET, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -127,8 +127,11 @@ function memoryList(s: Session): HTMLElement {
       'data-slot': slot, class: slot === s.slot ? 'selected' : undefined, draggable: s.readOnly ? undefined : 'true',
       ondragstart: (e: DragEvent) => { dragged = slot; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', r.name); },
       ondragend: () => { dragged = null; },
-      ondragover: (e: DragEvent) => { if (dragged !== null) { e.preventDefault(); (e.currentTarget as HTMLElement).classList.add('over'); } },
-      ondragleave: (e: DragEvent) => (e.currentTarget as HTMLElement).classList.remove('over'),
+      ondragover: (e: DragEvent) => { if (dragged !== null) { e.preventDefault(); (e.currentTarget as HTMLElement).classList.add(s.bak.order.indexOf(dragged) < pos ? 'over-below' : 'over-above'); } },
+      ondragleave: (e: DragEvent) => {
+        const li = e.currentTarget as HTMLElement;
+        if (!li.contains(e.relatedTarget as Node | null)) li.classList.remove('over-above', 'over-below'); // not when moving onto a child
+      },
       ondrop: (e: DragEvent) => { if (dragged !== null) { e.preventDefault(); e.stopPropagation(); const d = dragged; dragged = null; move(d, pos); } },
     },
       el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot ? 'true' : undefined, onclick: () => { s.slot = slot; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
@@ -233,7 +236,9 @@ function nameRow(s: Session): HTMLElement {
         onchange: (e: Event) => {
           const text = (e.target as HTMLInputElement).value;
           try {
-            if (text !== name) setName(bak, slot, text);
+            // Going back to the old name restores its exact bytes, including a lost first letter.
+            if (text === before) restoreBytes(s, recordOffset(slot) + NAME_OFFSET, NAME_END - NAME_OFFSET);
+            else if (text !== name) setName(bak, slot, text);
             s.invalid.delete(stateKey);
           } catch { s.invalid.set(stateKey, text); }
           refreshKeepingFocus(id);
