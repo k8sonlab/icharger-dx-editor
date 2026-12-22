@@ -29,7 +29,7 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - Cycle, restore and storage bytes (confirmed by diffs unless noted): +0x84 restore time (min), +0x86 restore current (10 mA units), +0x88 cycle count, +0x8A cycle delay time (min), +0x8C cycle mode (0 CHG>DCHG, 1 DCHG>CHG, medium), +0x4F keep charging after done (flag, an earlier guess had it at +0x8C), +0x9E accelerated storage flag, +0x9F storage compensation in mV.
 - Discharge safety timer: +0x93 u16 minutes (0 = off). Regenerative mode: +0x6A (0 off, 1 to input, 2 to channel). Regen to channel: +0x99 join flag (1 = battery, medium), +0x9A u16 voltage limit in mV (12000 default), +0x9C u16 current limit in 10 mA units (100 default).
 - +0x42 is a bit field, one combined diff (medium): bit 1 = discharge Balance enable (on = 2), bit 0 = Extra discharge enable. Not exposed.
-- +0x2D balance charge end setup, menu order: 0 OFF/ON (Current off, Balance on, default), 1 ON/OFF (Current on, Balance off; inferred), 2 OR, 3 AND.
+- +0x2D balance charge end setup, menu order: 0 OFF/ON (Current off, Balance on, default), 1 ON/OFF (Current on, Balance off; by elimination), 2 OR, 3 AND.
 - +0x50 / +0x52 / +0x54 u16 charge mV per cell for LiPo / LiIo / LiFe; +0x56 / +0x58 / +0x5A storage mV; +0x5C / +0x5E discharge mV. The tool exposes only the LiPo slots and only lets them be edited on LiPo memories.
 - +0x62 u16 charge current, 10 mA units; +0x64 u16 discharge current, 10 mA units.
 - +0x66 u16 charge end current % (manual 1-50, default 10) [high, diffs].

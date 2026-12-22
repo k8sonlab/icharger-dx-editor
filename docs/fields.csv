@@ -1,6 +1,6 @@
 offset,size,key,kind,scale,min,max,confidence,writable,notes
 0x28,4,capacity_mAh,u32,1,0,999900,high,true,"Manual: Ignore (default) or 50-999900 mAh, so it needs 4 bytes."
-0x2d,1,balance_charge_end_raw,u8,1,0,3,medium,false,"Menu order: 1 OFF/ON (Current off, Balance on), 2 ON/OFF (Current on, Balance off), 3 OR, 4 AND. Diffs: OFF/ON (default) 0, OR 2, AND 3; ON/OFF = 1 is inferred, not yet seen. Read-only until ON/OFF is checked."
+0x2d,1,balance_charge_end_raw,u8,1,0,3,high,true,"Menu order: 1 OFF/ON (Current off, Balance on), 2 ON/OFF (Current on, Balance off), 3 OR, 4 AND. Diffs: OFF/ON (default) 0, OR 2, AND 3; ON/OFF = 1 by elimination (the menu has only four options). Check the screen after restoring."
 0x39,2,log_interval_s,u16,0.1,0.5,60,medium,true,"One diff: 1.0 s -> 1.5 s changed +0x39 from 0A to 0F (tenths of a second). Manual range 0.5-60 s, so 2 bytes. The header byte 0x1B also changed to 0F; it is not touched by this tool."
 0x3b,2,run_counter,u16,1,0,999,medium,true,"One diff: counter 0 -> 12 changed +0x3B from 00 to 0C. Manual range 0-999, so 2 bytes. Earlier mislabelled as cell count."
 0x3d,1,battery_type,u8,1,0,9,high,false,"Read-only: changing it would leave the other settings meant for the old chemistry."

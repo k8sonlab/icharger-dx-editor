@@ -105,7 +105,9 @@ test('offsets confirmed by single-change diffs of a real DX8 backup', () => {
   assert.equal(bak.bytes[0x1200 + 0x91] | (bak.bytes[0x1200 + 0x92] << 8), 600);
   setField(bak, 0, 'cycle_count', 7);
   assert.equal(bak.bytes[0x1200 + 0x88], 7);
-  assert.throws(() => setField(bak, 0, 'balance_charge_end_raw', 2), /read-only/);
+  setField(bak, 0, 'balance_charge_end_raw', 2);
+  assert.equal(bak.bytes[0x1200 + 0x2d], 2); // OR
+  assert.throws(() => setField(bak, 0, 'balance_charge_end_raw', 4), /outside allowed range/);
   setField(bak, 0, 'regen_voltage_limit_V', 36.5);
   assert.equal(bak.bytes[0x1200 + 0x9a] | (bak.bytes[0x1200 + 0x9b] << 8), 36500);
   assert.throws(() => setField(bak, 0, 'regen_current_limit_A', 31), /outside allowed range/);
