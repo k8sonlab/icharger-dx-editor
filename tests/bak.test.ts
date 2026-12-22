@@ -63,7 +63,8 @@ test('range checks and read-only fields are enforced', () => {
   setField(bak, 0, 'discharge_end_pct', 30);
   assert.equal(bak.bytes[0x1200 + 0x68], 30); // 30 % saved 1E at +0x68
   assert.throws(() => setField(bak, 0, 'discharge_end_pct', 101), /outside allowed range/);
-  assert.throws(() => setField(bak, 0, 'keep_charging_flag', 1), /read-only/);
+  setField(bak, 0, 'keep_charging_flag', 1);
+  assert.equal(bak.bytes[0x1200 + 0x4f], 1);
   assert.throws(() => setField(bak, 5, 'capacity_mAh', 1), /out of range/);
   assert.throws(() => setField(bak, 0, 'nope', 1), /Unknown field/);
 });
@@ -104,7 +105,12 @@ test('offsets confirmed by single-change diffs of a real DX8 backup', () => {
   assert.equal(bak.bytes[0x1200 + 0x91] | (bak.bytes[0x1200 + 0x92] << 8), 600);
   setField(bak, 0, 'cycle_count', 7);
   assert.equal(bak.bytes[0x1200 + 0x88], 7);
-  assert.throws(() => setField(bak, 0, 'cycle_mode_flag', 1), /read-only/);
+  assert.throws(() => setField(bak, 0, 'balance_charge_end_raw', 2), /read-only/);
+  setField(bak, 0, 'regen_voltage_limit_V', 36.5);
+  assert.equal(bak.bytes[0x1200 + 0x9a] | (bak.bytes[0x1200 + 0x9b] << 8), 36500);
+  assert.throws(() => setField(bak, 0, 'regen_current_limit_A', 31), /outside allowed range/);
+  setField(bak, 0, 'regen_mode', 2);
+  assert.equal(bak.bytes[0x1200 + 0x6a], 2);
   assert.equal(FIELD_BY_KEY.get('charge_safety_timer_min')!.offset, 0x8d);
 });
 
