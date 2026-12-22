@@ -1,0 +1,10 @@
+apiVersion: v2
+name: dx8-editor
+description: Unofficial web editor for iCharger DX8 backup files. Static page, no data is stored.
+type: application
+# Both versions are replaced by the release workflow with the version from the git tag.
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/varet80/icharger-configuration-modifier
+sources:
+  - https://github.com/varet80/icharger-configuration-modifier
