@@ -189,3 +189,14 @@ test('parseFieldInput accepts names', async () => {
   assert.equal(parseFieldInput(FIELD_BY_KEY.get('cells')!, '4'), 4);
   assert.ok(Number.isNaN(parseFieldInput(FIELD_BY_KEY.get('cells')!, 'x')));
 });
+
+test('User-mode balance settings sit at +0x4B..+0x4E', () => {
+  const bak = parseBak(syntheticBak());
+  setField(bak, 0, 'balance_diff_mV', 3);
+  setField(bak, 0, 'balance_over_charge_mV', 4);
+  setField(bak, 0, 'balance_set_point_mV', 8);
+  setField(bak, 0, 'balance_done_delay_min', 7);
+  assert.deepEqual(Array.from(bak.bytes.subarray(0x1200 + 0x4b, 0x1200 + 0x4f)), [3, 4, 8, 7]);
+  assert.throws(() => setField(bak, 0, 'balance_diff_mV', 11), /outside allowed range/);
+  assert.throws(() => setField(bak, 0, 'balance_done_delay_min', 21), /outside allowed range/);
+});

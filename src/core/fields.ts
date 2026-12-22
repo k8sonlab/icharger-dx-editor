@@ -59,6 +59,10 @@ export const FIELDS: readonly FieldDef[] = [
   { key: 'regen_current_limit_A', label: 'Regen to channel: current limit (A)', offset: 0x9c, kind: 'u16', scale: 0.01, decimals: 2, min: 0.05, max: 30, confidence: 'high', writable: true, notes: 'Manual: 0.05-30 A, default 1 A. Diff: 1 A (100) -> 30 A (3000), 10 mA units.' },
   { key: 'accelerated_storage_flag', label: 'Accelerated storage (0 off, 1 on)', offset: 0x9e, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, confidence: 'medium', writable: true, notes: 'Diff: on -> off changed +0x9E 1 -> 0.' },
   { key: 'storage_compensation_V', label: 'Storage compensation (V per cell)', offset: 0x9f, kind: 'u8', scale: 0.001, decimals: 3, min: 0, max: 0.2, confidence: 'medium', writable: true, notes: 'Manual: 0-0.2 V, default 0.01. Diff: 0.01 -> 0.05 changed +0x9F 10 -> 50 (mV).' },
+  { key: 'balance_diff_mV', label: 'Balance diff (mV, User charge mode)', offset: 0x4b, kind: 'u8', scale: 1, decimals: 0, min: 1, max: 10, confidence: 'high', writable: true, notes: 'Manual: 1-10 mV, default 5. Diff: 5 -> 3. Only used in User charge mode.' },
+  { key: 'balance_over_charge_mV', label: 'Balance over charge (mV, User charge mode)', offset: 0x4c, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 50, confidence: 'high', writable: true, notes: 'Manual: 0-50 mV, default 0. Diff: 0 -> 4. The manual warns to keep 0 unless you understand it.' },
+  { key: 'balance_set_point_mV', label: 'Balance set point (mV, User charge mode)', offset: 0x4d, kind: 'u8', scale: 1, decimals: 0, min: 1, max: 50, confidence: 'high', writable: true, notes: 'Manual: 1-50 mV, default 5. Diff: 5 -> 8.' },
+  { key: 'balance_done_delay_min', label: 'Balance done delay (min, User charge mode)', offset: 0x4e, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 20, confidence: 'high', writable: true, notes: 'Manual: 0-20 min, default 1. Diff: 1 -> 7.' },
 ];
 
 export const FIELD_BY_KEY: ReadonlyMap<string, FieldDef> = new Map(FIELDS.map((f) => [f.key, f]));

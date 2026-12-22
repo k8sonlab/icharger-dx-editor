@@ -24,6 +24,7 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - +0x3D u8 battery type, 0 LiPo, 1 LiIo, 2 LiFe, 3 LiHV, 4 LTO, 5 NiMH, 6 NiCd, 7 NiZn, 8 Pb, 9 Power [high].
 - +0x3E u8 cell count, 0 = auto [high: 3S -> 3, 8S -> 8, Auto -> 0, manual 1-8S].
 - +0x47 u8 charge mode: 0 Slow, 1 Normal, 2 Fast, 3 User [high, diffs]. Not Balance leaves it at 3 and sets +0x41 = 1.
+- +0x4B..+0x4E u8 User-mode balance settings: +0x4B balance diff (mV), +0x4C over charge (mV), +0x4D set point (mV), +0x4E done delay (min) [high, one diff with unique values].
 - +0x48 u8 balance start, volts below CV in 0.1 V (2 = CV-0.2 V, the manual default, 5 = CV-0.5 V, 11 = Always) [high, diffs].
 - +0x2D u8 changed 0 -> 3 together with the Balance charge end setup (End Current AND Detect Balance); meaning not yet separated.
 - Cycle, restore and storage bytes (confirmed by diffs unless noted): +0x84 restore time (min), +0x86 restore current (10 mA units), +0x88 cycle count, +0x8A cycle delay time (min), +0x8C cycle mode (0 CHG>DCHG, 1 DCHG>CHG, medium), +0x4F keep charging after done (flag, an earlier guess had it at +0x8C), +0x9E accelerated storage flag, +0x9F storage compensation in mV.
