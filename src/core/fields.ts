@@ -72,13 +72,14 @@ const BALANCE_START: FieldOption[] = [
   ...Array.from({ length: 10 }, (_, i) => ({ value: (i + 1) / 10, label: `CV-${((i + 1) / 10).toFixed(1)} V` })),
   { value: 1.1, label: 'Always' },
 ];
+// In the order of the manual, which is the order of the stored values (as for every other list here).
 const CYCLE_MODES: FieldOption[] = [
   { value: 0, label: 'CHG>DCHG' },
   { value: 1, label: 'DCHG>CHG' },
-  { value: 2, label: 'CHG>DCHG CHG', unverified: true },
-  { value: 3, label: 'DCHG>CHG DCHG', unverified: true },
-  { value: 4, label: 'CHG>DCHG STO', unverified: true },
-  { value: 5, label: 'DCHG>CHG STO', unverified: true },
+  { value: 2, label: 'CHG>DCHG CHG' },
+  { value: 3, label: 'DCHG>CHG DCHG' },
+  { value: 4, label: 'CHG>DCHG STO' },
+  { value: 5, label: 'DCHG>CHG STO' },
 ];
 
 export const FIELDS: readonly FieldDef[] = [
@@ -328,10 +329,12 @@ export const FIELDS: readonly FieldDef[] = [
   },
   {
     key: 'cycle_mode', tab: 'Cycle', label: 'Cycle mode',
-    offset: 0x8c, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: CYCLE_MODES,
+    offset: 0x8c, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 5, options: CYCLE_MODES,
+    // STO ends in a storage program, which these types do not have.
+    typeRules: Object.fromEntries((['NiZn', 'NiMH', 'NiCd', 'Pb'] as const).map((t) => [t, { max: 3, options: CYCLE_MODES.slice(0, 4) }])),
     types: PROGRAMS,
     confidence: 'medium', writable: true,
-    notes: 'Diff: CHG>DCHG -> DCHG>CHG changed +0x8C 0 -> 1. Values 4 and 5 exist in user memories; names 2-5 follow the manual order and are not verified, so they cannot be written yet.',
+    notes: 'Diff: CHG>DCHG -> DCHG>CHG changed +0x8C 0 -> 1. Names 2-5 follow the manual order, which the owner confirmed is the order on the charger; no diff of their own. 4 and 5 exist in user memories.',
   },
   {
     key: 'cycle_count', tab: 'Cycle', label: 'Cycle count',

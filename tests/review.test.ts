@@ -74,11 +74,21 @@ test('after several moves the review names every memory whose position changed',
   assert.deepEqual(places([1, 2, 0]), ['Position 00 > Position 02']);
 });
 
-test('unverified choices are shown but cannot be written', () => {
-  const bak = parseBak(syntheticBak());
+test('cycle modes follow the manual order, without STO where there is no storage', () => {
+  const bytes = syntheticBak();
+  const bak = parseBak(bytes);
   const mode = FIELD_BY_KEY.get('cycle_mode')!;
   assert.equal(formatValue(mode, 4), 'CHG>DCHG STO');
+  setField(bak, 0, 'cycle_mode', 5);
+  assert.equal(getField(bak, 0, mode), 5);
+  assert.throws(() => setField(bak, 0, 'cycle_mode', 6), /outside allowed range/);
+  bak.bytes[recordOffset(0) + FIELD_BY_KEY.get('battery_type')!.offset] = 8; // Pb
+  setField(bak, 0, 'cycle_mode', 3);
   assert.throws(() => setField(bak, 0, 'cycle_mode', 4), /outside allowed range/);
+});
+
+test('limits and zero words are applied on write', () => {
+  const bak = parseBak(syntheticBak());
   const timer = FIELD_BY_KEY.get('charge_safety_timer_min')!;
   assert.equal(parseFieldInput(timer, 'off'), 0);
   assert.throws(() => setField(bak, 0, 'capacity_mAh', 20), /outside allowed range/);

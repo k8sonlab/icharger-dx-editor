@@ -26,7 +26,7 @@ offset,size,key,kind,scale,min,max,confidence,writable,notes
 0x86,2,restore_current_A,u16,0.01,0.02,0.5,high,true,"Manual: 0.02-0.5 A, default 0.1. Confirmed by two diffs: 0.1 -> 0.25 and 0.1 -> 0.35 A (10 mA units)."
 0x88,2,cycle_count,u16,1,1,99,high,true,"Manual: 1-99, default 3. Confirmed by two diffs: 3 -> 7 and 3 -> 9."
 0x8a,2,cycle_delay_min,u16,1,0,9999,high,true,"Manual: 0-9999 min, default 3. Diff: 3 -> 11."
-0x8c,1,cycle_mode,u8,1,0,1,medium,true,"Diff: CHG>DCHG -> DCHG>CHG changed +0x8C 0 -> 1. Values 4 and 5 exist in user memories; names 2-5 follow the manual order and are not verified, so they cannot be written yet."
+0x8c,1,cycle_mode,u8,1,0,5,medium,true,"Diff: CHG>DCHG -> DCHG>CHG changed +0x8C 0 -> 1. Names 2-5 follow the manual order, which the owner confirmed is the order on the charger; no diff of their own. 4 and 5 exist in user memories."
 0x8d,2,charge_safety_timer_min,u16,1,1,9999,high,true,"Manual: 1-9999 min, default off. Confirmed by a diff: off -> 60 min changed +0x8D (earlier guess +0x93 was wrong)."
 0x8f,2,charge_max_capacity_pct,u16,1,50,200,high,true,"Manual: 50-200 %, default 120 %. Confirmed by a diff: 120 -> 150. Packed at an odd offset."
 0x91,2,charge_cut_temp_C,u16,0.1,20,80,high,true,"Manual: 20-80 C, default 45 C. Confirmed by a diff: 45 -> 60 C stored as 600 (tenths of a degree)."
