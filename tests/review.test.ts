@@ -309,3 +309,25 @@ test('built-in memories, Power and other chargers keep their battery type', () =
   forged.bytes[at] = 1;
   assert.deepEqual(unexpectedChanges(parseBak(syntheticBak()), forged), [at]);
 });
+
+test('a copy of an edited memory can change type and still be saved', () => {
+  const before = parseBak(syntheticBak());
+  const bak = parseBak(syntheticBak());
+  setField(bak, 1, 'full_charge_mV', 4250);
+  const slot = addMemory(bak, 1, 'Copy');
+  const created = parseBak(bak.bytes);
+  changeType(bak, slot, 'LiIo', created);
+  assert.deepEqual(unexpectedChanges(before, bak), []);
+  bak.bytes[recordOffset(slot) + 0xd0] = 1; // a byte no setting owns is still refused
+  assert.deepEqual(unexpectedChanges(before, bak), [recordOffset(slot) + 0xd0]);
+});
+
+test('after a change of type, a different value stored behind Not Balance is still listed', () => {
+  const bytes = syntheticBak();
+  bytes[recordOffset(1) + 0x41] = 1; // Not Balance, over charge mode Normal
+  const before = parseBak(bytes);
+  const bak = parseBak(bytes);
+  changeType(bak, 1, 'LiIo', before);
+  setChoice(bak, 1, FIELD_BY_KEY.get('charge_mode')!, EXTRA_CHOICE);
+  assert.ok(listChanges(before, bak).some((c) => c.label === 'Charge: Charge mode' && c.from.includes('stored as')));
+});

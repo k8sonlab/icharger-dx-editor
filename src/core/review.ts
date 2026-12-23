@@ -92,8 +92,9 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
       // After a change of type, compare what the two types show: each may keep a setting in a place of its own.
       if (retyped && !appliesTo(f, type, after.charger)) continue;
       const had = !retyped || appliesTo(f, oldType, after.charger);
-      if (retyped) { if (had && formatChoice(was, slot, f) === formatChoice(after, slot, f)) continue; }
-      else if (!differs(f) && !(merged && differs(merged))) continue;
+      const stored = differs(f) || !!(merged && differs(merged));
+      // A type can name the same stored value differently (0 cells), so after a change of type the names count too.
+      if (had && !stored && (!retyped || formatChoice(was, slot, f) === formatChoice(after, slot, f))) continue;
       const own = fieldFor(f, type, after.charger).label; // some types name a setting their own way
       const label = f.section ? `${f.tab}, ${f.section}: ${own}` : `${f.tab}: ${own}`;
       let from = had ? formatChoice(was, slot, f) : `Not on ${oldType}`;
@@ -129,6 +130,9 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
   }, 0);
   const known = (r: number, slot: number) => (r >= NAME_OFFSET && r < NAME_END ? 0xff : fieldBits(r, batteryType(after, slot)));
   const added = after.recordCount - before.recordCount;
+  // A new memory may be a copy of an edited one that then changed type, so it can hold settings of another type.
+  const retype: readonly string[] = after.charger.retype ?? [];
+  const otherTypes = (r: number, slot: number) => (retype.includes(batteryType(after, slot)) ? retype.reduce((bits, t) => bits | fieldBits(r, t), 0) : 0);
   const system = new Set((after.charger.system ?? []).filter((d) => d.writable).flatMap((d) => Array.from({ length: systemSize(d) }, (_, i) => d.offset + i)));
   const out: number[] = [];
   // A new memory must be a user memory whose unknown bytes are those of one memory that was already there.
@@ -137,7 +141,7 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     const odd = (source: number) => {
       const from = recordOffset(source);
       const bad: number[] = [];
-      for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if ((after.bytes[at + r]! ^ before.bytes[from + r]!) & ~known(r, slot)) bad.push(at + r);
+      for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if ((after.bytes[at + r]! ^ before.bytes[from + r]!) & ~(known(r, slot) | otherTypes(r, slot))) bad.push(at + r);
       return bad;
     };
     let best = odd(0);
@@ -146,7 +150,6 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     out.push(...best);
   }
   // Only a user memory changes type, and only between types the charger profile allows.
-  const retype: readonly string[] = after.charger.retype ?? [];
   for (let slot = 0; slot < before.recordCount; slot++) {
     const from = batteryType(before, slot);
     const to = batteryType(after, slot);

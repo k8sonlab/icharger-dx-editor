@@ -79,6 +79,7 @@ function main(argv: string[]): void {
       if (!inp || !out || slotText === undefined || pairs.length === 0) usage();
       const slot = Number(slotText);
       const bak = load(inp);
+      const opened = parseBak(bak.bytes); // what a change of type returns to
       for (const pair of pairs) {
         const eq = pair.indexOf('=');
         if (eq < 1) throw new Error(`Expected key=value, got "${pair}"`);
@@ -95,7 +96,7 @@ function main(argv: string[]): void {
           const type = BATTERY_TYPES.find((t) => t.toLowerCase() === text.trim().toLowerCase());
           if (!type) throw new Error(`battery_type: "${text}" is not one of ${BATTERY_TYPES.join(', ')}`);
           const have = batteryType(bak, slot);
-          changeType(bak, slot, type);
+          changeType(bak, slot, type, opened);
           console.log(`slot ${slot} battery_type: ${have} -> ${type}`);
           continue;
         }
