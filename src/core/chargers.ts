@@ -51,12 +51,13 @@ export const CHARGERS: readonly Charger[] = [
   DX8,
   {
     id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, ...DUO,
-    builds: ['Dec 12 2016 11:51:14'], // one entry per accepted firmware, as written at 0x0E1A in its backups
+    // One entry per accepted firmware, as written at 0x0E1A in its backups: 2.18, then 2.19.
+    builds: ['Dec 12 2016 11:51:14', 'Jul  9 2020 16:43:26'],
     fields: { ...DUO_FIELDS, cells: { ...cells(6), types: { Pb: { min: 0, ...cells(12) } } } },
   },
   {
     id: '4010DUO', name: '4010 Duo', match: { model: '4010DUO' }, ...DUO,
-    builds: ['Jul  9 2020 16:14:34'],
+    builds: ['Jul  9 2020 16:14:34'], // 2.19
     fields: {
       ...DUO_FIELDS,
       // The manual's feature list says 10S for lithium, its setup page 8S.

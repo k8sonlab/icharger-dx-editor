@@ -39,6 +39,10 @@ test('a Duo backup can be edited, and only its own export goes back in', () => {
   assert.throws(() => applyJson(parseBak(syntheticDuoBak('406DUO')), json), /does not match/);
 });
 
+test('both 406 Duo firmware builds can be edited', () => {
+  for (const build of ['Dec 12 2016 11:51:14', 'Jul  9 2020 16:43:26']) assert.equal(isKnownCharger(parseBak(syntheticDuoBak('406DUO', build))), true);
+});
+
 test('a Duo with another firmware is never changed', () => {
   const bytes = syntheticDuoBak('406DUO', 'Jan  1 2030 00:00:00');
   const bak = parseBak(bytes);
