@@ -6,6 +6,7 @@ import {
   type FieldDef, type Tab,
 } from '../src/core/fields.ts';
 import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { exportCsv } from '../src/core/csv.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -386,19 +387,24 @@ function reviewDialog(s: Session): void {
   dialog.showModal();
 }
 
+const baseName = (s: Session) => s.fileName.replace(/\.bak$/i, '');
+
+function saveFile(data: BlobPart, type: string, name: string): void {
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 function download(s: Session): boolean {
   const stray = unexpectedChanges(s.original, s.bak);
   if (stray.length || layoutProblems(parseBak(s.bak.bytes)).length) {
     byId('dialog').append(el('p', { class: 'hint bad', role: 'alert' }, 'The file was not saved: a safety check found a change outside the known settings. Please report this problem.'));
     return false;
   }
-  const url = URL.createObjectURL(new Blob([Uint8Array.from(s.bak.bytes)], { type: 'application/octet-stream' }));
-  const name = `${s.fileName.replace(/\.bak$/i, '')}-edited.bak`;
-  const a = el('a', { href: url, download: name });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveFile(Uint8Array.from(s.bak.bytes), 'application/octet-stream', `${baseName(s)}-edited.bak`);
   s.saved = Uint8Array.from(s.bak.bytes);
   render();
   return true;
@@ -456,6 +462,8 @@ document.addEventListener('click', (e) => { if (!convertMenu.contains(e.target a
 convertMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { convertMenu.open = false; convertMenu.querySelector('summary')!.focus(); } });
 
 byId('close').addEventListener('click', closeFile);
+// The values as they are on screen now, including unsaved edits. Does not count as saving the .bak.
+byId('export-csv').addEventListener('click', () => { if (session) saveFile(exportCsv(session.bak), 'text/csv', `${baseName(session)}.csv`); });
 byId('review').addEventListener('click', () => {
   if (!session) return;
   if (session.invalid.size || listChanges(session.original, session.bak).length) reviewDialog(session);
