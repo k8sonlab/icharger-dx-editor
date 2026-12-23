@@ -1,0 +1,43 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { FIELD_BY_KEY, formatValue } from '../src/core/fields.ts';
+import { RECORDS_OFFSET, addMemory, batteryType, getField, moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
+import { detectCharger } from '../src/core/chargers.ts';
+import { isKnownCharger, layoutProblems } from '../src/core/review.ts';
+import { applyCsv, exportCsv } from '../src/core/csv.ts';
+import { exportJson } from '../src/core/json.ts';
+import { syntheticBak, syntheticDuoBak } from './helpers.ts';
+
+test('the charger is told apart by the name in the file', () => {
+  assert.equal(detectCharger(syntheticBak()).id, 'DX8');
+  assert.equal(detectCharger(syntheticDuoBak('406DUO')).id, '406DUO');
+  assert.equal(detectCharger(syntheticDuoBak('4010DUO')).id, '4010DUO');
+});
+
+test('Duo battery type numbers are read in the Duo order', () => {
+  const bytes = syntheticDuoBak();
+  const type = FIELD_BY_KEY.get('battery_type')!;
+  for (const [byte, name] of ['LiPo', 'LiIo', 'LiFe', 'NiMH', 'NiCd', 'Pb', 'NiZn', 'LiHV'].entries()) {
+    bytes[RECORDS_OFFSET + 0x3d] = byte;
+    const bak = parseBak(bytes);
+    assert.equal(batteryType(bak, 0), name);
+    assert.equal(formatValue(type, getField(bak, 0, type)), name);
+  }
+  bytes[RECORDS_OFFSET + 0x3d] = 8;
+  assert.match(layoutProblems(parseBak(bytes)).join(' '), /unknown battery type/);
+});
+
+test('a Duo backup can be exported but never changed', () => {
+  const bytes = syntheticDuoBak();
+  const bak = parseBak(bytes);
+  assert.equal(isKnownCharger(bak), false);
+  assert.equal(JSON.parse(exportJson(bak, { appVersion: 't' })).model, '4010DUO');
+  assert.deepEqual(applyCsv(bak, exportCsv(bak)), []);
+  for (const write of [
+    () => setField(bak, 0, 'charge_current_A', 1),
+    () => setName(bak, 1, 'x'),
+    () => moveInOrder(bak, 0, 0),
+    () => addMemory(bak, 0, 'x'),
+  ]) assert.throws(write, /viewed but not changed/);
+  assert.deepEqual(bak.bytes, bytes);
+});

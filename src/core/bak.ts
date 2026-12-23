@@ -2,6 +2,7 @@
 // so this module can be reused unchanged in a browser GUI.
 
 import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, EXTRA_CHOICE, appliesTo, fieldFor, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef, formatValue } from './fields.ts';
+import { detectCharger, type Charger } from './chargers.ts';
 export { EXTRA_CHOICE };
 
 export const FILE_SIZE = 0x5a00;
@@ -29,6 +30,7 @@ export interface Bak {
   recordCount: number;
   order: number[]; // display order, as stored in the order table
   warnings: string[];
+  charger: Charger;
 }
 
 export function parseBak(input: Uint8Array): Bak {
@@ -46,7 +48,7 @@ export function parseBak(input: Uint8Array): Bak {
   const order = Array.from(bytes.subarray(ORDER_OFFSET + 2, ORDER_OFFSET + 2 + recordCount));
   const sorted = [...order].sort((a, b) => a - b);
   if (sorted.some((v, i) => v !== i)) warnings.push('Order table is not a permutation of 0..count-1');
-  return { bytes, recordCount, order, warnings };
+  return { bytes, recordCount, order, warnings, charger: detectCharger(bytes) };
 }
 
 export function recordOffset(slot: number): number {
@@ -57,6 +59,11 @@ function assertSlot(bak: Bak, slot: number): void {
   if (!Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount) {
     throw new Error(`Slot ${slot} out of range (0..${bak.recordCount - 1})`);
   }
+}
+
+/** Every writer calls this: a view-only charger's file is never changed. */
+function assertEditable(bak: Bak): void {
+  if (bak.charger.viewOnly) throw new Error(`${bak.charger.name} backups can be viewed but not changed yet`);
 }
 
 function nameStart(bak: Bak, slot: number): number {
@@ -97,6 +104,7 @@ export const NAME_MAX = NAME_LIMIT - NAME_OFFSET;
  * memory. Any other name is written in full from the start of the name area.
  */
 export function setName(bak: Bak, slot: number, name: string): void {
+  assertEditable(bak);
   assertSlot(bak, slot);
   if (!/^[\x20-\x7e]+$/.test(name)) throw new Error('Name must be printable ASCII and not empty');
   if (name.length > NAME_MAX) throw new Error(`Name longer than ${NAME_MAX} characters`);
@@ -134,6 +142,11 @@ function writeRaw(bytes: Uint8Array, abs: number, kind: FieldDef['kind'], raw: n
 }
 
 export function getField(bak: Bak, slot: number, def: FieldDef): number {
+  // The type is stored differently per charger; callers always get the number that goes with its name.
+  if (def.key === 'battery_type') {
+    const index = (BATTERY_TYPES as readonly string[]).indexOf(batteryType(bak, slot));
+    if (index >= 0) return index;
+  }
   const { offset, kind } = fieldFor(def, batteryType(bak, slot));
   const raw = readRaw(bak.bytes, recordOffset(slot) + offset, kind);
   return Math.round(raw * def.scale * 1e6) / 1e6;
@@ -142,10 +155,11 @@ export function getField(bak: Bak, slot: number, def: FieldDef): number {
 export function batteryType(bak: Bak, slot: number): string {
   assertSlot(bak, slot);
   const t = bak.bytes[recordOffset(slot) + BATTERY_TYPE_OFFSET]!;
-  return BATTERY_TYPES[t] ?? `Type ${t}`;
+  return bak.charger.types[t] ?? `Type ${t}`;
 }
 
 export function setField(bak: Bak, slot: number, key: string, value: number): void {
+  assertEditable(bak);
   assertSlot(bak, slot);
   const def = FIELD_BY_KEY.get(key);
   if (!def) throw new Error(`Unknown field "${key}"`);
@@ -187,6 +201,7 @@ function assertOrder(bak: Bak): void {
 
 /** Moves the memory in physical `slot` to display position `pos` (0 = first). Only the order table changes. */
 export function moveInOrder(bak: Bak, slot: number, pos: number): void {
+  assertEditable(bak);
   assertSlot(bak, slot);
   assertOrder(bak);
   if (!Number.isInteger(pos) || pos < 0 || pos >= bak.recordCount) {
@@ -204,6 +219,7 @@ export function moveInOrder(bak: Bak, slot: number, pos: number): void {
  * Returns the new slot.
  */
 export function addMemory(bak: Bak, source: number, name: string): number {
+  assertEditable(bak);
   assertSlot(bak, source);
   assertOrder(bak);
   const slot = bak.recordCount;

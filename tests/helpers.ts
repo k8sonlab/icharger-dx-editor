@@ -24,3 +24,12 @@ export function syntheticBak(): Uint8Array {
   rec(1, 0x55aa, 3, 'iPo_test'); // marker bytes AA 55; 0x00 at +2 mimics the lost leading character
   return b;
 }
+
+/** The same memories as a Duo writes them: its name in the file, another header and its own type numbers. */
+export function syntheticDuoBak(model = '4010DUO'): Uint8Array {
+  const b = syntheticBak();
+  b.fill(0xff, 0, 0x200);
+  for (let i = 0; i < model.length; i++) b[0x0e0a + i] = model.charCodeAt(i);
+  b[0x0e0a + model.length] = 0;
+  return b;
+}

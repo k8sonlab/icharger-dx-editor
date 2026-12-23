@@ -43,6 +43,7 @@ function main(argv: string[]): void {
   switch (cmd) {
     case 'show': {
       const bak = load(rest[0] ?? usage());
+      if (bak.charger.viewOnly) console.log(`charger: ${bak.charger.name} (view only)`);
       console.log(`records: ${bak.recordCount}, display order: [${bak.order.join(', ')}]`);
       for (const r of listRecords(bak)) {
         const vals = FIELDS.map((f) => `${f.key}=${getField(bak, r.slot, f).toFixed(f.decimals)}`).join(' ');

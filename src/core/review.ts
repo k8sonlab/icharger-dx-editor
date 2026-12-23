@@ -5,7 +5,7 @@ import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
   batteryType, diffBytes, formatChoice, getDisplayName, getField, recordOffset, type Bak,
 } from './bak.ts';
-import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, VOLTAGES, appliesTo, fieldFor, formatValue, type BatteryType, type FieldDef } from './fields.ts';
+import { BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, VOLTAGES, appliesTo, fieldFor, formatValue, type BatteryType, type FieldDef } from './fields.ts';
 
 // First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which
 // of them identify the model and which the firmware, so a mismatch means "do not edit".
@@ -21,14 +21,14 @@ export function layoutProblems(bak: Bak): string[] {
     const o = RECORDS_OFFSET + s * RECORD_SIZE;
     const marker = bak.bytes[o]! | (bak.bytes[o + 1]! << 8);
     if (marker !== 0 && marker !== USER_MARKER) { out.push(`Memory ${s} does not start with a known marker.`); break; }
-    if (bak.bytes[o + BATTERY_TYPE_OFFSET]! >= BATTERY_TYPES.length) { out.push(`Memory ${s} has an unknown battery type.`); break; }
+    if (bak.bytes[o + BATTERY_TYPE_OFFSET]! >= bak.charger.types.length) { out.push(`Memory ${s} has an unknown battery type.`); break; }
   }
   return out;
 }
 
 /** False when the header differs from the only charger this tool was verified against. */
 export function isKnownCharger(bak: Bak): boolean {
-  return KNOWN_HEADER.every((v, i) => bak.bytes[i] === v);
+  return !bak.charger.viewOnly && KNOWN_HEADER.every((v, i) => bak.bytes[i] === v);
 }
 
 export interface ReviewChange { slot: number | null; memory: string; label: string; from: string; to: string }

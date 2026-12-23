@@ -68,7 +68,9 @@ async function openFile(file: File): Promise<void> {
       slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
     };
     if (session.readOnly) {
-      notice('View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
+      notice(bak.charger.viewOnly
+        ? `View only: ${bak.charger.name} backups can be read, but editing stays off until a restored file has been checked on that charger.`
+        : 'View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
     }
   } catch (e) {
     if (request !== openRequest) return;
@@ -103,6 +105,8 @@ function startScreen(): HTMLElement {
     el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
     el('ul', { class: 'chargers', 'aria-label': 'Chargers' },
       el('li', { class: 'ready' }, el('strong', {}, 'DX8'), ' supported'),
+      el('li', {}, el('strong', {}, '406 Duo'), ' view only'),
+      el('li', {}, el('strong', {}, '4010 Duo'), ' view only'),
       el('li', {}, el('strong', {}, 'DX6'), ' planned'),
       el('li', {}, el('strong', {}, 'DX12'), ' planned')),
     el('div', { class: 'drop' },
@@ -170,7 +174,8 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   // A rejected entry stays editable, even if another setting has made the field unused since.
   const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
 
-  let hint = f.options ? '' : rangeText(f);
+  // The ranges are the DX8's, so they are left out on other chargers.
+  let hint = f.options || bak.charger.viewOnly ? '' : rangeText(f);
   if (otherChemistry) {
     const type = batteryType(s.bak, slot);
     const range = f.voltage && VOLTAGES[f.voltage][type as BatteryType];
@@ -536,9 +541,10 @@ function render(): void {
   device.hidden = !s;
   if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
     const known = isKnownCharger(s.bak);
-    device.textContent = known ? 'DX8' : 'Unrecognized charger';
-    device.className = known ? 'badge' : 'badge unknown';
-    device.title = known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+    const duo = s.bak.charger.viewOnly ? s.bak.charger.name : null;
+    device.textContent = duo ?? (known ? 'DX8' : 'Unrecognized charger');
+    device.className = known || duo ? 'badge' : 'badge unknown';
+    device.title = duo ? 'Named in the file. It opens view only' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
     // Every charger but the one this file is from. None can be chosen until its file format is worked out.
     byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'), el('optgroup', { label: 'Not available yet' },
       ...['DX6', 'DX8', 'DX12'].filter((m) => !(known && m === 'DX8')).map((m) => el('option', { value: m, disabled: true }, m))));
