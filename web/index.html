@@ -13,17 +13,9 @@
 <header class="top">
   <div class="brand"><strong>Junsi iCharger DX Series Editor</strong> <span id="filename"></span> <span id="device" class="badge" hidden></span></div>
   <div class="actions">
-    <!-- Placeholder: converting needs mapped DX6 and DX12 files. See "Next steps" in CLAUDE.md. -->
-    <details class="menu" id="convert">
-      <summary class="button">Convert</summary>
-      <div class="menu-items">
-        <button type="button" disabled aria-describedby="convert-note">To DX6</button>
-        <button type="button" disabled aria-describedby="convert-note">To DX8</button>
-        <button type="button" disabled aria-describedby="convert-note">To DX12</button>
-        <p class="hint" id="convert-note">Not available yet. Only the DX8 file format has been worked out.</p>
-      </div>
-    </details>
     <div class="actions" id="actions" hidden>
+      <!-- Placeholder: converting needs mapped DX6 and DX12 files. See "Next steps" in CLAUDE.md. -->
+      <select id="convert" aria-label="Convert to another charger" title="Only the DX8 file format has been worked out."></select>
       <button type="button" id="close">Close file</button>
       <button type="button" id="export-json">Export JSON</button>
       <button type="button" id="import-json">Import JSON</button>

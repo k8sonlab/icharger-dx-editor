@@ -495,6 +495,9 @@ function render(): void {
     device.textContent = known ? 'DX8' : 'Unrecognized charger';
     device.className = known ? 'badge' : 'badge unknown';
     device.title = known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+    // Every charger but the one this file is from. None can be chosen until its file format is worked out.
+    byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'), el('optgroup', { label: 'Not available yet' },
+      ...['DX6', 'DX8', 'DX12'].filter((m) => !(known && m === 'DX8')).map((m) => el('option', { value: m, disabled: true }, m))));
   }
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';
@@ -514,9 +517,6 @@ function updateReviewButton(s: Session): void {
   button.textContent = n ? `Review and save (${n})` : 'Review and save';
 }
 
-const convertMenu = byId('convert') as HTMLDetailsElement;
-document.addEventListener('click', (e) => { if (!convertMenu.contains(e.target as Node)) convertMenu.open = false; });
-convertMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { convertMenu.open = false; convertMenu.querySelector('summary')!.focus(); } });
 
 byId('close').addEventListener('click', closeFile);
 const jsonInput = byId('json-file') as HTMLInputElement;
