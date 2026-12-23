@@ -147,7 +147,7 @@ export function getField(bak: Bak, slot: number, def: FieldDef): number {
     const index = (BATTERY_TYPES as readonly string[]).indexOf(batteryType(bak, slot));
     if (index >= 0) return index;
   }
-  const { offset, kind } = fieldFor(def, batteryType(bak, slot));
+  const { offset, kind } = fieldFor(def, batteryType(bak, slot), bak.charger);
   const raw = readRaw(bak.bytes, recordOffset(slot) + offset, kind);
   return Math.round(raw * def.scale * 1e6) / 1e6;
 }
@@ -166,7 +166,7 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   if (!def.writable) throw new Error(`Field "${key}" is read-only (confidence: ${def.confidence})`);
   const type = batteryType(bak, slot);
   if (!appliesTo(def, type)) throw new Error(`Field "${key}" is not a setting of ${type} memories`);
-  const own = fieldFor(def, type);
+  const own = fieldFor(def, type, bak.charger);
   if (own.unmapped) throw new Error(`Field "${key}": where ${type} memories keep it is not known yet`);
   const problem = valueProblem(own, value);
   if (problem) throw new Error(`Field "${key}": ${problem}`);
@@ -188,7 +188,7 @@ export function setChoice(bak: Bak, slot: number, def: FieldDef, value: number):
 
 export function formatChoice(bak: Bak, slot: number, def: FieldDef): string {
   const value = getChoice(bak, slot, def);
-  return value === EXTRA_CHOICE && def.extraChoice ? def.extraChoice.label : formatValue(fieldFor(def, batteryType(bak, slot)), value);
+  return value === EXTRA_CHOICE && def.extraChoice ? def.extraChoice.label : formatValue(fieldFor(def, batteryType(bak, slot), bak.charger), value);
 }
 
 /** A damaged order table is shown as it is, but never rewritten. */

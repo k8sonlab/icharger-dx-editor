@@ -90,7 +90,7 @@ function main(argv: string[]): void {
         }
         const def = FIELD_BY_KEY.get(key);
         if (!def) throw new Error(`Unknown field "${key}". Fields: name, ${FIELDS.map((f) => f.key).join(', ')}`);
-        const value = parseFieldInput(fieldFor(def, batteryType(bak, slot)), text);
+        const value = parseFieldInput(fieldFor(def, batteryType(bak, slot), bak.charger), text);
         if (Number.isNaN(value)) throw new Error(`${key}: "${text}" is not understood`);
         const have = getField(bak, slot, def);
         setField(bak, slot, key, value);

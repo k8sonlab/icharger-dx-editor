@@ -98,7 +98,7 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
       const idx = col(f.key);
       if (idx < 0 || row[idx] === undefined || row[idx] === '') continue;
       if (oldExport && f.offsets && batteryType(bak, slot) !== 'LiPo') continue;
-      const want = parseFieldInput(fieldFor(f, batteryType(bak, slot)), row[idx]!);
+      const want = parseFieldInput(fieldFor(f, batteryType(bak, slot), bak.charger), row[idx]!);
       const have = getField(bak, slot, f);
       if (Number.isNaN(want)) throw new Error(`Row ${n + 2}, ${f.key}: "${row[idx]}" is not a number`);
       if (Math.abs(want - have) > 1e-9) {

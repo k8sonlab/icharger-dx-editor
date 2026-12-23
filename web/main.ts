@@ -7,6 +7,7 @@ import {
 } from '../src/core/fields.ts';
 import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
+import { CHARGERS } from '../src/core/chargers.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
@@ -104,9 +105,7 @@ function startScreen(): HTMLElement {
     el('h1', {}, 'Edit your battery memories'),
     el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
     el('ul', { class: 'chargers', 'aria-label': 'Chargers' },
-      el('li', { class: 'ready' }, el('strong', {}, 'DX8'), ' supported'),
-      el('li', {}, el('strong', {}, '406 Duo'), ' view only'),
-      el('li', {}, el('strong', {}, '4010 Duo'), ' view only'),
+      ...CHARGERS.map((c) => el('li', { class: c.viewOnly ? undefined : 'ready' }, el('strong', {}, c.name), c.viewOnly ? ' view only' : ' supported')),
       el('li', {}, el('strong', {}, 'DX6'), ' planned'),
       el('li', {}, el('strong', {}, 'DX12'), ' planned')),
     el('div', { class: 'drop' },
@@ -160,7 +159,7 @@ const rangeText = (f: FieldDef): string => {
 
 function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const { slot, bak } = s;
-  const f = fieldFor(def, batteryType(bak, slot));
+  const f = fieldFor(def, batteryType(bak, slot), bak.charger);
   const id = `f-${f.key}`;
   const stateKey = `${slot}:${f.key}`;
   const value = getChoice(bak, slot, f);
@@ -541,10 +540,10 @@ function render(): void {
   device.hidden = !s;
   if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
     const known = isKnownCharger(s.bak);
-    const duo = s.bak.charger.viewOnly ? s.bak.charger.name : null;
-    device.textContent = duo ?? (known ? 'DX8' : 'Unrecognized charger');
-    device.className = known || duo ? 'badge' : 'badge unknown';
-    device.title = duo ? 'Named in the file. It opens view only' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+    const named = s.bak.charger.viewOnly; // the file says which model it is
+    device.textContent = known || named ? s.bak.charger.name : 'Unrecognized charger';
+    device.className = known || named ? 'badge' : 'badge unknown';
+    device.title = named ? 'Named in the file. It opens view only' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
     // Every charger but the one this file is from. None can be chosen until its file format is worked out.
     byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'), el('optgroup', { label: 'Not available yet' },
       ...['DX6', 'DX8', 'DX12'].filter((m) => !(known && m === 'DX8')).map((m) => el('option', { value: m, disabled: true }, m))));

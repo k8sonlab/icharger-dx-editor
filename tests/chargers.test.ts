@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FIELD_BY_KEY, formatValue } from '../src/core/fields.ts';
+import { FIELD_BY_KEY, fieldFor, formatValue } from '../src/core/fields.ts';
 import { RECORDS_OFFSET, addMemory, batteryType, getField, moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
 import { detectCharger } from '../src/core/chargers.ts';
 import { isKnownCharger, layoutProblems } from '../src/core/review.ts';
@@ -40,4 +40,12 @@ test('a Duo backup can be exported but never changed', () => {
     () => addMemory(bak, 0, 'x'),
   ]) assert.throws(write, /viewed but not changed/);
   assert.deepEqual(bak.bytes, bytes);
+});
+
+test('a charger profile changes limits, also for one battery type only', () => {
+  const current = FIELD_BY_KEY.get('charge_current_A')!;
+  const model = { fields: { charge_current_A: { max: 40, types: { NiMH: { max: 10 } } } } };
+  assert.equal(fieldFor(current, 'LiPo', model).max, 40);
+  assert.equal(fieldFor(current, 'NiMH', model).max, 10);
+  assert.equal(fieldFor(current, 'LiPo').max, 30);
 });
