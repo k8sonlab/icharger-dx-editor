@@ -12,7 +12,6 @@ See `docs/fields.csv` (generated from `src/core/fields.ts`), with the evidence f
 |---|---|---|
 | Regenerative: Channel Join | +0x99, changed together with other settings; shown read-only | change it on its own |
 | Balance Only program settings | unknown | change one |
-| Cell voltages for LiIo, LiFe, LiHV, LTO | editable, positions inferred from default values (see `format.md`), not confirmed | change each on the charger to an unusual value and send one backup |
 | Cell voltages for NiZn, Pb; discharge voltage for NiMH, NiCd | not located | change one per type |
 
 ## Not decoded at all

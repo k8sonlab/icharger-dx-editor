@@ -1,7 +1,8 @@
 # Junsi iCharger Backup Editor
 
-> **Experimental.** No file made by this tool has been confirmed on a charger yet. It is worked out
-> from backups of the DX8 (firmware 1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19). Keep your
+> **Experimental.** On one DX8 (firmware 1.19), a file made by this tool has been loaded and checked:
+> new memories with their cell voltages, capacity and currents. Nothing has been confirmed on a Duo. The
+> tool is worked out from backups of the DX8 (1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19). Keep your
 > original backup, check every value on the charger before you connect a battery, and
 > [report back](https://github.com/k8sonlab/icharger-dx-editor/issues) what worked and what did not.
 
@@ -16,7 +17,7 @@ your original backups and treat this as experimental.
 **Planned:** DX6, DX12, S6, S8, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
 
 **After restoring an edited file, check battery type, cells, voltages and currents on the charger's
-screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.
+screen before connecting a battery.** Only part of a DX8 file made by this tool has been checked this way, and nothing on a Duo.
 
 ## Web editor
 Online at <https://icharger-editor.k8sonlab.eu> once published (not live yet).
