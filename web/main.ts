@@ -261,8 +261,8 @@ function openDefaults(): void {
 
 // ---------- start screen ----------
 const SUPPORTED = ['DX8', 'DX12'];
-const EXPERIMENTAL = ['406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
-const PLANNED = ['DX6', 'S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
+const EXPERIMENTAL = ['DX6', '406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
+const PLANNED = ['S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
 
 function chargerList(): HTMLElement {
   const group = (label: string, names: string[], ready?: boolean) =>
@@ -1148,10 +1148,8 @@ function render(): void {
     device.title = s.usb ? 'Named by the charger over USB' : named ? 'Named in the file' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
     // Memories of a recognised file can be copied into a backup of any other charger that has a profile.
     const into = known || named ? CHARGERS.filter((c) => c.id !== s.bak.charger.id) : [];
-    const later = ['DX6']; // needs a backup first
     byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'),
-      ...into.map((c) => el('option', { value: c.id }, c.name)),
-      el('optgroup', { label: 'Not available yet' }, ...later.map((m) => el('option', { value: m, disabled: true }, m))));
+      ...into.map((c) => el('option', { value: c.id }, c.name)));
   }
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';

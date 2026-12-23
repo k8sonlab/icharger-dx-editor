@@ -12,9 +12,9 @@ your original backups and treat this as experimental.
 
 **Supported:** DX8 and DX12.
 
-**Experimental:** 406 Duo and 4010 Duo. They can be edited, but no edited Duo file has been restored on a charger yet. Memories can also be copied between all of these chargers, in any direction ("Convert to" in the editor, or `node src/cli.ts convert from.bak into.bak out.bak`).
+**Experimental:** DX6, 406 Duo and 4010 Duo. They can be edited, but no edited DX6 or Duo file has been restored on a charger yet. No DX6 backup has been seen at all: its file is assumed to be laid out like the DX8's. Memories can also be copied between all of these chargers, in any direction ("Convert to" in the editor, or `node src/cli.ts convert from.bak into.bak out.bak`).
 
-**Planned:** DX6, S6, S8, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
+**Planned:** S6, S8, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
 
 **After restoring an edited file, check battery type, cells, voltages and currents on the charger's
 screen before connecting a battery.** Only part of a DX8 file made by this tool has been checked this way, and nothing on a DX12 or a Duo.

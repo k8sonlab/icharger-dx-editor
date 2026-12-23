@@ -1,7 +1,7 @@
 // One profile per charger, as data: supporting another model, or a firmware that differs, should be a new
 // entry here and not new code. Browser-safe, no Node-only APIs.
 
-import { DX12_SYSTEM, DX8_SYSTEM, type SystemField } from './system.ts';
+import { DX12_SYSTEM, DX6_SYSTEM, DX8_SYSTEM, type SystemField } from './system.ts';
 import { BATTERY_TYPES, FIELD_BY_KEY, type BatteryType, type ChargerFields, type FieldOption } from './fields.ts';
 
 export interface Charger {
@@ -57,6 +57,27 @@ export const DX12: Charger = {
   },
 };
 
+// No DX6 backup has been seen. The owner asked for the layout to be assumed from the DX8 and DX12, and the header
+// is worked out from theirs: the first two bytes read 30182 on the DX8 and 30222 on the DX12, ten for each cell
+// (the Duos step the same way), which makes the DX6 30162. A wrong guess leaves a DX6 file view only. Limits from
+// the DX6 manual V1.0.2; where it says both 12S and 15S for Pb, the lower.
+export const DX6: Charger = {
+  ...DX8,
+  id: 'DX6', name: 'DX6',
+  match: { header: [0xd2, 0x75, 0x55, 0x04, 0xe8, 0x03] },
+  untried: true,
+  system: DX6_SYSTEM,
+  fields: {
+    cells: { ...cells(6), types: { Pb: { min: 0, max: 12, options: DX12_PB_CELLS.slice(0, 13) } } },
+    charge_current_A: { max: 32 },
+    discharge_current_A: { max: 32 },
+    regen_current_limit_A: { max: 32 },
+    regen_voltage_limit_V: { max: 28 },
+    power_voltage_mV: { max: 28000 },
+    power_current_A: { max: 32 },
+  },
+};
+
 // Limits from the makers' manuals: 406DUO V1.2.0 and 4010DUO V2.5. Where a manual has less than a backup of the
 // same model (LiHV, more cycle modes), the firmware is newer than the manual and the DX8 table stands.
 const DUO_FIELDS: ChargerFields = {
@@ -89,6 +110,7 @@ const DUO = {
 export const CHARGERS: readonly Charger[] = [
   DX8,
   DX12,
+  DX6,
   {
     id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, ...DUO,
     // One entry per accepted firmware, as written at 0x0E1A in its backups: 2.18, then 2.19.

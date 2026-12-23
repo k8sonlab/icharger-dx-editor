@@ -86,20 +86,26 @@ export const DX8_SYSTEM: readonly SystemField[] = [
 // input low voltage limit 11 to 48 V, regeneration voltage 12 to 48 V, input power up to 1700 W, and 1200 W
 // charge and 50 W discharge per channel. One backup holds these top powers as its settings, which is what
 // supports the positions.
-const DX12_RANGES: Record<string, [number, number]> = Object.fromEntries([
-  ...[1, 2, 3, 4].flatMap((n): [string, [number, number]][] => [
-    [`input${n}_low_voltage_V`, [11, 48]], [`input${n}_regen_voltage_V`, [12, 48]],
-    [`input${n}_charge_power_W`, [5, 1700]], [`input${n}_regen_power_W`, [5, 1700]],
-  ]),
-  ...[1, 2].flatMap((n): [string, [number, number]][] => [
-    [`ch${n}_charge_power_W`, [5, 1200]], [`ch${n}_discharge_power_W`, [5, 50]],
-  ]),
-]);
+/** The DX8 table with one model's input voltage, input power and output power ranges. */
+function dxSystem(volts: [number, number], regenVolts: [number, number], inputW: number, chargeW: number, dischargeW: number): readonly SystemField[] {
+  const ranges: Record<string, [number, number]> = Object.fromEntries([
+    ...[1, 2, 3, 4].flatMap((n): [string, [number, number]][] => [
+      [`input${n}_low_voltage_V`, volts], [`input${n}_regen_voltage_V`, regenVolts],
+      [`input${n}_charge_power_W`, [5, inputW]], [`input${n}_regen_power_W`, [5, inputW]],
+    ]),
+    ...[1, 2].flatMap((n): [string, [number, number]][] => [
+      [`ch${n}_charge_power_W`, [5, chargeW]], [`ch${n}_discharge_power_W`, [5, dischargeW]],
+    ]),
+  ]);
+  return DX8_SYSTEM.map((d) => {
+    const range = ranges[d.key];
+    return range ? { ...d, min: range[0], max: range[1] } : d;
+  });
+}
 
-export const DX12_SYSTEM: readonly SystemField[] = DX8_SYSTEM.map((d) => {
-  const range = DX12_RANGES[d.key];
-  return range ? { ...d, min: range[0], max: range[1] } : d;
-});
+export const DX12_SYSTEM = dxSystem([11, 48], [12, 48], 1700, 1200, 50);
+// DX6 manual V1.0.2. No DX6 file has been seen, so the positions are assumed to be the DX8's.
+export const DX6_SYSTEM = dxSystem([9, 33], [9, 33], 1500, 900, 40);
 
 export const systemSize = (def: SystemField): number => (def.kind === 'u32' ? 4 : 2);
 

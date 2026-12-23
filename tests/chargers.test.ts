@@ -140,3 +140,18 @@ test('the DX12 charger setup has its own power limits', () => {
   assert.throws(() => setSystem(parseBak(syntheticSetupBak()), 'ch1_discharge_power_W', 50));
   assert.deepEqual(unexpectedChanges(parseBak(bytes), bak), []);
 });
+
+test('a DX6 is told by its worked-out header, takes 6 cells and 32 A, and is marked untried', () => {
+  const bytes = syntheticSetupBak();
+  bytes.set([0xd2, 0x75], 0);
+  const bak = parseBak(bytes);
+  assert.equal(bak.charger.id, 'DX6');
+  assert.equal(bak.charger.untried, true);
+  assert.equal(isKnownCharger(bak), true);
+  setField(bak, 0, 'cells', 6);
+  setField(bak, 0, 'charge_current_A', 32);
+  setSystem(bak, 'ch1_charge_power_W', 900);
+  assert.throws(() => setField(bak, 0, 'cells', 7));
+  assert.throws(() => setSystem(bak, 'ch1_charge_power_W', 901));
+  assert.throws(() => setField(parseBak(syntheticBak()), 0, 'charge_current_A', 32));
+});

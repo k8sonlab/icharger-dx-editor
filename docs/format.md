@@ -18,6 +18,9 @@ From one backup (firmware 1.19, 2026-12-23). Size, order table, record layout an
 - Limits (DX12 manual V1.0.3): lithium and NiZn 12S, Pb 20S, LiHV charge 4.45 V, NiMH and NiCd discharge and Power output 50 V, log interval from 0.2 s. Currents stay at 30 A; the manual's 50 A is for synchronous mode only.
 - Not checked: restoring a written file on a DX12, and USB.
 
+## DX6 (assumed, no file seen)
+Assumed to be the DX8 and DX12 layout. Header worked out as D2 75 55 04 E8 03: the first two bytes, read low byte first, are 30182 on the DX8 and 30222 on the DX12, ten per cell, giving 30162 for 6S. A file with any other header opens view only. Limits from the DX6 manual V1.0.2 (6S, Pb 12S, 32 A, 900 W charge and 40 W discharge per channel, input 9-33 V, Power output 28 V). One DX6 backup would settle the header and layout.
+
 ## 406 Duo and 4010 Duo
 From one backup of each (2026-12-23). Size, order table, record layout, name handling and field offsets match the DX8 as far as checked: built-in memories hold the same defaults, and cell counts, capacities and currents agree with the memory names.
 
