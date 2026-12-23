@@ -893,7 +893,7 @@ function reviewDialog(s: Session): void {
   const added = s.bak.recordCount > s.original.recordCount;
   const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
   if (changes.some((c) => c.memory === 'Charger setup' && c.slot === null)) warn.unshift(s.usb
-    ? 'Writing the charger setup over USB has not been tried on a charger yet. Afterwards, check the whole System Menu before you connect a battery.'
+    ? 'Writing the charger setup over USB has had little testing. Afterwards, check the System Menu before you connect a battery.'
     : 'Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
   if (retyped) warn.unshift('A changed battery type has not been tried on a charger yet. Afterwards, check that memory\u2019s type, cells, voltages and currents on the charger.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });

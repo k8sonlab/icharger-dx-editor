@@ -28,7 +28,7 @@ const ORDER_LOCK = 0x8003;
 const GIVE_ORDER = 0x8004;
 const UNLOCK = 0x55aa;
 const LOCK = 0;
-const SAVE_SYSTEM = 3; // stores the setup at 0x8400 for good. Not tried on a real charger.
+const SAVE_SYSTEM = 3; // stores the setup at 0x8400 for good
 const SAVE_LIST = 4; // stores the list at 0x8800 for good
 const SAVE_MEMORY = 5; // stores the memory at 0x8C00 for good. 1 (run) and the others are not used.
 

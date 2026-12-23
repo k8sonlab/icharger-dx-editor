@@ -47,7 +47,8 @@ The sequence comes from Junsi's document. Tried on one DX8 (firmware 1.19, 2026-
 and restored. The other memories, the list and the setup stayed the same.
 
 ## Writing the charger setup
-**Not tried on a real charger.** Order 3 comes from Junsi's document only.
+Order 3 comes from Junsi's document. Tried on one DX8 (firmware 1.19, 2026-12-23): a change was written and was still there after
+the charger was unpowered. Not every setting has been written on a charger.
 
 Order of work in `writeSystem()`: refuse unless every changed byte belongs to a writable setting of `system.ts` and the new
 value is within its limits (limits are skipped only when an earlier write is undone); both channels ready; read 0x8400 and
@@ -78,5 +79,4 @@ the other 21 memories and the setup unchanged.
 - A changed value (not only a name) as shown on the charger's screen, and changing one from the browser. The tries above ran
   the same code from Node.js; from the browser, a memory was deleted on a real DX8.
 - Selected input source: register 0x8417 (23) should match 0x22E in a `.bak`. Change it once to confirm.
-- Order 3 (save the setup): on the screen, after a power cycle, and whether it needs a restart to take effect.
 - DX12: its device ID and block sizes.
