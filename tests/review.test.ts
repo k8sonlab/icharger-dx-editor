@@ -204,3 +204,9 @@ test('each battery type has only the settings and limits of its charger menus', 
   bak.bytes[type] = 5; // NiMH
   assert.throws(() => setField(bak, 0, 'charge_mode', 1), /not a setting of NiMH/);
 });
+
+test('the earlier Stop when names are still accepted as input', () => {
+  const stop = FIELD_BY_KEY.get('balance_charge_end_raw')!;
+  const old = ['Cells balanced', 'End current reached', 'Either one (OR)', 'Both (AND)'];
+  assert.deepEqual(old.map((name) => parseFieldInput(stop, name)), [0, 1, 2, 3]);
+});

@@ -141,7 +141,12 @@ export const FIELDS: readonly FieldDef[] = [
   },
   {
     key: 'balance_charge_end_raw', tab: 'Charge', label: 'Stop when',
-    offset: 0x2d, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 3, options: named(['End Current OFF, Detect Balance ON', 'End Current ON, Detect Balance OFF', 'End Current OR Detect Balance', 'End Current AND Detect Balance']),
+    offset: 0x2d, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 3, options: [ // the aliases are the names used up to 0.1.1
+      { value: 0, label: 'End Current OFF, Detect Balance ON', alias: 'Cells balanced' },
+      { value: 1, label: 'End Current ON, Detect Balance OFF', alias: 'End current reached' },
+      { value: 2, label: 'End Current OR Detect Balance', alias: 'Either one (OR)' },
+      { value: 3, label: 'End Current AND Detect Balance', alias: 'Both (AND)' },
+    ],
     types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Menu order: 1 OFF/ON (Current off, Balance on), 2 ON/OFF (Current on, Balance off), 3 OR, 4 AND. Diffs: OFF/ON (default) 0, OR 2, AND 3; ON/OFF = 1 by elimination (the menu has only four options). Check the screen after restoring.',
