@@ -12,7 +12,6 @@ See `docs/fields.csv` (generated from `src/core/fields.ts`), with the evidence f
 |---|---|---|
 | Discharge: Balance Enable, Extra Discharge Enable | both in +0x42 from one combined diff: probably bit 1 and bit 0 | toggle each on its own |
 | Regenerative: Channel Join | +0x99, changed together with other settings; shown read-only | change it on its own |
-| Cycle Mode, options 3-6 | +0x8C holds 4 and 5 in user memories; names assumed from the manual's order | read the mode on the charger for such a memory |
 | Channel Mode, auto save, log save to SD, show tick | unknown | toggle each |
 | Balance Only program settings | unknown | change one |
 | Cell voltages for LiIo, LiFe, LiHV, LTO, NiZn | other slots of the tables at +0x50, +0x56 and +0x5C, order not proven | change one per type |

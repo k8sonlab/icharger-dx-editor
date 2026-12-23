@@ -26,7 +26,7 @@ See `docs/format.md`. Confidence levels: high = confirmed by memory names / manu
 
 ## Next steps
 1. Charger test (owner): restore an unedited round-trip file, then one single-field edit, checking the screen before using any battery. This also settles whether there is a checksum. Do this before making the web editor public.
-2. Single-change diffs still wanted: regen channel join, the two discharge flags in +0x42, cycle modes 2-5.
+2. Single-change diffs still wanted: regen channel join, the two discharge flags in +0x42.
 3. Voltage slots for LiIo, LiFe, LiHV and the others are not mapped, so those memories cannot have their cell voltages edited.
 4. Decode the 0xB4-byte global settings block at 0x200 with one change per backup.
 5. DX12 and DX6 (both planned): each needs a baseline backup first, then its own field table and limits per device. After that, enable the choices in the Convert dropdown (`web/main.ts`; it lists every charger except the one the file is from). A converter should start from a real backup of the target charger and copy only known settings into it, checked against that charger's limits; never carry over the header or global settings.
