@@ -52,7 +52,7 @@ export const DX12: Charger = {
   id: 'DX12', name: 'DX12',
   match: { header: [0x0e, 0x76, 0x55, 0x04, 0xe8, 0x03] },
   system: DX12_SYSTEM,
-  usb: { id: 0xa7, write: [] },
+  usb: { id: 0xa7, write: [1109] },
   fields: {
     cells: { ...cells(12), types: { Pb: { min: 0, max: 20, options: DX12_PB_CELLS } } },
     full_charge_mV: { types: { LiHV: { max: 4450 } } },

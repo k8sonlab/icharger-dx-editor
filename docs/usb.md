@@ -7,7 +7,7 @@ DX12, both on firmware 1.19 (2026-12-23). The code is `src/core/usb.ts` (protoco
 | Model | Device ID | Firmware | Over USB |
 |---|---|---|---|
 | DX8 | 0xA6 | 1.19 | read and write |
-| DX12 | 0xA7 | 1.19 | read only: writing has not been tried |
+| DX12 | 0xA7 | 1.19 | read and write |
 
 This is the `usb` entry of each profile in `src/core/chargers.ts`. The start page takes its list from there. The DX12 answers
 at the same addresses with the same block sizes, its built-in memories read like the DX8's, and every setup value was within
@@ -85,8 +85,13 @@ read showed the expected list, with all other memories and the setup unchanged. 
 Tried on one DX8 (firmware 1.19, 2026-12-23): a copy was added as memory 22. A separate read showed it in the list, with
 the other 21 memories and the setup unchanged.
 
+## Tried on a DX12
+On one DX12 (firmware 1.19, 2026-12-23), with the same code from Node.js: a memory was added, its capacity changed, and the
+memory deleted; the key tone volume was changed by one step and put back. Each step was read back. A separate read
+afterwards showed the list, all ten memories and the setup exactly as before.
+
 ## To check
 - A changed value (not only a name) as shown on the charger's screen, and changing one from the browser. The tries above ran
   the same code from Node.js; from the browser, a memory was deleted on a real DX8.
 - Selected input source: register 0x8417 (23) should match 0x22E in a `.bak`. Change it once to confirm.
-- DX12: writing a memory, the list and the setup; live values with a battery.
+- DX12: a written value as shown on its screen, writing from the browser, and live values with a battery.

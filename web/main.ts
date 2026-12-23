@@ -304,7 +304,7 @@ function startScreen(): HTMLElement {
         void connectUsb().finally(() => { button.disabled = false; });
       } }, 'Connect to a USB charger'),
       usbList(),
-      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values, and writes your changes back where that has been tried. Other models are not known over USB yet.' : 'Needs Chrome or Edge on a computer.')),
+      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values, and writes your changes back. Other firmware is read only, and other models are not known over USB yet.' : 'Needs Chrome or Edge on a computer.')),
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
