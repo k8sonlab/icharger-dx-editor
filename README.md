@@ -10,7 +10,7 @@ your original backups and treat this as experimental.
 
 **Supported:** DX8.
 
-**Experimental:** 406 Duo and 4010 Duo. They can be edited, but no edited Duo file has been restored on a charger yet. Their memories can also be copied into a DX8 backup ("Convert to" in the editor, or `node src/cli.ts convert duo.bak dx8.bak out.bak`).
+**Experimental:** 406 Duo and 4010 Duo. They can be edited, but no edited Duo file has been restored on a charger yet. Memories can also be copied between the DX8 and either Duo, in any direction ("Convert to" in the editor, or `node src/cli.ts convert from.bak into.bak out.bak`).
 
 **Planned:** DX6, DX12, S6, S8, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
 
