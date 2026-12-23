@@ -146,6 +146,9 @@ export function getField(bak: Bak, slot: number, def: FieldDef): number {
   if (def.key === 'battery_type') {
     const index = (BATTERY_TYPES as readonly string[]).indexOf(batteryType(bak, slot));
     if (index >= 0) return index;
+    // A type this charger does not have must not read as one of the known numbers (8 would be Pb).
+    const raw = bak.bytes[recordOffset(slot) + BATTERY_TYPE_OFFSET]!;
+    return raw < BATTERY_TYPES.length ? BATTERY_TYPES.length + raw : raw;
   }
   const { offset, kind } = fieldFor(def, batteryType(bak, slot), bak.charger);
   const raw = readRaw(bak.bytes, recordOffset(slot) + offset, kind);
