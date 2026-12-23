@@ -25,6 +25,7 @@ interface Session {
   slot: number;
   tab: Tab;
   setup?: boolean; // the charger setup is shown instead of the selected memory
+  source?: number; // the input source shown in the charger setup, 1 to 4
   invalid: Map<string, string>; // "slot:key" or "setup:key" -> rejected text, kept so the person can correct it
   saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
 }
@@ -311,13 +312,14 @@ function viewSwitch(s: Session): HTMLElement {
       [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')));
 }
 
-function setupRow(s: Session, d: SystemField): HTMLElement {
+function setupRow(s: Session, d: SystemField, unused = false): HTMLElement {
   const id = `s-${d.key}`;
   const stateKey = `setup:${d.key}`;
   const value = getSystem(s.bak.bytes, d);
   const before = getSystem(s.baseline.bytes, d);
   const rejected = s.invalid.get(stateKey);
-  const locked = s.readOnly || !d.writable;
+  // A rejected entry stays editable, so that it can be corrected.
+  const locked = s.readOnly || !d.writable || (unused && rejected === undefined);
   const range = `${d.min} to ${d.max}${d.unit ? ` ${d.unit}` : ''}${d.zeroMeans ? `, or 0 for ${d.zeroMeans}` : ''}`;
   const restore = () => restoreBytes(s, d.offset, systemSize(d));
   const store = (v: number, text: string) => {
@@ -326,7 +328,7 @@ function setupRow(s: Session, d: SystemField): HTMLElement {
     else { s.invalid.delete(stateKey); setSystem(s.bak, d.key, v); }
     refreshKeepingFocus(id);
   };
-  const hint = !d.writable ? 'Can be viewed but not changed here yet.' : d.options || (d.slider && value >= d.min && value <= d.max) ? '' : range;
+  const hint = !d.writable ? 'Can be viewed but not changed here yet.' : unused ? 'Used only when regenerative is on.' : d.options || (d.slider && value >= d.min && value <= d.max) ? '' : range;
   let control: HTMLElement;
   if (d.options?.[0]?.label === 'Off' && value <= 1) {
     control = el('input', { id, type: 'checkbox', checked: value === 1, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store((e.target as HTMLInputElement).checked ? 1 : 0, '') });
@@ -371,13 +373,36 @@ function setupRow(s: Session, d: SystemField): HTMLElement {
         } }, 'Undo'))));
 }
 
+/** The four input sources share one panel: pick one, and see its limits. */
+function inputSources(s: Session): HTMLElement {
+  const fields = s.bak.charger.system!;
+  const source = s.source ?? 1;
+  const of = (n: number) => fields.filter((d) => d.key.startsWith(`input${n}_`));
+  const value = (bak: Bak, key: string) => { const d = fields.find((f) => f.key === key)!; return formatSystem(d, getSystem(bak.bytes, d)); };
+  const pick = (n: number) => {
+    const bad = of(n).some((d) => s.invalid.has(`setup:${d.key}`));
+    const edited = of(n).some((d) => getSystem(s.bak.bytes, d) !== getSystem(s.baseline.bytes, d));
+    return el('button', { type: 'button', id: `source-${n}`, 'aria-pressed': String(n === source), onclick: () => { s.source = n; render(); byId(`source-${n}`).focus(); } },
+      el('span', { class: 'what' }, `Source ${n}`, bad ? el('b', { class: 'bad' }, 'needs fixing') : edited && el('b', { class: 'edited' }, 'edited')),
+      el('span', { class: 'meta' }, `${value(s.bak, `input${n}_low_voltage_V`)}, ${value(s.bak, `input${n}_current_A`)}`),
+      el('span', { class: 'meta' }, value(s.bak, `input${n}_regen`) === 'On' ? 'Regenerative on' : 'Regenerative off'));
+  };
+  const on = value(s.bak, `input${source}_regen`) === 'On';
+  return el('fieldset', { class: 'group' },
+    el('legend', {}, 'Input limit'),
+    el('div', { class: 'sources', role: 'group', 'aria-label': 'Input source' }, ...[1, 2, 3, 4].map(pick)),
+    // As on the charger, the regeneration limits are greyed out while it is off. Their values stay in the file.
+    ...of(source).map((d) => setupRow(s, d, !on && d.key.includes('_regen_'))));
+}
+
 function setupEditor(s: Session): HTMLElement {
   const fields = s.bak.charger.system!;
-  const sections = [...new Set(fields.map((d) => d.section))];
+  const isInput = (d: SystemField) => d.key.startsWith('input');
+  const sections = [...new Set(fields.map((d) => (isInput(d) ? 'Input limit' : d.section)))];
   return el('section', { class: 'editor', 'aria-label': 'Charger setup' },
     el('div', { class: 'title' }, el('h1', {}, 'Charger setup')),
     el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Temperatures are shown in Celsius here, whichever unit the charger uses. LCD screen settings are not shown yet.'),
-    el('div', { id: 'panel' }, ...sections.map((sec) => el('fieldset', { class: 'group' },
+    el('div', { id: 'panel' }, ...sections.map((sec) => sec === 'Input limit' ? inputSources(s) : el('fieldset', { class: 'group' },
       el('legend', {}, sec),
       ...fields.filter((d) => d.section === sec).map((d) => setupRow(s, d))))));
 }
@@ -628,6 +653,8 @@ function reviewDialog(s: Session): void {
         close();
         const [at, k] = [...s.invalid.keys()][0]!.split(':') as [string, string];
         s.setup = at === 'setup';
+        const input = s.setup && /^input(\d)_/.exec(k);
+        if (input) s.source = Number(input[1]);
         if (!s.setup) { s.slot = Number(at); s.tab = FIELD_BY_KEY.get(k)?.tab ?? 'Setup'; }
         render();
         byId(`${s.setup ? 's' : 'f'}-${k}`).focus();
