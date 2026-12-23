@@ -5,9 +5,16 @@ import {
   BATTERY_TYPES, VOLTAGES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
   type BatteryType, type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, deleteMemory, hasMemory, insertMemory, isBuiltIn, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, changeType, retypeProblem, batteryType, listRecords, moveInOrder, parseBak, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
+import { convert, planConversion } from '../src/core/convert.ts';
+import { formatSystem, getSystem, systemProblem, systemSize, type SystemField } from '../src/core/system.ts';
+import { CHARGERS, type Charger } from '../src/core/chargers.ts';
+import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
+import { setUpTheme } from './theme.ts';
+import { openCharger, usbSupported } from './hid.ts';
+import { MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -20,11 +27,34 @@ interface Session {
   readOnly: boolean; // unknown charger or firmware: look, but do not save
   slot: number;
   tab: Tab;
-  invalid: Map<string, string>; // "slot:key" -> rejected text, kept so the person can correct it
+  setup?: boolean; // the charger setup is shown instead of the selected memory
+  usb?: UsbSnapshot; // read from a charger or a USB backup, so there is no .bak to save
+  live?: boolean; // the live values are shown
+  backupOffered?: boolean; // a USB backup is offered once per connection, before the first write
+  lastWrite?: MemoryWrite[]; // what "Undo last write" puts back
+  source?: number; // the input source shown in the charger setup, 1 to 4
+  fromDefaults?: boolean; // started from the bundled defaults, not from the person's own backup
+  invalid: Map<string, string>; // "slot:key" or "setup:key" -> rejected text, kept so the person can correct it
   saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
 }
 
+/** One memory on the charger, before and after a write. Undoing an add is a delete, and the other way round. */
+const SETUP_SLOT = -1;
+const ORDER_SLOT = -2;
+
+interface MemoryWrite {
+  kind: 'edit' | 'add' | 'delete' | 'order' | 'setup';
+  slot: number; name: string; // the charger setup and the list order are in no slot: SETUP_SLOT, ORDER_SLOT
+  before: Uint8Array; after: Uint8Array; // the same for an add and a delete, empty for an order
+  order?: readonly number[]; // add and delete: the charger's list with this memory in it. order: the new order
+  previous?: readonly number[]; // order: the order it replaces
+}
+
 let session: Session | null = null;
+let writing = false; // a memory is being written: no live values, and no leaving the page unasked
+
+interface Connection { usb: UsbCharger; close(): Promise<void> }
+let connection: Connection | null = null; // the charger on the USB cable, while its session is open
 
 // ---------- small DOM helpers ----------
 type Child = Node | string | null | undefined | false;
@@ -63,12 +93,18 @@ async function openFile(file: File): Promise<void> {
     const problems = layoutProblems(original);
     if (problems.length) throw new Error(problems.join(' '));
     const bak = parseBak(bytes);
+    disconnect();
     session = {
       fileName: file.name, original, bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
       slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
     };
+    if (bak.charger.untried && !bak.charger.viewOnly) {
+      notice(`Editing ${bak.charger.name} files has not been tried on a charger yet. Keep your original backup, and check every value on the charger after restoring.`);
+    }
     if (session.readOnly) {
-      notice('View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
+      notice(bak.charger.viewOnly
+        ? `View only: this ${bak.charger.name} backup is from a firmware this tool has not seen, so editing is switched off.`
+        : 'View only: this file has a header this tool does not know. It may come from another model or firmware, so editing is switched off.');
     }
   } catch (e) {
     if (request !== openRequest) return;
@@ -80,9 +116,128 @@ async function openFile(file: File): Promise<void> {
 function closeFile(): void {
   if (hasUnsaved() && !confirm('Close the file and discard your unsaved changes?')) return;
   openRequest++;
+  disconnect();
   session = null;
   notice(null);
   render();
+}
+
+// ---------- a charger on the USB cable ----------
+function disconnect(): void {
+  const old = connection;
+  connection = null;
+  void old?.close().catch(() => {}); // it may be unplugged already
+}
+
+/** The connection is gone, so nothing can be written any more. Edits stay visible. */
+function lostCharger(s: Session): void {
+  s.live = false;
+  s.readOnly = true;
+  s.lastWrite = undefined;
+}
+
+function showSnapshot(usb: UsbSnapshot, fileName: string, text: string, readOnly = true): void {
+  const bak = snapshotToBak(usb);
+  session = {
+    fileName, usb, original: snapshotToBak(usb), bak, baseline: snapshotToBak(usb), readOnly,
+    slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bak.bytes),
+  };
+  notice(text);
+  render();
+}
+
+async function connectUsb(): Promise<void> {
+  if (connection) return;
+  const request = ++openRequest;
+  const status = byId('usb-status');
+  let mine: Connection | null = null;
+  try {
+    const link = await openCharger(() => {
+      if (!mine || connection !== mine) return;
+      connection = null;
+      const edited = session !== null && hasUnsaved();
+      if (session) lostCharger(session);
+      notice(`The charger was disconnected. What was read from it is still shown${edited ? ', but your unwritten changes can no longer be written' : ''}.`);
+      render();
+    });
+    if (!link) return; // nothing was picked
+    if (request !== openRequest) { await link.close(); return; }
+    const usb = new UsbCharger(link);
+    mine = { usb, close: () => link.close() };
+    connection = mine;
+    const snapshot = await usb.pull((done, total) => { status.textContent = `Reading memory ${done} of ${total}\u2026`; });
+    if (connection !== mine) return;
+    const editable = canWrite(snapshot);
+    showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, editable
+      ? 'Connected over USB. You can add memories, edit your own and the charger setup, and write them to the charger. You can also move memories in the list. Built-in memories cannot be edited.'
+      : `Connected over USB. View only: writing has not been tried on a ${modelOf(snapshot)} with firmware ${firmwareText(snapshot.firmware)} yet. You can look at everything, watch the live values and save a USB backup.`, !editable);
+    void pollLive(mine);
+  } catch (e) {
+    if (mine && connection === mine) disconnect();
+    if (request === openRequest) notice(`Could not read the charger. ${(e as Error).message}.`);
+    status.textContent = '';
+  }
+}
+
+async function openUsbBackup(file: File): Promise<void> {
+  const request = ++openRequest;
+  try {
+    if (file.size > 1_000_000) throw new Error('This file is too large to be a USB backup');
+    const usb = importSnapshot(await file.text());
+    if (request !== openRequest) return;
+    disconnect();
+    showSnapshot(usb, file.name, 'View only: this is a USB backup. It cannot be restored to a charger yet.');
+  } catch (e) {
+    if (request === openRequest) notice(`Could not open ${file.name}. ${(e as Error).message}.`);
+  }
+}
+
+const isJson = (f: File) => /\.json$/i.test(f.name);
+
+/** Refreshes the live values about once a second, for as long as this connection is open. */
+async function pollLive(mine: Connection): Promise<void> {
+  while (connection === mine) {
+    if (session?.live && !document.hidden && !writing) {
+      try {
+        const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
+        if (connection === mine) document.getElementById('live')?.replaceChildren(...liveChannels(channels));
+      } catch (e) {
+        if (connection !== mine) return;
+        disconnect();
+        if (session) lostCharger(session);
+        notice(`Live values stopped. ${(e as Error).message}.`);
+        render();
+        return;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+function liveChannels(channels: ChannelStatus[]): HTMLElement[] {
+  return channels.map((c, i) => {
+    // Only "ready" is documented, so the rest is told from the direction of the current.
+    const state = c.run === 0 ? 'Ready' : c.currentA > 0 ? 'Charging' : c.currentA < 0 ? 'Discharging' : `Status ${c.run}`;
+    const item = (label: string, value: string) => [el('dt', {}, label), el('dd', {}, value)];
+    const cells = c.cellsMV;
+    return el('section', { class: 'channel', 'aria-labelledby': `live-${i + 1}` },
+      el('h2', { id: `live-${i + 1}` }, `CH-${i + 1} `, el('span', { class: 'badge' }, state)),
+      el('dl', { class: 'live' },
+        ...item('Voltage', `${c.outputV.toFixed(2)} V`), ...item('Current', `${c.currentA.toFixed(2)} A`),
+        ...item('Capacity', `${c.capacityMAh} mAh`), ...item('Input', `${c.inputV.toFixed(2)} V`),
+        ...item('Temperature', `${c.internalC.toFixed(1)} \u00B0C`),
+        ...(c.run !== 0 && c.error ? item('Error code', String(c.error)) : []),
+        ...cells.flatMap((mv, n) => item(`Cell ${n + 1}`, `${(mv / 1000).toFixed(3)} V`)),
+        ...(cells.length > 1 ? item('Cell difference', `${Math.max(...cells) - Math.min(...cells)} mV`) : [])),
+      cells.length === 0 && el('p', { class: 'hint' }, 'No cells connected.'));
+  });
+}
+
+function liveView(): HTMLElement {
+  return el('section', { class: 'editor', 'aria-label': 'Live values' },
+    el('div', { class: 'title' }, el('h1', {}, 'Live values')),
+    el('p', { class: 'hint' }, 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
+    el('div', { id: 'live', class: 'channels' }, el('p', { class: 'hint' }, 'Reading\u2026')));
 }
 
 /** Text typed into the focused field that has not been stored yet; that happens when the field loses focus. */
@@ -92,28 +247,71 @@ const hasDraft = () => {
 };
 const hasUnsaved = () => session !== null && (hasDraft() || session.invalid.size > 0 || !sameBytes(session.bak.bytes, session.saved));
 
+const DEFAULTS_NOTICE = 'This is a try-out with DX8 defaults, so it cannot be saved as a .bak. To make a file for your charger, open a backup from it.';
+
+/** Opens the bundled DX8 defaults, to try the editor without a backup at hand. */
+function openDefaults(): void {
+  openRequest++;
+  const bytes = dx8Defaults();
+  const bak = parseBak(bytes);
+  disconnect();
+  session = {
+    fileName: 'DX8-defaults.bak', original: parseBak(bytes), bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
+    slot: bak.order[0]!, tab: 'Setup', fromDefaults: true, invalid: new Map(), saved: Uint8Array.from(bytes),
+  };
+  notice(DEFAULTS_NOTICE);
+  render();
+}
+
 // ---------- start screen ----------
+const SUPPORTED = ['DX8', 'DX12'];
+const EXPERIMENTAL = ['DX6', '406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
+const PLANNED = ['S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
+
+/** Which models can be connected, taken from the same data that decides what may be written. */
+function usbList(): HTMLElement {
+  const models = CHARGERS.flatMap((c) => (c.usb ? [{ name: c.name, write: c.usb.write }] : []));
+  const group = (label: string, items: string[], ready?: boolean) =>
+    (items.length ? [el('dt', {}, label), el('dd', {}, el('ul', { class: ready ? 'ready' : undefined }, ...items.map((n) => el('li', {}, n))))] : []);
+  return el('dl', { class: 'chargers', id: 'usb-models', 'aria-label': 'Chargers that work over USB' },
+    ...group('Read and write', models.filter((m) => m.write.length).map((m) => `${m.name} (firmware ${m.write.map(firmwareText).join(', ')})`), true),
+    ...group('Read only', models.filter((m) => !m.write.length).map((m) => m.name)));
+}
+
+function chargerList(): HTMLElement {
+  const group = (label: string, names: string[], ready?: boolean) =>
+    [el('dt', {}, label), el('dd', {}, el('ul', { class: ready ? 'ready' : undefined }, ...names.map((n) => el('li', {}, n))))];
+  return el('dl', { class: 'chargers', 'aria-label': 'Chargers' }, ...group('Supported', SUPPORTED, true), ...group('Experimental', EXPERIMENTAL), ...group('Planned', PLANNED));
+}
+
 function startScreen(): HTMLElement {
-  const input = el('input', { type: 'file', id: 'file', accept: '.bak,.BAK', class: 'visually-hidden', onchange: () => {
+  const input = el('input', { type: 'file', id: 'file', accept: '.bak,.BAK,.json', class: 'visually-hidden', onchange: () => {
     const f = input.files?.[0];
-    if (f) void openFile(f);
+    if (f) void (isJson(f) ? openUsbBackup(f) : openFile(f));
   } });
   return el('section', { class: 'start' },
     el('h1', {}, 'Edit your battery memories'),
     el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
-    el('ul', { class: 'chargers', 'aria-label': 'Chargers' },
-      el('li', { class: 'ready' }, el('strong', {}, 'DX8'), ' supported'),
-      el('li', {}, el('strong', {}, 'DX6'), ' planned'),
-      el('li', {}, el('strong', {}, 'DX12'), ' planned')),
+    chargerList(),
     el('div', { class: 'drop' },
       input,
       el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
-      el('p', {}, 'or drop it anywhere on this page')),
+      el('p', {}, 'or drop it anywhere on this page'),
+      el('button', { type: 'button', onclick: openDefaults }, 'Try it with DX8 defaults'),
+      el('p', { class: 'hint' }, 'No backup at hand? Look around with a blank DX8.')),
+    el('div', { class: 'drop' },
+      el('button', { type: 'button', id: 'connect', class: 'primary', disabled: !usbSupported, onclick: (e: Event) => {
+        const button = e.currentTarget as HTMLButtonElement;
+        button.disabled = true;
+        void connectUsb().finally(() => { button.disabled = false; });
+      } }, 'Connect to a USB charger'),
+      usbList(),
+      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values, and writes your changes back. Other firmware is read only, and other models are not known over USB yet.' : 'Needs Chrome or Edge on a computer.')),
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
       el('li', {}, 'Keep the original backup. This page never changes it.'),
-      el('li', {}, 'The file format was worked out from one DX8, without documentation from the maker.'),
+      el('li', {}, 'The file formats were worked out from a few backups, without documentation from the maker.'),
       el('li', {}, 'After restoring, check the battery type, cells, voltages and currents on the charger before you connect a battery. Wrong values can cause a fire.')));
 }
 
@@ -129,18 +327,18 @@ function memoryList(s: Session): HTMLElement {
   const list = el('ol', { class: 'memories' });
   s.bak.order.forEach((slot, pos) => {
     const r = records.get(slot)!;
-    const flag = slotInvalid(s, slot) ? 'needs fixing' : slot >= s.original.recordCount ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
+    const flag = slotInvalid(s, slot) ? 'needs fixing' : !hasMemory(s.original, slot) ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
     list.append(el('li', {
-      'data-slot': slot, class: slot === s.slot ? 'selected' : undefined,
+      'data-slot': slot, class: slot === s.slot && !s.setup ? 'selected' : undefined,
       onpointerdown: s.readOnly ? undefined : (e: PointerEvent) => startReorder(e, e.currentTarget as HTMLElement, (to) => { moveInOrder(s.bak, slot, to); render(); }),
     },
       !s.readOnly && el('span', { class: 'grip', title: 'Drag to move', 'aria-hidden': 'true' }, '\u283F'),
-      el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot ? 'true' : undefined, onclick: () => { s.slot = slot; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
+      el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot && !s.setup ? 'true' : undefined, onclick: () => { s.slot = slot; s.setup = false; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
         el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
         el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
           el('span', { class: 'meta' }, batteryType(s.bak, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
       // Next to the selected row, so that it is one Tab away from it.
-      !s.readOnly && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
+      !s.readOnly && !s.setup && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
@@ -154,13 +352,50 @@ const rangeText = (f: FieldDef): string => {
   return f.zeroMeans ? `${range}, or 0 for ${f.zeroMeans}` : range;
 };
 
-function fieldRow(s: Session, def: FieldDef): HTMLElement {
+/** The file as this memory's current type would read it, which is what a setting's "Was" and Undo go by. */
+function asOpened(s: Session): Bak {
+  const at = recordOffset(s.slot) + FIELD_BY_KEY.get('battery_type')!.offset;
+  if (s.baseline.bytes[at] === s.bak.bytes[at]) return s.baseline;
+  const bytes = Uint8Array.from(s.baseline.bytes);
+  bytes[at] = s.bak.bytes[at]!;
+  return { ...s.baseline, bytes };
+}
+
+function retype(s: Session, type: BatteryType): void {
+  changeType(s.bak, s.slot, type, s.baseline);
+  // Rejected entries were typed against the other type's ranges.
+  for (const k of [...s.invalid.keys()]) if (k.startsWith(`${s.slot}:`) && k !== `${s.slot}:name`) s.invalid.delete(k);
+  refreshKeepingFocus('f-battery_type');
+}
+
+function typeRow(s: Session, def: FieldDef): HTMLElement {
   const { slot, bak } = s;
-  const f = fieldFor(def, batteryType(bak, slot));
+  const type = batteryType(bak, slot);
+  const before = batteryType(s.baseline, slot);
+  const id = `f-${def.key}`;
+  const types = bak.charger.retype!;
+  const select = el('select', { id, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => retype(s, (e.target as HTMLSelectElement).value as BatteryType) },
+    ...types.map((t) => el('option', { value: t }, t)));
+  select.value = type;
+  return el('div', { class: `row${type !== before ? ' changed' : ''}` },
+    el('label', { for: id }, def.label),
+    el('div', { class: 'control' }, select,
+      el('p', { id: `${id}-hint`, class: 'hint' }, type === before
+        ? 'Changing it keeps your other settings and sets the cell voltages to the new type\u2019s defaults.'
+        : 'The cell voltages are now this type\u2019s defaults. Check the cell count and currents for this battery.'),
+      type !== before && el('p', { class: 'was' }, `Was ${before}. `,
+        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': 'Undo change to Battery type', onclick: () => retype(s, before as BatteryType) }, 'Undo'))));
+}
+
+function fieldRow(s: Session, def: FieldDef): HTMLElement {
+  if (def.key === 'battery_type' && !s.readOnly && !retypeProblem(s.bak, s.slot)) return typeRow(s, def);
+  const { slot, bak } = s;
+  const f = fieldFor(def, batteryType(bak, slot), bak.charger);
   const id = `f-${f.key}`;
   const stateKey = `${slot}:${f.key}`;
   const value = getChoice(bak, slot, f);
-  const before = getChoice(s.baseline, slot, f);
+  const opened = asOpened(s);
+  const before = getChoice(opened, slot, f);
   const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
   const rejected = s.invalid.get(stateKey);
   const otherChemistry = f.unmapped === true;
@@ -168,12 +403,14 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const inactive = !!parent && !isActive(f, getChoice(bak, slot, parent));
   if (otherChemistry) s.invalid.delete(stateKey); // the field cannot be edited, so nothing can be pending in it
   // A rejected entry stays editable, even if another setting has made the field unused since.
-  const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
+  const builtInOverUsb = !!s.usb && isBuiltIn(bak, slot);
+  const locked = s.readOnly || builtInOverUsb || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
 
   let hint = f.options ? '' : rangeText(f);
   if (otherChemistry) {
     const type = batteryType(s.bak, slot);
-    const range = f.voltage && VOLTAGES[f.voltage][type as BatteryType];
+    // These ranges are the DX8's.
+    const range = !bak.charger.viewOnly && f.voltage && VOLTAGES[f.voltage][type as BatteryType];
     const volts = (mv: number) => (mv / 1000).toFixed(2);
     hint = `Not available for ${type} yet. Its position in the file is not known.`
       + (range ? ` On the charger${range.wholePack ? ', for the whole pack' : ''}: ${volts(range.min)} to ${volts(range.max)} V, default ${volts(range.def)} V.` : '');
@@ -184,11 +421,13 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
     hint = `${not === undefined ? 'Used only' : 'Not used'} when ${parent!.label.toLowerCase()} is ${name}.`;
   }
   else if (!f.writable) hint = 'Can be viewed but not changed here yet.';
-  else if (f.offsets && batteryType(bak, slot) !== 'LiPo') hint = `${rangeText(f)}. Not yet confirmed on a charger for ${batteryType(bak, slot)}: check it there.`;
   const problem = rejected === undefined ? '' : `Enter ${f.options ? 'one of the choices' : rangeText(f)}.`;
 
   const restore = (d: FieldDef) => restoreBytes(s, recordOffset(slot) + d.offset, d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1);
-  const restoreField = () => { restore(f); if (merged) restore(merged); };
+  const restoreField = () => {
+    if (f.bit !== undefined) setField(bak, slot, f.key, getField(s.baseline, slot, f)); // the byte is shared
+    else { restore(f); if (merged) restore(merged); }
+  };
 
   const store = (v: number, text: string) => {
     if (merged) {
@@ -202,6 +441,8 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   let control: HTMLElement;
   if (otherChemistry) {
     control = el('input', { id, type: 'text', value: 'Unknown', disabled: true, 'aria-describedby': `${id}-hint` });
+  } else if (f.options?.length === 2 && f.options[0]!.label === 'Off' && f.options[1]!.label === 'On' && findOption(f, value)) {
+    control = el('input', { id, type: 'checkbox', checked: value !== 0, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store((e.target as HTMLInputElement).checked ? 1 : 0, '') });
   } else if (f.options) {
     const known = value === EXTRA_CHOICE && f.extraChoice ? { value } : findOption(f, value);
     control = el('select', { id, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store(Number((e.target as HTMLSelectElement).value), '') },
@@ -226,14 +467,16 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
       unit && el('span', { class: 'unit' }, unit));
   }
   // Compared as stored: an import can change what sits behind "Not Balance" without changing what is shown.
-  const changed = [f, merged].some((d) => !!d && getField(bak, slot, d) !== getField(s.baseline, slot, d));
+  const changed = [f, merged].some((d) => !!d && getField(bak, slot, d) !== getField(opened, slot, d));
+  // After a change of type, what the file held may be something the new type does not take.
+  const undoable = opened === s.baseline || !valueProblem(f, getField(opened, slot, f));
   return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
     el('label', { for: id }, f.label),
     el('div', { class: 'control' }, control,
       value === 0 && f.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, f.zeroMeans),
       el('p', { id: `${id}-hint`, class: problem ? 'hint bad' : 'hint' }, problem || hint),
-      changed && el('p', { class: 'was' }, `Was ${formatChoice(s.baseline, slot, f)}. `,
-        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
+      changed && el('p', { class: 'was' }, `Was ${formatChoice(opened, slot, f)}. `,
+        undoable && el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
           s.invalid.delete(stateKey);
           restoreField();
           refreshKeepingFocus(id);
@@ -249,7 +492,7 @@ function nameRow(s: Session): HTMLElement {
   const { slot, bak } = s;
   const { name, guessed } = getDisplayName(bak, slot);
   const before = getDisplayName(s.baseline, slot).name;
-  const builtIn = listRecords(bak)[slot]!.builtIn;
+  const builtIn = isBuiltIn(bak, slot);
   const stateKey = `${slot}:name`;
   const rejected = s.invalid.get(stateKey);
   const id = 'f-name';
@@ -273,20 +516,144 @@ function nameRow(s: Session): HTMLElement {
       el('p', { id: `${id}-hint`, class: rejected !== undefined ? 'hint bad' : 'hint' },
         rejected !== undefined ? `Enter 1 to ${NAME_MAX} plain characters, without accents or symbols outside ASCII.`
           : builtIn ? 'Built-in memories keep their name.'
-            : guessed ? 'The file does not hold the first letter of this name. "L" is a guess.' : `Up to ${NAME_MAX} characters`),
+            : guessed ? `The file does not hold the first letter of this name. "${name[0]}" is a guess.` : `Up to ${NAME_MAX} characters`),
       name !== before && el('p', { class: 'was' }, `Was ${before}.`)));
+}
+
+const listSetupChanges = (s: Session) => (s.bak.charger.system ?? []).some((d) => getSystem(s.bak.bytes, d) !== getSystem(s.baseline.bytes, d));
+
+/** The two halves of a backup, for chargers whose setup is known. */
+function viewSwitch(s: Session): HTMLElement {
+  const tab = (setup: boolean, id: string, label: string, flag?: Child) =>
+    el('button', { type: 'button', id, 'aria-current': !s.live && !!s.setup === setup ? 'page' : undefined, onclick: () => { s.setup = setup; s.live = false; render(); byId(id).focus(); } }, label, flag);
+  return el('nav', { class: 'views', 'aria-label': 'Sections' },
+    tab(false, 'memories-tab', 'Battery memories'),
+    tab(true, 'setup', 'Charger setup',
+      [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')),
+    s.usb && connection && el('button', { type: 'button', id: 'live-tab', 'aria-current': s.live ? 'page' : undefined, onclick: () => { s.live = true; render(); byId('live-tab').focus(); } }, 'Live'));
+}
+
+function setupRow(s: Session, d: SystemField, unused = false, label: Child | Child[] = d.label): HTMLElement {
+  const id = `s-${d.key}`;
+  const stateKey = `setup:${d.key}`;
+  const value = getSystem(s.bak.bytes, d);
+  const before = getSystem(s.baseline.bytes, d);
+  const rejected = s.invalid.get(stateKey);
+  // A rejected entry stays editable, so that it can be corrected.
+  const locked = s.readOnly || !d.writable || (unused && rejected === undefined);
+  const range = `${d.min} to ${d.max}${d.unit ? ` ${d.unit}` : ''}${d.zeroMeans ? `, or 0 for ${d.zeroMeans}` : ''}`;
+  const restore = () => restoreBytes(s, d.offset, systemSize(d));
+  const store = (v: number, text: string) => {
+    if (v === before) { s.invalid.delete(stateKey); restore(); }
+    else if (systemProblem(d, v)) s.invalid.set(stateKey, text);
+    else { s.invalid.delete(stateKey); setSystem(s.bak, d.key, v); }
+    refreshKeepingFocus(id);
+  };
+  const hint = !d.writable ? 'Can be viewed but not changed here yet.' : unused ? 'Used only when regenerative is on.' : d.options || (d.slider && value >= d.min && value <= d.max) ? '' : range;
+  let control: HTMLElement;
+  if (d.options?.[0]?.label === 'Off' && value <= 1) {
+    control = el('input', { id, type: 'checkbox', checked: value === 1, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store((e.target as HTMLInputElement).checked ? 1 : 0, '') });
+  } else if (d.options) {
+    control = el('select', { id, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store(Number((e.target as HTMLSelectElement).value), '') },
+      !d.options.some((o) => o.value === value) && el('option', { value, disabled: true }, String(value)),
+      ...d.options.map((o) => el('option', { value: o.value, disabled: o.value > d.max }, o.label + (o.value > d.max ? ' (not verified)' : ''))));
+    (control as HTMLSelectElement).value = String(value);
+  } else if (d.slider && value >= d.min && value <= d.max) {
+    const now = el('output', { for: id }, String(value));
+    control = el('span', { class: 'slider' },
+      el('input', { id, type: 'range', min: d.min, max: d.max, step: 1, value, disabled: locked, 'aria-describedby': `${id}-hint`,
+        oninput: (e: Event) => { now.textContent = (e.target as HTMLInputElement).value; },
+        onchange: (e: Event) => store(Number((e.target as HTMLInputElement).value), '') }),
+      now);
+  } else {
+    const shown = rejected ?? value.toFixed(d.decimals);
+    control = el('span', { class: 'number' },
+      el('input', {
+        id, type: 'text', inputmode: 'decimal', autocomplete: 'off', disabled: locked, value: shown, 'data-shown': shown,
+        'aria-describedby': `${id}-hint`, 'aria-invalid': rejected !== undefined ? 'true' : undefined,
+        onchange: (e: Event) => {
+          const text = (e.target as HTMLInputElement).value.trim();
+          const n = d.zeroMeans && text.toLowerCase() === d.zeroMeans.toLowerCase() ? 0 : text === '' ? NaN : Number(text.replace(',', '.'));
+          // Round to what the file can hold, so the value shown is the value saved.
+          store(Number.isFinite(n) ? Math.round(n / d.scale) * d.scale : NaN, text);
+        },
+      }),
+      d.unit && el('span', { class: 'unit' }, d.unit));
+  }
+  const changed = value !== before;
+  return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
+    el('label', { for: id }, ...[label].flat()),
+    el('div', { class: 'control' }, control,
+      value === 0 && d.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, d.zeroMeans),
+      el('p', { id: `${id}-hint`, class: rejected !== undefined ? 'hint bad' : 'hint' }, rejected !== undefined ? `Enter ${range}.` : hint),
+      changed && el('p', { class: 'was' }, `Was ${formatSystem(d, before)}. `,
+        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${d.label}`, onclick: () => {
+          s.invalid.delete(stateKey);
+          restore();
+          refreshKeepingFocus(id);
+        } }, 'Undo'))));
+}
+
+/** The four input sources share one panel: pick one, and see its limits. */
+function inputSources(s: Session): HTMLElement {
+  const fields = s.bak.charger.system!;
+  const source = s.source ?? 1;
+  const of = (n: number) => fields.filter((d) => d.key.startsWith(`input${n}_`));
+  const value = (bak: Bak, key: string) => { const d = fields.find((f) => f.key === key)!; return formatSystem(d, getSystem(bak.bytes, d)); };
+  const pick = (n: number) => {
+    const bad = of(n).some((d) => s.invalid.has(`setup:${d.key}`));
+    const edited = of(n).some((d) => getSystem(s.bak.bytes, d) !== getSystem(s.baseline.bytes, d));
+    return el('button', { type: 'button', id: `source-${n}`, 'aria-pressed': String(n === source), onclick: () => { s.source = n; render(); byId(`source-${n}`).focus(); } },
+      el('span', { class: 'what' }, `Source ${n}`, bad ? el('b', { class: 'bad' }, 'needs fixing') : edited && el('b', { class: 'edited' }, 'edited')),
+      el('span', { class: 'meta' }, `${value(s.bak, `input${n}_low_voltage_V`)}, ${value(s.bak, `input${n}_current_A`)}`),
+      el('span', { class: 'meta' }, value(s.bak, `input${n}_regen`) === 'On' ? 'Regenerative on' : 'Regenerative off'));
+  };
+  const on = value(s.bak, `input${source}_regen`) === 'On';
+  return el('fieldset', { class: 'group' },
+    el('legend', {}, 'Input limit'),
+    el('div', { class: 'sources', role: 'group', 'aria-label': 'Input source' }, ...[1, 2, 3, 4].map(pick)),
+    // As on the charger, the regeneration limits are greyed out while it is off. Their values stay in the file.
+    ...of(source).map((d) => setupRow(s, d, !on && d.key.includes('_regen_'))));
+}
+
+/** The two output channels side by side, then the settings they share. */
+function outputPower(s: Session, fields: readonly SystemField[]): HTMLElement {
+  const channel = (n: number) => el('div', { class: 'channel', role: 'group', 'aria-labelledby': `channel-${n}` },
+    el('h2', { id: `channel-${n}` }, `CH-${n}`),
+    ...fields.filter((d) => d.key.startsWith(`ch${n}_`)).map((d) => {
+      // The card names the channel on screen; a screen reader still hears it with each box.
+      const text = d.label.replace(`CH-${n} `, '');
+      return setupRow(s, d, false, [el('span', { class: 'visually-hidden' }, `CH-${n} `), text[0]!.toUpperCase() + text.slice(1)]);
+    }));
+  return el('fieldset', { class: 'group' },
+    el('legend', {}, 'Output power'),
+    el('div', { class: 'channels' }, channel(1), channel(2)),
+    ...fields.filter((d) => !/^ch\d_/.test(d.key)).map((d) => setupRow(s, d)));
+}
+
+function setupEditor(s: Session): HTMLElement {
+  const fields = s.bak.charger.system!;
+  const isInput = (d: SystemField) => d.key.startsWith('input');
+  const sections = [...new Set(fields.map((d) => (isInput(d) ? 'Input limit' : d.section)))];
+  return el('section', { class: 'editor', 'aria-label': 'Charger setup' },
+    el('div', { class: 'title' }, el('h1', {}, 'Charger setup')),
+    el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Temperatures are shown in Celsius here, whichever unit the charger uses.'),
+    el('div', { id: 'panel' }, ...sections.map((sec) => sec === 'Input limit' ? inputSources(s) : sec === 'Output power' ? outputPower(s, fields.filter((d) => d.section === sec)) : el('fieldset', { class: 'group' },
+      el('legend', {}, sec),
+      ...fields.filter((d) => d.section === sec).map((d) => setupRow(s, d))))));
 }
 
 function editor(s: Session): HTMLElement {
   const { slot } = s;
   const type = batteryType(s.bak, slot);
-  const shown = FIELDS.filter((f) => appliesTo(f, type) && !FIELDS.some((o) => o.extraChoice?.key === f.key));
-  const tabs = TABS.filter((t) => shown.some((f) => f.tab === t));
+  const shown = FIELDS.filter((f) => appliesTo(f, type, s.bak.charger) && !FIELDS.some((o) => o.extraChoice?.key === f.key));
+  const tabOf = (f: FieldDef) => fieldFor(f, type, s.bak.charger).tab;
+  const tabs = TABS.filter((t) => shown.some((f) => tabOf(f) === t));
   if (!tabs.includes(s.tab)) s.tab = 'Setup'; // the memory picked has no such menu
-  const tabFields = shown.filter((f) => f.tab === s.tab);
+  const tabFields = shown.filter((f) => tabOf(f) === s.tab);
   const sections = [...new Set(tabFields.map((f) => f.section ?? ''))];
   // Their charger menus have settings whose place in the file is still unknown.
-  const unmapped = ['NiMH', 'NiCd', 'Pb', 'Power'].includes(type);
+  const unmapped = type === 'Pb' || (s.bak.charger.match.model !== undefined && ['NiMH', 'NiCd'].includes(type));
   const warn = cautions(s.bak, slot);
   const dirty = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
   const selectTab = (t: Tab) => { s.tab = t; render(); byId(`tab-${t}`).focus(); };
@@ -295,7 +662,8 @@ function editor(s: Session): HTMLElement {
       el('h1', {}, getDisplayName(s.bak, slot).name || '(no name)'),
       el('div', { class: 'title-actions' },
       !s.readOnly && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
-      !s.readOnly && slot >= s.original.recordCount && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
+      !s.readOnly && !hasMemory(s.original, slot) && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
+      !s.readOnly && s.usb && hasMemory(s.original, slot) && !isBuiltIn(s.original, slot) && el('button', { type: 'button', id: 'delete-memory', onclick: () => deleteDialog(s, slot) }, 'Delete\u2026'),
       dirty && !s.readOnly && el('button', { type: 'button', id: 'undo-memory', onclick: () => {
         restoreBytes(s, recordOffset(slot), RECORD_SIZE);
         for (const k of [...s.invalid.keys()]) if (k.startsWith(`${slot}:`)) s.invalid.delete(k);
@@ -346,14 +714,14 @@ function moveDialog(s: Session, slot: number): void {
 
 function newMemoryDialog(s: Session, from: number): void {
   const dialog = byId('dialog') as HTMLDialogElement;
-  const records = listRecords(s.bak);
+  const records = new Map(listRecords(s.bak).map((r) => [r.slot, r]));
   const suggest = (slot: number) => {
-    const r = records[slot]!;
+    const r = records.get(slot)!;
     return (r.builtIn ? `New ${r.name}` : `${r.name} copy`).slice(0, NAME_MAX);
   };
-  const option = (slot: number) => el('option', { value: slot }, `${records[slot]!.name} (${batteryType(s.bak, slot)})`);
+  const option = (slot: number) => el('option', { value: slot }, `${records.get(slot)!.name} (${batteryType(s.bak, slot)})`);
   const group = (label: string, builtIn: boolean) => {
-    const slots = s.bak.order.filter((x) => records[x]!.builtIn === builtIn);
+    const slots = s.bak.order.filter((x) => records.get(x)!.builtIn === builtIn);
     return slots.length > 0 && el('optgroup', { label }, ...slots.map(option));
   };
   const name = el('input', { type: 'text', id: 'new-name', maxlength: NAME_MAX, spellcheck: 'false', autocomplete: 'off', value: suggest(from) });
@@ -367,11 +735,13 @@ function newMemoryDialog(s: Session, from: number): void {
     e.preventDefault();
     const src = Number(source.value);
     try {
-      const slot = addMemory(s.bak, src, name.value);
-      addMemory(s.baseline, src, name.value);
+      const taken = s.lastWrite?.filter((w) => w.kind === 'delete').map((w) => w.slot); // "Undo last write" needs that slot
+      const slot = addMemory(s.bak, src, name.value, taken);
+      addMemory(s.baseline, src, name.value, taken);
       s.baseline.bytes.set(s.bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), recordOffset(slot));
       s.slot = slot;
       s.tab = 'Setup';
+      s.setup = false;
       dialog.close();
       render();
       document.querySelector<HTMLElement>('.selected .pick')?.focus();
@@ -391,12 +761,13 @@ function newMemoryDialog(s: Session, from: number): void {
 function removeMemory(s: Session, slot: number): void {
   if (!confirm(`Remove the new memory "${getDisplayName(s.bak, slot).name}"?`)) return;
   removeAddedMemory(s.bak, s.original, slot);
-  removeAddedMemory(s.baseline, s.original, slot);
-  // Later new memories moved down by one, so their pending invalid values move with them.
+  const moved = removeAddedMemory(s.baseline, s.original, slot);
+  // Later new memories moved to another slot, so their pending invalid values move with them.
   s.invalid = new Map([...s.invalid].flatMap(([key, text]) => {
     const [at, field] = key.split(':') as [string, string];
     const n = Number(at);
-    return n === slot ? [] : [[`${n > slot ? n - 1 : n}:${field}`, text] as [string, string]];
+    if (at === 'setup') return [[key, text] as [string, string]];
+    return n === slot ? [] : [[`${moved.get(n) ?? n}:${field}`, text] as [string, string]];
   }));
   s.slot = s.bak.order[0]!;
   render();
@@ -420,7 +791,7 @@ function exportDialog(s: Session): void {
     saveFile(exportJson(s.bak, { appVersion: __APP_VERSION__, raw: raw.checked }), 'application/json', `${baseName(s)}.json`);
   } },
     el('h2', { id: 'dialog-title' }, 'Export JSON'),
-    el('p', {}, 'All memories with their settings, the charger model and the editor version.'),
+    el('p', {}, 'All memories with their settings, the charger setup where it is known, the charger model and the editor version.'),
     el('label', { class: 'ack' }, raw, ' Include raw record bytes (hex)'),
     el('p', { class: 'hint' }, 'For reference and troubleshooting. Import ignores them.'),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), el('button', { type: 'submit', class: 'primary' }, 'Export'))));
@@ -430,22 +801,82 @@ function exportDialog(s: Session): void {
 /** Applies an export to the open file, all of it or nothing, then shows every change for review. */
 async function importJson(s: Session, file: File): Promise<void> {
   let draft: Bak;
-  let count = 0;
+  let changed: ReturnType<typeof applyJson> = [];
   try {
     if (file.size > 1_000_000) throw new Error('This file is too large to be an export of this editor.');
     const text = await file.text();
     if (session !== s) return; // the file was closed meanwhile
-    draft = parseBak(s.bak.bytes); // copied after reading, so no edit made meanwhile is lost
-    count = applyJson(draft, text).length;
+    draft = parseBak(s.bak.bytes, s.bak.charger); // copied after reading, so no edit made meanwhile is lost
+    changed = applyJson(draft, text);
   } catch (e) {
     message('JSON not imported', `${(e as Error).message}. Nothing was changed.`);
     return;
   }
-  if (!count) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
+  if (!changed.length) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
   s.bak = draft;
-  s.invalid.clear();
+  // Rejected setup entries stay, unless the import brought a value of its own for that setting.
+  const imported = new Set(changed.filter((c) => c.slot === null).map((c) => `setup:${c.column}`));
+  s.invalid = new Map([...s.invalid].filter(([key]) => key.startsWith('setup:') && !imported.has(key)));
   render();
   reviewDialog(s);
+}
+
+// ---------- converting into another charger's backup ----------
+/** Asks for a backup of the target charger, then which memories to add to it. */
+function convertDialog(s: Session, to: Charger): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const body = el('div', {});
+  let latest = 0; // a file that finishes reading after a later choice is dropped
+  const input = el('input', { type: 'file', id: 'target', accept: '.bak,.BAK', onchange: async () => {
+    const file = input.files?.[0];
+    const mine = ++latest;
+    body.replaceChildren();
+    if (!file) return;
+    try {
+      if (file.size > 1_000_000) throw new Error(`This file is too large to be a ${to.name} backup`);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (session !== s || mine !== latest) return; // the file was closed, or another one chosen
+      body.replaceChildren(chooseMemories(s, to, file.name, bytes));
+    } catch (e) {
+      if (mine !== latest) return;
+      body.replaceChildren(el('p', { class: 'hint bad', role: 'alert' }, `${(e as Error).message}. Nothing was changed.`));
+    }
+  } });
+  dialog.replaceChildren(
+    el('h2', { id: 'dialog-title' }, `Copy ${s.bak.charger.name} memories to a ${to.name}`),
+    el('p', {}, `Choose a backup saved by your ${to.name}. The memories are added to a copy of it; its own memories and settings stay.`),
+    ...(to.untried ? [el('p', { class: 'hint bad' }, `No file written for a ${to.name} has been restored on a charger yet.`)] : []),
+    el('label', { for: 'target' }, `${to.name} backup`), input, body,
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel')));
+  dialog.showModal();
+}
+
+function chooseMemories(s: Session, to: Charger, fileName: string, bytes: Uint8Array): HTMLElement {
+  const target = parseBak(bytes);
+  if (target.charger.id !== to.id) throw new Error(`This is not a ${to.name} backup`);
+  const plan = planConversion(s.bak, target);
+  const boxes = plan.map((c) => el('input', { type: 'checkbox', value: c.slot, checked: !c.builtIn && !c.problems.length, disabled: c.problems.length > 0 }));
+  const problem = el('p', { class: 'hint bad', role: 'alert' });
+  return el('form', { onsubmit: (e: Event) => {
+    e.preventDefault();
+    if (hasUnsaved() && !confirm(`Discard your unsaved changes and open the ${to.name} file?`)) return;
+    try {
+      const bak = convert(s.bak, target, boxes.filter((b) => b.checked).map((b) => Number(b.value)));
+      openRequest++;
+      session = {
+        fileName, original: target, bak, baseline: parseBak(bak.bytes), readOnly: false,
+        slot: bak.order[target.recordCount]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
+      };
+      (byId('dialog') as HTMLDialogElement).close();
+      notice(`These are your ${to.name} memories with ${bak.recordCount - target.recordCount} added from the other charger. Check them, then use Review and save.${to.untried ? ` No file written for a ${to.name} has been restored on a charger yet.` : ''}`);
+      render();
+    } catch (err) { problem.textContent = (err as Error).message; }
+  } },
+    el('div', { class: 'scroll' }, el('ul', { class: 'pick-list' }, ...plan.map((c, i) => el('li', {},
+      el('label', {}, boxes[i]!, ` ${c.name} (${c.type}${c.builtIn ? ', built-in' : ''})`),
+      ...(c.problems.length ? c.problems : c.notes).map((t) => el('p', { class: c.problems.length ? 'hint bad' : 'hint' }, t)))))),
+    problem,
+    el('div', { class: 'buttons' }, el('button', { type: 'submit', class: 'primary' }, `Add to the ${to.name} backup`)));
 }
 
 // ---------- review and download ----------
@@ -454,28 +885,264 @@ function reviewDialog(s: Session): void {
   const changes = listChanges(s.original, s.bak, s.baseline);
   const close = () => dialog.close();
   if (s.invalid.size) {
-    const slots = [...new Set([...s.invalid.keys()].map((k) => Number(k.split(':')[0])))];
+    const where = [...new Set([...s.invalid.keys()].map((k) => k.split(':')[0]!))];
     dialog.replaceChildren(el('h2', { id: 'dialog-title' }, 'Some values need fixing'),
-      el('p', {}, `Correct the values marked in red first: ${slots.map((x) => getDisplayName(s.bak, x).name).join(', ')}.`),
-      el('div', { class: 'buttons' }, el('button', { type: 'button', class: 'primary', onclick: () => { close(); s.slot = slots[0]!; const k = [...s.invalid.keys()][0]!.split(':')[1]!; s.tab = FIELD_BY_KEY.get(k)?.tab ?? 'Setup'; render(); byId(`f-${k}`).focus(); } }, 'Show me')));
+      el('p', {}, `Correct the values marked in red first: ${where.map((x) => (x === 'setup' ? 'Charger setup' : getDisplayName(s.bak, Number(x)).name)).join(', ')}.`),
+      el('div', { class: 'buttons' }, el('button', { type: 'button', class: 'primary', onclick: () => {
+        close();
+        const [at, k] = [...s.invalid.keys()][0]!.split(':') as [string, string];
+        s.setup = at === 'setup';
+        const input = s.setup && /^input(\d)_/.exec(k);
+        if (input) s.source = Number(input[1]);
+        if (!s.setup) { s.slot = Number(at); const f = FIELD_BY_KEY.get(k); s.tab = f ? fieldFor(f, batteryType(s.bak, s.slot), s.bak.charger).tab : 'Setup'; }
+        render();
+        byId(`${s.setup ? 's' : 'f'}-${k}`).focus();
+      } }, 'Show me')));
     dialog.showModal();
     return;
   }
   const slots = [...new Set(changes.map((c) => c.slot).filter((x): x is number => x !== null))];
+  const retyped = slots.some((x) => hasMemory(s.original, x) ? batteryType(s.original, x) !== batteryType(s.bak, x) : batteryType(s.baseline, x) !== batteryType(s.bak, x));
   const added = s.bak.recordCount > s.original.recordCount;
   const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
+  if (changes.some((c) => c.memory === 'Charger setup' && c.slot === null)) warn.unshift(s.usb
+    ? 'Writing the charger setup over USB has had little testing. Afterwards, check the System Menu before you connect a battery.'
+    : 'Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
+  const order = s.bak.order.filter((x) => hasMemory(s.original, x)); // without the new memories
+  const moved = String(order) !== String(s.original.order);
+  if (s.usb && moved) warn.unshift('Moving memories over USB has not been tried on a charger yet. Afterwards, check the whole memory list.');
+  if (retyped) warn.unshift('A changed battery type has not been tried on a charger yet. Afterwards, check that memory\u2019s type, cells, voltages and currents on the charger.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
-  const save = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
+  const backup = backupOffer(s);
+  const save = s.usb
+    ? el('button', { type: 'button', class: 'primary', id: 'write', disabled: true, onclick: () => {
+      backup.take();
+      const writes = slots.map((slot): MemoryWrite => {
+        const after = memoryBytes(s.bak, slot);
+        const known = { slot, name: getDisplayName(s.bak, slot).name, after };
+        return hasMemory(s.original, slot) ? { ...known, kind: 'edit', before: memoryBytes(s.original, slot) } : { ...known, kind: 'add', before: after };
+      });
+      const [before, after] = [setupBytes(s.original), setupBytes(s.bak)];
+      const setup: MemoryWrite[] = sameBytes(before, after) ? [] : [{ kind: 'setup', slot: SETUP_SLOT, name: 'Charger setup', before, after }];
+      const empty = new Uint8Array(0);
+      const move: MemoryWrite[] = moved ? [{ kind: 'order', slot: ORDER_SLOT, name: 'List order', before: empty, after: empty, order, previous: s.original.order }] : [];
+      // The order comes before the new memories, which are then added to the list as it is on screen.
+      void writeMemories(s, [...writes.filter((w) => w.kind === 'edit'), ...move, ...writes.filter((w) => w.kind === 'add'), ...setup]);
+    } }, 'Write to charger')
+    : el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
   dialog.replaceChildren(
     el('h2', { id: 'dialog-title' }, changes.length === 1 ? '1 change' : `${changes.length} changes`),
     el('div', { class: 'scroll' }, el('table', {},
       el('thead', {}, el('tr', {}, ...['Memory', 'Setting', 'Before', 'After'].map((h) => el('th', { scope: 'col' }, h)))),
       el('tbody', {}, ...changes.map((c) => el('tr', {}, ...[c.memory, c.label, c.from, c.to].map((t) => el('td', {}, t))))))),
-    ...(warn.length || added ? [el('ul', { class: 'cautions' },
-      added && el('li', {}, 'Adding memories has not been tested on a charger yet. After restoring, check the whole memory list.'),
+    ...(warn.length || added || s.bak.charger.untried ? [el('ul', { class: 'cautions' },
+      s.bak.charger.untried && el('li', {}, `No edited ${s.bak.charger.name} file has been restored on a charger yet.`),
+      added && el('li', {}, `${s.bak.charger.untried ? 'Adding memories has not been tested on this charger yet. ' : ''}${s.usb ? 'Afterwards' : 'After restoring'}, check the whole memory list.`),
       ...warn.map((w) => el('li', {}, w)))] : []),
-    el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
+    ...backup.row,
+    el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, s.usb
+      ? 'No battery is connected, and I will check these values on the charger before I connect one.'
+      : 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: close }, 'Keep editing'), save));
+  dialog.showModal();
+}
+
+// ---------- writing to the charger ----------
+const memoryBytes = (bak: Bak, slot: number) => bak.bytes.slice(recordOffset(slot), recordOffset(slot) + MEMORY_BYTES);
+const setupBytes = (bak: Bak) => bak.bytes.slice(SYSTEM_OFFSET, SYSTEM_OFFSET + SYSTEM_BYTES);
+
+function saveUsbBackup(s: Session): void {
+  const now = new Date().toISOString();
+  saveFile(exportSnapshot(s.usb!, __APP_VERSION__, now), 'application/json', `${modelOf(s.usb!)}-usb-backup-${now.slice(0, 19).replace(/:/g, '-')}.json`);
+}
+
+/** The offer of a backup, made once per connection. `take` runs when the person goes ahead. */
+function backupOffer(s: Session): { row: HTMLElement[]; take: () => void } {
+  if (!s.usb || s.backupOffered) return { row: [], take: () => {} };
+  const box = el('input', { type: 'checkbox', id: 'backup-first', checked: true });
+  return {
+    row: [el('label', { class: 'ack', for: 'backup-first' }, box, el('span', {}, 'Save a USB backup first. Without one, the old version is lost when this page closes.'))],
+    take: () => { s.backupOffered = true; if (box.checked) saveUsbBackup(s); },
+  };
+}
+
+/** Sends one write to the charger and then records what it holds, so that it is no longer listed as a change. */
+async function send(s: Session, charger: UsbCharger, w: MemoryWrite, undoing: boolean): Promise<void> {
+  const usb = s.usb!;
+  const list = usb.order;
+  const at = recordOffset(w.slot);
+  if (w.kind === 'setup') {
+    await charger.writeSystem(w.before, w.after, undoing);
+    usb.system = Uint8Array.from(w.after);
+    s.original = snapshotToBak(usb);
+    s.saved = Uint8Array.from(s.original.bytes);
+    for (const b of undoing ? [s.baseline, s.bak] : [s.baseline]) b.bytes.set(w.after, SYSTEM_OFFSET);
+    return;
+  }
+  if (w.kind === 'order') {
+    const next = listWith(list, w.order!);
+    await charger.writeOrder(list, next);
+    usb.order = next;
+    s.original = snapshotToBak(usb);
+    s.saved = Uint8Array.from(s.original.bytes);
+    if (undoing) reorder(s.bak, w.order!);
+    return;
+  }
+  if (w.kind === 'edit') await charger.writeMemory(w.slot, w.before, w.after);
+  else if (w.kind === 'add') {
+    // A new memory is listed where it is on screen, next to the ones the charger has by now.
+    w.order ??= s.bak.order.filter((x) => x === w.slot || hasMemory(s.original, x));
+    const next = listWith(list, w.order);
+    await charger.addMemory(list, next, w.after);
+    usb.order = next;
+  } else {
+    w.order ??= [...s.original.order];
+    const next = listWith(list, s.original.order.filter((x) => x !== w.slot));
+    await charger.deleteMemory(list, next, w.before);
+    usb.order = next;
+  }
+  usb.memories[w.slot] = w.kind === 'delete' ? null : Uint8Array.from(w.after);
+  while (usb.memories.at(-1) === null) usb.memories.pop();
+  s.original = snapshotToBak(usb);
+  s.saved = Uint8Array.from(s.original.bytes);
+  if (w.kind === 'delete') {
+    const pos = s.bak.order.indexOf(w.slot);
+    for (const b of [s.bak, s.baseline]) { deleteMemory(b, w.slot); b.bytes.fill(0xff, at, at + RECORD_SIZE); } // like `original`
+    if (s.slot === w.slot) s.slot = s.bak.order[Math.min(pos, s.bak.recordCount - 1)]!;
+  } else if (!hasMemory(s.bak, w.slot)) { // a delete that is undone: back after the memory it followed
+    const before = w.order!.slice(0, w.order!.indexOf(w.slot)).filter((x) => hasMemory(s.bak, x)).at(-1);
+    const pos = before === undefined ? 0 : s.bak.order.indexOf(before) + 1;
+    const record = s.original.bytes.slice(at, at + RECORD_SIZE);
+    for (const b of [s.bak, s.baseline]) insertMemory(b, w.slot, record, pos);
+    s.slot = w.slot;
+  } else {
+    s.baseline.bytes.set(w.after, at);
+    if (undoing) s.bak.bytes.set(w.after, at);
+  }
+}
+
+/** Puts the memories of `order` in that order, in the places they hold now. Any other memory stays where it is. */
+function reorder(bak: Bak, order: readonly number[]): void {
+  const next = [...order];
+  bak.order.map((x) => (order.includes(x) ? next.shift()! : x)).forEach((slot, pos) => moveInOrder(bak, slot, pos));
+}
+
+function deleteDialog(s: Session, slot: number): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const { name } = getDisplayName(s.original, slot);
+  const memory = memoryBytes(s.original, slot);
+  const backup = backupOffer(s);
+  const changed = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
+  dialog.replaceChildren(el('h2', { id: 'dialog-title' }, `Delete "${name}" from the charger?`),
+    el('p', {}, `${batteryType(s.original, slot)} memory at position ${String(s.original.order.indexOf(slot)).padStart(2, '0')}. "Undo last write" can bring it back while this page stays open.`),
+    ...(changed ? [el('p', { class: 'hint bad' }, 'Your unwritten changes to it will be lost.')] : []),
+    ...backup.row,
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      el('button', { type: 'button', class: 'primary', id: 'delete-now', onclick: () => {
+        backup.take();
+        forgetInvalid(s, [slot]);
+        void writeMemories(s, [{ kind: 'delete', slot, name, before: memory, after: memory }]);
+      } }, 'Delete')));
+  dialog.showModal();
+}
+
+function forgetInvalid(s: Session, slots: number[]): void {
+  for (const k of [...s.invalid.keys()]) if (slots.some((x) => k.startsWith(`${x === SETUP_SLOT ? 'setup' : x}:`))) s.invalid.delete(k);
+}
+
+/** Writes the memories one by one, in the open dialog. Stops at the first that does not end well. */
+async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false): Promise<void> {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const name = (w: MemoryWrite) => w.name || '(no name)';
+  const deleting = !undoing && writes.every((w) => w.kind === 'delete');
+  const listOnly = writes.every((w) => w.kind === 'order');
+  const status = el('p', { role: 'status' }, 'Starting\u2026');
+  const show = (title: string, body: Child[], ...buttons: Child[]) => {
+    dialog.replaceChildren(el('h2', { id: 'dialog-title' }, title), ...body.filter((c): c is Node | string => !!c),
+      ...(buttons.length ? [el('div', { class: 'buttons' }, ...buttons)] : []));
+    dialog.querySelector<HTMLElement>('.buttons button:last-child')?.focus();
+  };
+  const closeButton = (label: string) => el('button', { type: 'button', class: 'primary', onclick: () => dialog.close() }, label);
+  const mine = connection;
+  // The last look before anything is sent: only known settings, and new memories made from one that was there.
+  const problem = !mine ? 'The charger is not connected.'
+    : !undoing && (unexpectedChanges(s.original, s.bak).length || layoutProblems(parseBak(s.bak.bytes, s.bak.charger)).length || s.bak.recordCount < s.original.recordCount)
+      ? 'A safety check found a change outside the known settings. Please report this problem.' : null;
+  if (!mine || problem) { show('Nothing was written', [el('p', {}, problem)], closeButton('Close')); return; }
+
+  const stay = (e: Event) => e.preventDefault(); // Escape must not hide a write that is going on
+  dialog.addEventListener('cancel', stay);
+  writing = true;
+  show(undoing ? 'Putting back the old version' : deleting ? 'Deleting from the charger' : 'Writing to the charger', [status, el('p', { class: 'hint' }, 'Do not unplug the cable or use the charger.')]);
+  const done: MemoryWrite[] = [];
+  let failure: { at: MemoryWrite; error: Error } | null = null;
+  for (const w of writes) {
+    status.textContent = `${name(w)} (${done.length + 1} of ${writes.length})`;
+    try {
+      await send(s, mine.usb, w, undoing);
+      done.push(w);
+    } catch (error) { failure = { at: w, error: error as Error }; break; }
+  }
+  writing = false;
+  dialog.removeEventListener('cancel', stay);
+  if (undoing) {
+    s.lastWrite = s.lastWrite?.filter((w) => !done.some((d) => d.slot === w.slot));
+  } else if (done.length) s.lastWrite = done;
+  if (connection === mine && !mine.usb.usable) disconnect();
+  if (connection !== mine) lostCharger(s);
+  render();
+
+  const verified = done.length > 0 && el('p', {}, `${undoing ? 'Put back' : deleting ? 'Deleted, and the list' : 'Written'} ${deleting ? 'was' : 'and'} read back without a difference: ${done.map(name).join(', ')}.`);
+  if (!failure) {
+    show(undoing ? 'The old version is back' : deleting ? 'Deleted from the charger' : 'Written to the charger',
+      [verified, el('p', {}, deleting || listOnly ? 'Check the list on the charger.' : done.some((w) => w.kind === 'setup') ? 'Check the values and the System Menu on the charger before you connect a battery.' : 'Check the values on the charger before you connect a battery.')], closeButton('Done'));
+    return;
+  }
+  const { at, error } = failure;
+  const found = error instanceof WriteError ? error.found : null;
+  const outcome = at.kind === 'setup' ? (!(error instanceof WriteError) ? 'The charger setup was not written.'
+    : !error.maybeChanged ? 'The charger still has its old setup.'
+      : 'The charger setup may be wrong. Do not connect a battery until you have checked the whole System Menu on the charger.')
+    : at.kind === 'order' ? (error instanceof WriteError && error.maybeChanged
+      ? 'The memory list may be damaged. Do not use the charger until you have checked every memory in its list.'
+      : 'The order was not changed.')
+    : at.kind !== 'edit' ? (error instanceof WriteError && error.maybeChanged
+    ? 'The memory list may be damaged. Do not use the charger until you have checked every memory in its list.'
+    : `${name(at)} was not ${at.kind === 'delete' ? 'deleted' : 'added'}, and the list is as before.`)
+    : !(error instanceof WriteError) ? `${name(at)} was not written.`
+    : !error.maybeChanged ? `${name(at)} still has its old version on the charger.`
+      : `${name(at)} may be damaged on the charger. Do not use it until you have checked it there.`;
+  const old = undoing ? at.after : at.before;
+  show('The write was stopped', [verified, el('p', { class: 'hint bad', role: 'alert' }, `${error.message}. ${outcome}`)],
+    closeButton('Close'),
+    found && at.kind === 'edit' && connection === mine && el('button', { type: 'button', class: 'primary', onclick: () => {
+      void writeMemories(s, [{ ...at, before: found, after: old }], true);
+    } }, 'Put the old version back'));
+}
+
+function undoWriteDialog(s: Session): void {
+  const writes = s.lastWrite;
+  if (!writes?.length) return;
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const names = (kind: MemoryWrite['kind']) => writes.filter((w) => w.kind === kind).map((w) => w.name).join(', ');
+  const changedSince = (w: MemoryWrite) => (w.kind === 'setup'
+    ? listSetupChanges(s) || [...s.invalid.keys()].some((k) => k.startsWith('setup:'))
+    : w.kind === 'order' ? String(s.bak.order.filter((x) => w.order!.includes(x))) !== String(s.original.order.filter((x) => w.order!.includes(x)))
+    : RECORD_CHANGED(s, w.slot) || slotInvalid(s, w.slot));
+  const edited = writes.some((w) => w.kind !== 'delete') && writes.some(changedSince);
+  dialog.replaceChildren(el('h2', { id: 'dialog-title' }, 'Undo last write'),
+    ...(names('edit') ? [el('p', {}, `This writes the previous version back to the charger: ${names('edit')}.`)] : []),
+    ...(names('add') ? [el('p', {}, `This removes the new memory from the charger: ${names('add')}.`)] : []),
+    ...(names('delete') ? [el('p', {}, `This puts the deleted memory back on the charger: ${names('delete')}.`)] : []),
+    ...(names('order') ? [el('p', {}, 'This puts the list back in its old order.')] : []),
+    ...(names('setup') ? [el('p', {}, 'This writes the previous charger setup back to the charger.')] : []),
+    ...(edited ? [el('p', { class: 'hint bad' }, 'You have changed this again since. Those unwritten changes will be lost.')] : []),
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      el('button', { type: 'button', class: 'primary', id: 'undo-now', onclick: () => {
+        forgetInvalid(s, writes.map((w) => w.slot));
+        const opposite = { edit: 'edit', add: 'delete', delete: 'add', order: 'order', setup: 'setup' } as const;
+        void writeMemories(s, [...writes].reverse().map((w) => ({ ...w, kind: opposite[w.kind], before: w.after, after: w.before, ...(w.kind === 'order' && { order: w.previous!, previous: w.order! }) })), true); // the last one added goes first
+      } }, 'Put back')));
   dialog.showModal();
 }
 
@@ -491,6 +1158,7 @@ function saveFile(data: BlobPart, type: string, name: string): void {
 }
 
 function download(s: Session): boolean {
+  if (s.fromDefaults || s.usb) return false;
   const stray = unexpectedChanges(s.original, s.bak);
   if (stray.length || layoutProblems(parseBak(s.bak.bytes)).length) {
     byId('dialog').append(el('p', { class: 'hint bad', role: 'alert' }, 'The file was not saved: a safety check found a change outside the known settings. Please report this problem.'));
@@ -534,35 +1202,54 @@ function render(): void {
   byId('filename').textContent = s ? s.fileName : '';
   const device = byId('device');
   device.hidden = !s;
-  if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
+  if (s) {
     const known = isKnownCharger(s.bak);
-    device.textContent = known ? 'DX8' : 'Unrecognized charger';
-    device.className = known ? 'badge' : 'badge unknown';
-    device.title = known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
-    // Every charger but the one this file is from. None can be chosen until its file format is worked out.
-    byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'), el('optgroup', { label: 'Not available yet' },
-      ...['DX6', 'DX8', 'DX12'].filter((m) => !(known && m === 'DX8')).map((m) => el('option', { value: m, disabled: true }, m))));
+    const named = s.bak.charger.match.model !== undefined; // the file says which model it is
+    device.textContent = s.usb ? modelOf(s.usb) : known || named ? s.bak.charger.name : 'Unrecognized charger';
+    device.className = known || named || s.usb ? 'badge' : 'badge unknown';
+    device.title = s.usb ? 'Named by the charger over USB' : named ? 'Named in the file' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+    // Memories of a recognised file can be copied into a backup of any other charger that has a profile.
+    const into = known || named ? CHARGERS.filter((c) => c.id !== s.bak.charger.id) : [];
+    byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'),
+      ...into.map((c) => el('option', { value: c.id }, c.name)));
   }
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';
-  app.replaceChildren(memoryList(s), editor(s));
-  document.querySelector('.memories')!.scrollTop = scroll;
-  const tabs = document.querySelector<HTMLElement>('.tabs')!;
-  const tab = byId(`tab-${s.tab}`);
-  tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; // keep it visible on phones
+  const setup = !!s.setup && !!s.bak.charger.system;
+  app.replaceChildren(...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(s.live ? [liveView()] : setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));
+  const list = document.querySelector('.memories');
+  if (list) list.scrollTop = scroll;
+  const tabs = document.querySelector<HTMLElement>('.tabs');
+  if (tabs) {
+    const tab = byId(`tab-${s.tab}`);
+    tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; // keep it visible on phones
+  }
   updateReviewButton(s);
 }
 
 function updateReviewButton(s: Session): void {
-  (byId('import-json') as HTMLButtonElement).disabled = s.readOnly;
+  (byId('import-json') as HTMLButtonElement).disabled = s.readOnly || !!s.usb;
   const n = listChanges(s.original, s.bak, s.baseline).length;
   const button = byId('review') as HTMLButtonElement;
-  button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0 && !hasDraft());
-  button.textContent = n ? `Review and save (${n})` : 'Review and save';
+  // A USB snapshot is not a .bak: it is written to the charger, or saved in its own format.
+  button.hidden = !!s.usb && s.readOnly;
+  byId('undo-write').hidden = !s.lastWrite?.length || !connection;
+  byId('convert').hidden = !!s.usb;
+  byId('save-usb').hidden = !s.usb;
+  button.disabled = s.readOnly || s.fromDefaults === true || (n === 0 && s.invalid.size === 0 && !hasDraft());
+  const action = s.usb ? 'Review and write' : 'Review and save';
+  button.textContent = n ? `${action} (${n})` : action;
 }
 
 
+setUpTheme(byId('theme') as HTMLSelectElement);
 byId('close').addEventListener('click', closeFile);
+byId('convert').addEventListener('change', (e) => {
+  const select = e.target as HTMLSelectElement;
+  const to = CHARGERS.find((c) => c.id === select.value);
+  if (session && to) convertDialog(session, to);
+  select.value = ''; // so it can be chosen again
+});
 const jsonInput = byId('json-file') as HTMLInputElement;
 byId('import-json').addEventListener('click', () => jsonInput.click());
 jsonInput.addEventListener('change', () => {
@@ -570,6 +1257,10 @@ jsonInput.addEventListener('change', () => {
   jsonInput.value = ''; // so the same file can be chosen again
   if (f && session) void importJson(session, f);
 });
+byId('save-usb').addEventListener('click', () => {
+  if (session?.usb) saveUsbBackup(session);
+});
+byId('undo-write').addEventListener('click', () => { if (session) undoWriteDialog(session); });
 byId('export-json').addEventListener('click', () => { if (session) exportDialog(session); });
 byId('review').addEventListener('click', () => {
   if (!session) return;
@@ -586,9 +1277,11 @@ document.addEventListener('drop', (e) => {
   const f = e.dataTransfer?.files[0];
   if (!f) return;
   e.preventDefault();
-  if (!/\.json$/i.test(f.name)) void openFile(f);
+  if (!isJson(f)) void openFile(f);
+  else if (session?.usb) notice('JSON files cannot be imported while a charger is connected yet.');
   else if (session && !session.readOnly) void importJson(session, f);
+  else if (!session) void openUsbBackup(f);
   else notice('Open a .bak file first, then import the JSON into it.');
 });
-window.addEventListener('beforeunload', (e) => { if (hasUnsaved()) e.preventDefault(); });
+window.addEventListener('beforeunload', (e) => { if (writing || hasUnsaved()) e.preventDefault(); });
 render();

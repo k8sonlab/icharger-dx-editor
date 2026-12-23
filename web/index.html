@@ -3,29 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Junsi iCharger DX Series Editor</title>
-<meta name="description" content="Edit the battery memories in an iCharger DX8 backup file, in your browser.">
+<title>Junsi iCharger Backup Editor</title>
+<meta name="description" content="Edit the battery memories in an iCharger DX8, 406 Duo or 4010 Duo backup file, in your browser.">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand"><strong>Junsi iCharger DX Series Editor</strong> <button type="button" class="beta" popovertarget="beta-info">Experimental</button> <span id="filename"></span> <span id="device" class="badge" hidden></span></div>
+  <div class="brand"><strong>Junsi iCharger Backup Editor</strong> <button type="button" class="beta" popovertarget="beta-info">Experimental</button> <span id="filename"></span> <span id="device" class="badge" hidden></span></div>
   <div class="actions">
     <div class="actions" id="actions" hidden>
-      <!-- Placeholder: converting needs mapped DX6 and DX12 files. See "Next steps" in CLAUDE.md. -->
-      <select id="convert" aria-label="Convert to another charger" title="Only the DX8 file format has been worked out."></select>
-      <button type="button" id="close">Close file</button>
+      <!-- Filled from the open file: see render() in main.ts. -->
+      <select id="convert" aria-label="Convert to another charger"></select>
+      <button type="button" id="close">Close</button>
       <button type="button" id="export-json">Export JSON</button>
       <button type="button" id="import-json">Import JSON</button>
       <input type="file" id="json-file" accept=".json,application/json" hidden>
+      <button type="button" id="save-usb" hidden>Save USB backup</button>
+      <button type="button" id="undo-write" hidden>Undo last write</button>
       <button type="button" id="review" class="primary">Review and save</button>
     </div>
+    <select id="theme" aria-label="Light or dark mode">
+      <option value="auto">Theme: Auto</option>
+      <option value="light">Theme: Light</option>
+      <option value="dark">Theme: Dark</option>
+    </select>
   </div>
   <div id="beta-info" class="beta-info" popover>
-    <p><strong>Work in progress.</strong> Built on DX8 firmware 1.19.</p>
-    <p>Always confirm your changes on the charger before you connect a battery.</p>
+    <p><strong>Confirmed on one DX8 (firmware 1.19): loading new memories with their cell voltages, capacity and currents. Nothing on a Duo yet.</strong></p>
+    <p>Worked out from backups of the DX8 (firmware 1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19).</p>
+    <p>Keep your original backup. After restoring, check every value on the charger before you connect a battery.</p>
     <p><a href="https://github.com/k8sonlab/icharger-dx-editor/issues" target="_blank" rel="noreferrer">Report back</a></p>
   </div>
 </header>
@@ -33,9 +41,8 @@
 <main id="app"></main>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <footer>
-  <p>&copy; 2026 V. Aretakis. <span id="version"></span>.
-    <a href="https://github.com/k8sonlab/icharger-dx-editor" rel="noreferrer">Source code</a>, licensed under AGPL-3.0.</p>
-  <p>Unofficial tool, not affiliated with Junsi. Use at your own risk.</p>
+  <p><strong>K8sOnLab</strong> &copy; 2026 &middot; Unofficial tool, not affiliated with Junsi. Use at your own risk.</p>
+  <p><span id="version"></span> &middot; <a href="https://github.com/k8sonlab/icharger-dx-editor" rel="noreferrer">Source code</a> &middot; AGPL-3.0</p>
 </footer>
 <noscript>This page needs JavaScript. Your file is processed in the browser and is not sent anywhere.</noscript>
 <script type="module" src="./main.ts"></script>

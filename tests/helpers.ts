@@ -24,3 +24,34 @@ export function syntheticBak(): Uint8Array {
   rec(1, 0x55aa, 3, 'iPo_test'); // marker bytes AA 55; 0x00 at +2 mimics the lost leading character
   return b;
 }
+
+/** The same memories as a DX12 writes them: only the header's first bytes differ. */
+export function syntheticDx12Bak(): Uint8Array {
+  const b = syntheticBak();
+  b.set([0x0e, 0x76], 0);
+  return b;
+}
+
+/** The same memories as a Duo writes them: its name in the file, another header and its own type numbers. */
+export function syntheticDuoBak(model = '4010DUO', build = model === '406DUO' ? 'Dec 12 2016 11:51:14' : 'Jul  9 2020 16:14:34'): Uint8Array {
+  const b = syntheticBak();
+  b.fill(0xff, 0, 0x200);
+  for (let i = 0; i < model.length; i++) b[0x0e0a + i] = model.charCodeAt(i);
+  b[0x0e0a + model.length] = 0;
+  for (let i = 0; i < build.length; i++) b[0x0e1a + i] = build.charCodeAt(i);
+  b[0x0e1a + build.length] = 0;
+  return b;
+}
+
+/** A synthetic charger setup block on the DX8 sample, so that no real settings are in the tests. */
+export function syntheticSetupBak(): Uint8Array {
+  const b = syntheticBak();
+  b.fill(0, 0x200, 0x2b4);
+  const u16 = (at: number, v: number) => { b[at] = v & 0xff; b[at + 1] = v >> 8; };
+  u16(0x202, 800); u16(0x204, 400); u16(0x206, 100); u16(0x20a, 2); u16(0x20c, 16); u16(0x20e, 16);
+  for (let n = 0; n < 4; n++) [100, 650, 1600, 0, 145, 100, 1600, 0, 0].forEach((v, i) => u16(0x230 + n * 18 + i * 2, v));
+  [1, 1, 1, 1].forEach((v, i) => u16(0x218 + i * 2, v));
+  [3, 3, 5, 10].forEach((v, i) => u16(0x220 + i * 2, v));
+  [1100, 1100, 45, 45, 0].forEach((v, i) => u16(0x278 + i * 2, v));
+  return b;
+}

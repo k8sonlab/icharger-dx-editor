@@ -5,7 +5,7 @@
 
 export type Confidence = 'high' | 'medium' | 'low';
 export type FieldKind = 'u32' | 'u16' | 'u8';
-export const TABS = ['Setup', 'Charge', 'Storage', 'Discharge', 'Cycle', 'Options'] as const;
+export const TABS = ['Setup', 'Power', 'Charge', 'Storage', 'Discharge', 'Cycle', 'Options'] as const;
 export type Tab = (typeof TABS)[number];
 
 export interface FieldOption {
@@ -22,6 +22,7 @@ export interface FieldDef {
   label: string;
   offset: number;
   kind: FieldKind;
+  bit?: number; // an on/off setting kept in one bit of a u8: only that bit is read and written
   scale: number; // value = raw * scale
   decimals: number;
   min: number; // enforced on write
@@ -35,7 +36,7 @@ export interface FieldDef {
   // Choosing it sets that field to 1 and stores `store` here, which is what the charger was seen to do.
   extraChoice?: { key: string; label: string; store: number };
   types?: readonly BatteryType[]; // battery types whose charger menus have this setting; all if not set
-  typeRules?: Partial<Record<BatteryType, Partial<Pick<FieldDef, 'min' | 'max' | 'options'>>>>; // limits that differ by type
+  typeRules?: Partial<Record<BatteryType, Partial<Pick<FieldDef, 'label' | 'min' | 'max' | 'options' | 'tab'>>>>; // what differs by type
   confidence: Confidence;
   writable: boolean; // low-confidence fields are read-only until verified on the charger
   // Where each battery type keeps its own value. `offset` is the LiPo one. Use fieldFor() to get a type's field.
@@ -65,7 +66,11 @@ export type BatteryType = (typeof BATTERY_TYPES)[number];
 const BALANCED: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO', 'NiZn'];
 const WITH_STORAGE: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO'];
 const CONSTANT_VOLTAGE: readonly BatteryType[] = [...BALANCED, 'Pb']; // charged to a voltage, then down to an end current
-const PROGRAMS: readonly BatteryType[] = BATTERY_TYPES.filter((t) => t !== 'Power'); // Power only has voltage and current
+const NICKEL: readonly BatteryType[] = ['NiMH', 'NiCd'];
+const POWER: readonly BatteryType[] = ['Power'];
+// A supply memory has the same safety limits as a charge, on its own screen.
+const IN_POWER_TAB: FieldDef['typeRules'] = { Power: { tab: 'Power' } };
+const PROGRAMS: readonly BatteryType[] = BATTERY_TYPES.filter((t) => t !== 'Power'); // Power is an adjustable supply, with no battery programs
 
 /** Charger range and default of a voltage, in mV. */
 export interface VoltageRange { min: number; max: number; def: number; wholePack?: boolean }
@@ -108,20 +113,29 @@ const CYCLE_MODES: FieldOption[] = [
   { value: 5, label: 'DCHG>CHG STO' },
 ];
 
+// Which programs the charger's memory screen offers ("Show"). One bit each in +0x35, 1 = shown.
+const shows = (key: string, label: string, bit: number, types: readonly BatteryType[]): FieldDef => ({
+  key, tab: 'Setup', section: 'Shown on the charger', label,
+  offset: 0x35, kind: 'u8', bit, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+  types, confidence: 'high', writable: true,
+  notes: `Bit ${bit}. Confirmed by switching Show off for a different program in five DX8 memories.`,
+});
+
 export const FIELDS: readonly FieldDef[] = [
   {
     key: 'battery_type', tab: 'Setup', label: 'Battery type',
     offset: 0x3d, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 9, options: named(BATTERY_TYPES),
     confidence: 'high', writable: false,
-    notes: 'Read-only: changing it would leave the other settings meant for the old chemistry.',
+    notes: 'Not writable as a plain value: changeType() in bak.ts changes it and resets the voltages to match.',
   },
   {
     key: 'cells', tab: 'Setup', label: 'Cells',
     offset: 0x3e, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 8, options: named(['Auto', '1S', '2S', '3S', '4S', '5S', '6S', '7S', '8S']),
     types: ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO', 'NiZn', 'Pb'],
-    typeRules: { Pb: { min: 2, max: 15, options: Array.from({ length: 14 }, (_, n) => ({ value: n + 2, label: `${n + 2}S` })) } },
+    // 2 V per cell. A built-in Pb memory holds 0, which the charger shows as 6S.
+    typeRules: { Pb: { min: 0, max: 15, options: [{ value: 0, label: '12 V (6S, default)' }, ...Array.from({ length: 15 }, (_, n) => ({ value: n + 1, label: `${2 * (n + 1)} V (${n + 1}S)`, alias: `${n + 1}S` }))] } },
     confidence: 'high', writable: true,
-    notes: 'Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S; Pb 2-15S.',
+    notes: 'Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S. Pb: the DX8 offers 1-15S and shows a stored 0 as 6S (seen on its screen).',
   },
   {
     key: 'capacity_mAh', tab: 'Setup', label: 'Capacity',
@@ -129,6 +143,41 @@ export const FIELDS: readonly FieldDef[] = [
     types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: Ignore (default) or 50-999900 mAh, so it needs 4 bytes.',
+  },
+  {
+    key: 'power_voltage_mV', tab: 'Power', label: 'Output voltage',
+    offset: 0xb9, kind: 'u16', scale: 1, decimals: 0, min: 2000, max: 36500, unit: 'mV', display: CELL_VOLTS,
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Manual: 2-36.5 V, default 5 V. One change on a DX8: 5 -> 36.2 V changed +0xB9.',
+  },
+  {
+    key: 'power_current_A', tab: 'Power', label: 'Output current',
+    offset: 0xbb, kind: 'u16', scale: 0.01, decimals: 2, min: 1, max: 30, unit: 'A',
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Manual: 1-30 A, default 15 A. One change on a DX8: 15 -> 2.4 A changed +0xBB (10 mA units).',
+  },
+  {
+    key: 'power_lock', tab: 'Power', label: 'Lock',
+    offset: 0xbd, kind: 'u8', bit: 0, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Bit 0. The settings cannot be changed while the program runs. One change on a DX8.',
+  },
+  {
+    key: 'power_auto_start', tab: 'Power', label: 'Auto start',
+    offset: 0xbd, kind: 'u8', bit: 1, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Bit 1. The program starts by itself when the charger is powered on again. Set on two DX8 memories.',
+  },
+  {
+    key: 'power_live_update', tab: 'Power', label: 'Live update',
+    offset: 0xbd, kind: 'u8', bit: 2, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Bit 2. Changes take effect while the program runs. Set with auto start on one DX8 memory.',
   },
   {
     key: 'charge_current_A', tab: 'Charge', label: 'Charge current',
@@ -153,11 +202,18 @@ export const FIELDS: readonly FieldDef[] = [
     notes: 'Diff: User -> Not Balance changed only +0x41 0 -> 1 and left the charge mode byte alone. Also 1 in the memories named Unbal.',
   },
   {
+    key: 'ni_charge_mode', tab: 'Charge', label: 'Charge mode',
+    offset: 0x43, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: named(['Normal', 'Reflex']),
+    types: NICKEL,
+    confidence: 'high', writable: true,
+    notes: 'One change on a DX8 NiMH memory: Normal -> Reflex changed +0x43 0 -> 1. NiCd has the same menu and is taken to use the same byte.',
+  },
+  {
     key: 'full_charge_mV', tab: 'Charge', label: 'Cell voltage',
     offset: 0x50, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('charge'), unit: 'mV', display: CELL_VOLTS,
     types: CONSTANT_VOLTAGE,
-    confidence: 'high', writable: true, offsets: { LiPo: 0x50, LiIo: 0x52, LiFe: 0x54, LiHV: 0xa6, LTO: 0xac },
-    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
+    confidence: 'high', writable: true, offsets: { LiPo: 0x50, LiIo: 0x52, LiFe: 0x54, LiHV: 0xa6, LTO: 0xac, NiZn: 0xa1, Pb: 0x7a },
+    notes: 'One value per battery type. LiPo confirmed by diffs; LiIo, LiFe, LiHV and LTO confirmed by restoring a file with unusual values and reading them on a DX8; NiZn and Pb by one diff each.',
   },
   {
     key: 'charge_end_pct', tab: 'Charge', label: 'End current',
@@ -242,9 +298,51 @@ export const FIELDS: readonly FieldDef[] = [
     notes: 'Diff: off -> on changed +0x4F 0 -> 1 with no other flag changing. An earlier guess put this at +0x8C.',
   },
   {
+    key: 'peak_sensitivity_mV', tab: 'Charge', section: 'Advanced', label: 'Delta V sensitivity',
+    offset: 0x6c, kind: 'u8', scale: 1, decimals: 0, min: 1, max: 20, unit: 'mV',
+    types: NICKEL,
+    confidence: 'high', writable: true,
+    notes: 'Manual: 1-20 mV, default 3 (NiMH) or 5 (NiCd). Diffs: 3 -> 7 and 5 -> 13.',
+  },
+  {
+    key: 'peak_delay_min', tab: 'Charge', section: 'Advanced', label: 'Delta V delay time',
+    offset: 0x6e, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 20, unit: 'min',
+    types: NICKEL,
+    confidence: 'high', writable: true,
+    notes: 'Manual: 0-20 min, default 3. Diffs: 3 -> 11 and 3 -> 19.',
+  },
+  {
+    key: 'allow_0V', tab: 'Charge', section: 'Advanced', label: 'Allow 0 V charging',
+    offset: 0x76, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: NICKEL,
+    confidence: 'high', writable: true,
+    notes: 'Diff on a DX8 NiMH memory: on -> off changed +0x76 1 -> 0.',
+  },
+  {
+    key: 'trickle', tab: 'Charge', section: 'Trickle', label: 'Trickle charge',
+    offset: 0x70, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: NICKEL,
+    confidence: 'high', writable: true,
+    notes: 'Diffs: off -> on changed +0x70 0 -> 1.',
+  },
+  {
+    key: 'trickle_current_A', tab: 'Charge', section: 'Trickle', label: 'Trickle current',
+    offset: 0x72, kind: 'u16', scale: 0.01, decimals: 2, min: 0.02, max: 1, unit: 'A', activeWhen: { key: 'trickle', value: 1 },
+    types: NICKEL,
+    confidence: 'high', writable: true,
+    notes: 'Manual: 0.02-1 A, default 0.05. Diffs: 0.05 -> 0.13 and 0.23 A (10 mA units).',
+  },
+  {
+    key: 'trickle_timeout_min', tab: 'Charge', section: 'Trickle', label: 'Trickle timeout',
+    offset: 0x74, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 999, unit: 'min', activeWhen: { key: 'trickle', value: 1 },
+    types: NICKEL,
+    confidence: 'high', writable: true,
+    notes: 'Manual: 1-999 min, default 5. Diffs: 5 -> 17 and 29.',
+  },
+  {
     key: 'charge_cut_temp_C', tab: 'Charge', section: 'Safety', label: 'Cut temperature',
     offset: 0x91, kind: 'u16', scale: 0.1, decimals: 1, min: 20, max: 80, unit: '°C',
-    types: PROGRAMS,
+    typeRules: IN_POWER_TAB,
     confidence: 'high', writable: true,
     notes: 'Manual: 20-80 C, default 45 C. Confirmed by a diff: 45 -> 60 C stored as 600 (tenths of a degree).',
   },
@@ -258,7 +356,7 @@ export const FIELDS: readonly FieldDef[] = [
   {
     key: 'charge_safety_timer_min', tab: 'Charge', section: 'Safety', label: 'Safety timer',
     offset: 0x8d, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 9999, unit: 'min', zeroMeans: 'Off',
-    types: PROGRAMS,
+    typeRules: IN_POWER_TAB,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-9999 min, default off. Confirmed by a diff: off -> 60 min changed +0x8D (earlier guess +0x93 was wrong).',
   },
@@ -267,7 +365,7 @@ export const FIELDS: readonly FieldDef[] = [
     offset: 0x56, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('storage'), unit: 'mV', display: CELL_VOLTS,
     types: WITH_STORAGE,
     confidence: 'high', writable: true, offsets: { LiPo: 0x56, LiIo: 0x58, LiFe: 0x5a, LiHV: 0xa8, LTO: 0xae },
-    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
+    notes: 'One value per battery type. LiPo confirmed by diffs; LiIo, LiFe, LiHV and LTO confirmed by restoring a file with unusual values and reading them on a DX8.',
   },
   {
     key: 'storage_compensation_V', tab: 'Storage', label: 'Storage compensation',
@@ -294,8 +392,10 @@ export const FIELDS: readonly FieldDef[] = [
     key: 'discharge_cutoff_mV', tab: 'Discharge', label: 'Discharge cell voltage',
     offset: 0x5c, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('discharge'), unit: 'mV', display: CELL_VOLTS,
     types: PROGRAMS,
-    confidence: 'high', writable: true, offsets: { LiPo: 0x5c, LiIo: 0x5e, LiFe: 0x60, LiHV: 0xaa, LTO: 0xb0 },
-    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
+    confidence: 'high', writable: true, offsets: { LiPo: 0x5c, LiIo: 0x5e, LiFe: 0x60, LiHV: 0xaa, LTO: 0xb0, NiZn: 0xa3, Pb: 0x7c, NiMH: 0x78, NiCd: 0x78 },
+    // For these two the charger takes one voltage for the whole pack, not per cell.
+    typeRules: { NiMH: { label: 'Discharge pack voltage' }, NiCd: { label: 'Discharge pack voltage' } },
+    notes: 'One value per battery type; NiMH and NiCd hold it for the whole pack. LiPo confirmed by diffs; LiIo, LiFe, LiHV and LTO confirmed by restoring a file with unusual values and reading them on a DX8; NiZn, Pb, NiMH and NiCd by one diff each.',
   },
   {
     key: 'discharge_end_pct', tab: 'Discharge', label: 'End current',
@@ -331,6 +431,18 @@ export const FIELDS: readonly FieldDef[] = [
     types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 0.05-30 A, default 1 A. Diff: 1 A (100) -> 30 A (3000), 10 mA units.',
+  },
+  {
+    key: 'extra_discharge', tab: 'Discharge', section: 'Advanced', label: 'Extra discharge',
+    offset: 0x42, kind: 'u8', bit: 0, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: BALANCED, confidence: 'high', writable: true,
+    notes: 'Bit 0. Confirmed by restoring a file with each combination of the two switches and reading them on a DX8.',
+  },
+  {
+    key: 'discharge_balance', tab: 'Discharge', section: 'Advanced', label: 'Balance while discharging',
+    offset: 0x42, kind: 'u8', bit: 1, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: BALANCED, confidence: 'high', writable: true,
+    notes: 'Bit 1. Confirmed by restoring a file with each combination of the two switches and reading them on a DX8.',
   },
   {
     key: 'discharge_cut_temp_C', tab: 'Discharge', section: 'Safety', label: 'Cut temperature',
@@ -377,6 +489,30 @@ export const FIELDS: readonly FieldDef[] = [
     notes: 'Manual: 0-9999 min, default 3. Diff: 3 -> 11.',
   },
   {
+    key: 'channel_mode', tab: 'Options', label: 'Channel mode',
+    offset: 0x37, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: named(['Asynchronous', 'Synchronous']),
+    confidence: 'high', writable: true,
+    notes: 'One change on a DX8: Asynchronous -> Synchronous changed +0x37 0 -> 1.',
+  },
+  {
+    key: 'auto_save', tab: 'Options', label: 'Auto save before the program runs',
+    offset: 0x2c, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    confidence: 'high', writable: true,
+    notes: 'One change on a DX8: on -> off changed +0x2C 1 -> 0.',
+  },
+  {
+    key: 'log_to_sd', tab: 'Options', label: 'Save log to SD card',
+    offset: 0x38, kind: 'u8', bit: 0, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    confidence: 'high', writable: true,
+    notes: 'Bit 0. One change on a DX8: on -> off changed +0x38 1 -> 0.',
+  },
+  {
+    key: 'log_after_done', tab: 'Options', label: 'Continue logging after completion',
+    offset: 0x38, kind: 'u8', bit: 1, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    confidence: 'high', writable: true,
+    notes: 'Bit 1. One change on a DX8: off -> on changed +0x38 1 -> 3.',
+  },
+  {
     key: 'log_interval_s', tab: 'Options', label: 'Log interval',
     offset: 0x39, kind: 'u16', scale: 0.1, decimals: 1, min: 0.5, max: 60, unit: 's',
     confidence: 'high', writable: true,
@@ -385,27 +521,57 @@ export const FIELDS: readonly FieldDef[] = [
   {
     key: 'run_counter', tab: 'Options', label: 'Run counter',
     offset: 0x3b, kind: 'u16', scale: 1, decimals: 0, min: 0, max: 999,
-    confidence: 'medium', writable: true,
-    notes: 'One diff: counter 0 -> 12 changed +0x3B from 00 to 0C. Manual range 0-999, so 2 bytes. Earlier mislabelled as cell count.',
+    confidence: 'high', writable: true,
+    notes: 'Diffs: 0 -> 12 and 0 -> 111. Counter 0 -> 12 changed +0x3B from 00 to 0C. Manual range 0-999, so 2 bytes. Earlier mislabelled as cell count.',
   },
+  shows('show_charge', 'Charge', 0, PROGRAMS),
+  shows('show_storage', 'Storage', 1, WITH_STORAGE),
+  shows('show_discharge', 'Discharge', 2, PROGRAMS),
+  shows('show_cycle', 'Cycle', 3, PROGRAMS),
+  shows('show_balance', 'Balance only', 4, WITH_STORAGE),
 ];
 
 export const FIELD_BY_KEY: ReadonlyMap<string, FieldDef> = new Map(FIELDS.map((f) => [f.key, f]));
 
-/** The field as one battery type has it: its own limits and choices. */
-export function fieldFor(def: FieldDef, type: string): FieldDef {
-  const rules = def.typeRules?.[type as BatteryType];
-  const own = rules ? { ...def, ...rules } : def;
-  if (!def.offsets) return own;
-  const offset = def.offsets[type as BatteryType];
-  if (offset === undefined) return { ...own, unmapped: true };
-  const { min, max } = VOLTAGES[def.voltage!][type as BatteryType]!;
-  return { ...own, offset, min, max };
+/** What one charger model changes about a field, for all types or for one. See chargers.ts. */
+type Limits = Partial<Pick<FieldDef, 'min' | 'max' | 'options' | 'unmapped'>>;
+export type ChargerFields = Readonly<Record<string, Limits & { absent?: boolean; types?: Partial<Record<BatteryType, Limits>> }>>;
+
+/** The field as one battery type has it on one charger: its own place in the file, limits and choices. */
+export function fieldFor(def: FieldDef, type: string, charger?: { fields: ChargerFields }): FieldDef {
+  let own: FieldDef = { ...def, ...def.typeRules?.[type as BatteryType] };
+  if (def.offsets) {
+    const offset = def.offsets[type as BatteryType];
+    if (offset === undefined) return { ...own, unmapped: true };
+    const { min, max } = VOLTAGES[def.voltage!][type as BatteryType]!;
+    own = { ...own, offset, min, max };
+  }
+  const model = charger?.fields[def.key];
+  if (!model) return own;
+  const { types, absent: _absent, ...all } = model;
+  return { ...own, ...all, ...types?.[type as BatteryType] };
 }
 
 /** Whether the charger's menus for this battery type have the setting at all. */
-export function appliesTo(def: FieldDef, type: string): boolean {
+export function appliesTo(def: FieldDef, type: string, charger?: { fields: ChargerFields }): boolean {
+  if (charger?.fields[def.key]?.absent) return false; // not worked out for this model
   return !def.types || (def.types as readonly string[]).includes(type);
+}
+
+// Which types' voltages an export of an older format holds. Under the other types it holds the LiPo value,
+// which must not be read back now that they have places of their own.
+const EXPORTED_VOLTAGES: Record<number, readonly string[]> = { 1: ['LiPo'], 2: WITH_STORAGE };
+
+export function staleVoltage(def: FieldDef, type: string, version: number): boolean {
+  return !!def.offsets && !!EXPORTED_VOLTAGES[version] && !EXPORTED_VOLTAGES[version]!.includes(type);
+}
+
+/**
+ * Whether an export holds the setting for this type on this charger. A byte the type does not use, or whose
+ * place is not known, is left out: importing it into another backup could only fail or mislead.
+ */
+export function isExported(def: FieldDef, type: string, charger?: { fields: ChargerFields }): boolean {
+  return appliesTo(def, type, charger) && !fieldFor(def, type, charger).unmapped;
 }
 
 const sameValue = (a: number, b: number) => Math.abs(a - b) < 1e-9;

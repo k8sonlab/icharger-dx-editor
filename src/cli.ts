@@ -7,6 +7,7 @@
 //   node src/cli.ts set    <in.bak> <out.bak> <slot> key=value [key=value ...] [--force]
 //   node src/cli.ts move   <in.bak> <out.bak> <slot> <position> [--force]
 //   node src/cli.ts copy   <in.bak> <out.bak> <slot> <name> [--force]
+//   node src/cli.ts convert <from.bak> <into.bak> <out.bak> [slot...] [--force]
 //   node src/cli.ts diff   <a.bak> <b.bak>
 //
 // Safety: never writes over the input file; refuses to overwrite any existing output
@@ -14,14 +15,24 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { addMemory, describeOffset, diffBytes, batteryType, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
-import { FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './core/fields.ts';
+import { convert, planConversion } from './core/convert.ts';
+import { addMemory, changeType, describeOffset, diffBytes, batteryType, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
+import { BATTERY_TYPES, FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
 import { applyJson, exportJson } from './core/json.ts';
+import { isKnownCharger } from './core/review.ts';
 
 function load(path: string) {
   const bak = parseBak(new Uint8Array(readFileSync(path)));
   for (const w of bak.warnings) console.warn(`warning: ${w}`);
+  if (bak.charger.untried && !bak.charger.viewOnly) console.warn(`warning: no edited ${bak.charger.name} file has been restored on a charger yet`);
+  return bak;
+}
+
+/** A file to be changed. The editor opens an unknown header or firmware view only; the CLI does not write it at all. */
+function loadToEdit(path: string) {
+  const bak = load(path);
+  if (!isKnownCharger(bak)) throw new Error('This file is from a charger or firmware this tool does not know, so it can be read but not changed');
   return bak;
 }
 
@@ -43,6 +54,7 @@ function main(argv: string[]): void {
   switch (cmd) {
     case 'show': {
       const bak = load(rest[0] ?? usage());
+      if (bak.charger.viewOnly || bak.charger.untried) console.log(`charger: ${bak.charger.name} (${bak.charger.viewOnly ? 'view only' : 'editing not tried on a charger yet'})`);
       console.log(`records: ${bak.recordCount}, display order: [${bak.order.join(', ')}]`);
       for (const r of listRecords(bak)) {
         const vals = FIELDS.map((f) => `${f.key}=${getField(bak, r.slot, f).toFixed(f.decimals)}`).join(' ');
@@ -62,9 +74,9 @@ function main(argv: string[]): void {
     case 'import': {
       const [inp, csv, out] = rest;
       if (!inp || !csv || !out) usage();
-      const bak = load(inp);
+      const bak = loadToEdit(inp);
       const changes = (isJson(csv) ? applyJson : applyCsv)(bak, readFileSync(csv, 'utf8'));
-      for (const c of changes) console.log(`slot ${c.slot} ${c.column}: ${c.from} -> ${c.to}`);
+      for (const c of changes) console.log(`${c.slot === null ? 'setup' : `slot ${c.slot}`} ${c.column}: ${c.from} -> ${c.to}`);
       console.log(`${changes.length} change(s)`);
       safeWrite(out, bak.bytes, [inp, csv], force);
       console.log(`wrote ${out}. Check values on the charger before using a battery.`);
@@ -74,7 +86,8 @@ function main(argv: string[]): void {
       const [inp, out, slotText, ...pairs] = rest;
       if (!inp || !out || slotText === undefined || pairs.length === 0) usage();
       const slot = Number(slotText);
-      const bak = load(inp);
+      const bak = loadToEdit(inp);
+      const opened = parseBak(bak.bytes); // what a change of type returns to
       for (const pair of pairs) {
         const eq = pair.indexOf('=');
         if (eq < 1) throw new Error(`Expected key=value, got "${pair}"`);
@@ -87,9 +100,17 @@ function main(argv: string[]): void {
           console.log(`slot ${slot} name: ${have} -> ${text}`);
           continue;
         }
+        if (key === 'battery_type') {
+          const type = BATTERY_TYPES.find((t) => t.toLowerCase() === text.trim().toLowerCase());
+          if (!type) throw new Error(`battery_type: "${text}" is not one of ${BATTERY_TYPES.join(', ')}`);
+          const have = batteryType(bak, slot);
+          changeType(bak, slot, type, opened);
+          console.log(`slot ${slot} battery_type: ${have} -> ${type}`);
+          continue;
+        }
         const def = FIELD_BY_KEY.get(key);
         if (!def) throw new Error(`Unknown field "${key}". Fields: name, ${FIELDS.map((f) => f.key).join(', ')}`);
-        const value = parseFieldInput(fieldFor(def, batteryType(bak, slot)), text);
+        const value = parseFieldInput(fieldFor(def, batteryType(bak, slot), bak.charger), text);
         if (Number.isNaN(value)) throw new Error(`${key}: "${text}" is not understood`);
         const have = getField(bak, slot, def);
         setField(bak, slot, key, value);
@@ -102,7 +123,7 @@ function main(argv: string[]): void {
     case 'move': {
       const [inp, out, slotText, posText] = rest;
       if (!inp || !out || slotText === undefined || posText === undefined) usage();
-      const bak = load(inp);
+      const bak = loadToEdit(inp);
       const before = [...bak.order];
       moveInOrder(bak, Number(slotText), Number(posText));
       console.log(`display order: [${before.join(', ')}] -> [${bak.order.join(', ')}]`);
@@ -113,11 +134,30 @@ function main(argv: string[]): void {
     case 'copy': {
       const [inp, out, slotText, name] = rest;
       if (!inp || !out || slotText === undefined || name === undefined) usage();
-      const bak = load(inp);
+      const bak = loadToEdit(inp);
       const slot = addMemory(bak, Number(slotText), name);
       console.log(`added memory ${slot} "${name}" as a copy of memory ${slotText}`);
       safeWrite(out, bak.bytes, [inp], force);
       console.log(`wrote ${out}. Check the memory list on the charger before using a battery.`);
+      break;
+    }
+    case 'convert': {
+      const [from, into, out, ...slotTexts] = rest;
+      if (!from || !into || !out) usage();
+      const source = load(from);
+      const target = load(into);
+      const plan = planConversion(source, target);
+      // Without a list of slots: every memory the person made.
+      const slots = slotTexts.length ? slotTexts.map(Number) : plan.filter((c) => !c.builtIn).map((c) => c.slot);
+      for (const slot of slots) {
+        const c = plan.find((x) => x.slot === slot);
+        if (!c) throw new Error(`No memory in slot ${slot}`);
+        console.log(`slot ${slot} ${c.name} (${c.type}): ${c.problems.length ? `cannot be converted: ${c.problems.join('; ')}` : c.notes.join('; ') || 'ok'}`);
+      }
+      const able = plan.filter((c) => !c.problems.length && slots.includes(c.slot)).map((c) => c.slot);
+      if (able.length < slots.length) throw new Error(`Nothing written. To convert the others, list their slots: ${able.join(' ')}`);
+      safeWrite(out, convert(source, target, slots).bytes, [from, into], force);
+      console.log(`wrote ${out}: ${into} with ${slots.length} memories added. Check each on the charger before using a battery.`);
       break;
     }
     case 'diff': {
@@ -129,7 +169,7 @@ function main(argv: string[]): void {
       if (diffs.length === 0) console.log('files are identical');
       for (const d of diffs) {
         const hex = (v: number) => (v < 0 ? '--' : v.toString(16).padStart(2, '0'));
-        console.log(`0x${d.offset.toString(16).padStart(4, '0')}  ${hex(d.a)} -> ${hex(d.b)}  ${describeOffset(d.offset, A.recordCount)}`);
+        console.log(`0x${d.offset.toString(16).padStart(4, '0')}  ${hex(d.a)} -> ${hex(d.b)}  ${describeOffset(d.offset, A.order, A.charger)}`);
       }
       if (diffs.length) console.log(`${diffs.length} byte(s) differ`);
       break;
@@ -140,7 +180,7 @@ function main(argv: string[]): void {
 }
 
 function usage(): never {
-  console.error('usage: show <in.bak> | export <in.bak> <out.json|out.csv> [--raw] | import <in.bak> <edits.json|edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | diff <a.bak> <b.bak>');
+  console.error('usage: show <in.bak> | export <in.bak> <out.json|out.csv> [--raw] | import <in.bak> <edits.json|edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | convert <from.bak> <into.bak> <out.bak> [slot...] [--force] | diff <a.bak> <b.bak>');
   process.exit(2);
 }
 

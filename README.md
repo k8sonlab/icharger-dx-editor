@@ -1,25 +1,36 @@
-# Junsi iCharger DX Series Editor
+# Junsi iCharger Backup Editor
 
-> **Work in progress, experimental.** Built on DX8 firmware 1.19. Always confirm your changes on the
-> charger before you connect a battery, and
+> **Experimental.** On one DX8 (firmware 1.19), a file made by this tool has been loaded and checked:
+> new memories with their cell voltages, capacity and currents. No restored file has been confirmed on a DX12 or a Duo; on one DX12, writing over USB was tried and read back. The
+> tool is worked out from backups of the DX8 (1.19), DX12 (1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19). Keep your
+> original backup, check every value on the charger before you connect a battery, and
 > [report back](https://github.com/k8sonlab/icharger-dx-editor/issues) what worked and what did not.
 
 Unofficial web editor and command line tool for the battery memories in an iCharger DX8 `.bak`
-backup. Not affiliated with Junsi. The file format was reverse-engineered from one charger, so keep
+backup. Not affiliated with Junsi. The file formats were reverse-engineered from a few backups, so keep
 your original backups and treat this as experimental.
 
-**Currently supported: DX8.** DX12 and DX6 are planned; each needs a backup from that charger to work from.
+**Supported:** DX8 and DX12.
+
+**Experimental:** DX6, 406 Duo and 4010 Duo. They can be edited, but no edited DX6 or Duo file has been restored on a charger yet. No DX6 backup has been seen at all: its file is assumed to be laid out like the DX8's. Memories can also be copied between all of these chargers, in any direction ("Convert to" in the editor, or `node src/cli.ts convert from.bak into.bak out.bak`).
+
+**Planned:** S6, S8, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
 
 **After restoring an edited file, check battery type, cells, voltages and currents on the charger's
-screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.
+screen before connecting a battery.** Only part of a DX8 file made by this tool has been checked this way, and nothing on a DX12 or a Duo.
 
 ## Web editor
 Online at <https://icharger-editor.k8sonlab.eu> once published (not live yet).
 
+No backup at hand? "Try it with DX8 defaults" opens a blank DX8 (the built-in memories and default settings) to look
+around in. It cannot be saved as a `.bak`.
+
 Open a `.bak`, edit memories in forms that follow the charger's menus, drag them into another order, add new ones from
-a built-in template or an existing memory, review every
-change, and download a new file. "Export JSON" saves all memories with the
-charger model, editor version and a format version (raw record bytes optional), and "Import JSON"
+a built-in template or an existing memory, change a DX8 memory's battery type (other settings are kept, cell
+voltages become the new type's defaults; not to or from Power), change the DX8's charger setup (temperature, fans, output
+power, input limits, anti-spark, USB PD, language, beep tones and LCD screen), review every
+change, and download a new file. "Export JSON" saves all memories and the
+DX8 charger setup with the charger model, editor version and a format version (raw record bytes optional), and "Import JSON"
 applies your edits to the open `.bak`, with the same range checks and review. Everything runs in the browser: the file is never uploaded, and the
 page's security policy blocks it from sending data. Files with an unknown header open view-only.
 
@@ -50,6 +61,23 @@ Picking another branch makes a test release such as `0.1.1-test-1a2b3c4` (the sh
 as a pre-release. It does not change the published page.
 
 GitHub Pages needs one setting first: in Settings > Pages set the source to "GitHub Actions".
+
+### USB (DX8 and DX12)
+| Model | Over USB |
+|---|---|
+| DX8 and DX12, firmware 1.19 | read and write |
+| DX8 and DX12, other firmware | read only |
+| All others | not yet |
+
+In Chrome or Edge on a computer, "Connect to a USB charger" reads the memories, the charger setup and live channel
+values. Both channels must be ready, with the main screen showing. "Save USB backup" stores what was read; it opens
+again in the editor, but it is not a `.bak` and cannot be restored yet.
+
+On firmware 1.19 you can add memories, edit your own and use "Review and write", move memories in the list, or delete one of your own. It offers a USB backup before the first
+write, refuses while a channel is in use or when the memory was changed on the charger in the meantime, and reads every
+memory back to compare it. "Undo last write" puts the old version back while the page stays open. The charger setup is
+written the same way, for the settings the editor knows; only one change each has been tried on a real DX8 and DX12 so far.
+Moving memories over USB has not been tried on a real charger yet. Built-in memories cannot be edited over USB. How it works: `docs/usb.md`.
 
 ## Command line
 Needs Node.js >= 22.18 and no installed packages.
