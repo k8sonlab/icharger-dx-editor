@@ -22,6 +22,7 @@ export interface FieldDef {
   label: string;
   offset: number;
   kind: FieldKind;
+  bit?: number; // an on/off setting kept in one bit of a u8: only that bit is read and written
   scale: number; // value = raw * scale
   decimals: number;
   min: number; // enforced on write
@@ -107,6 +108,14 @@ const CYCLE_MODES: FieldOption[] = [
   { value: 4, label: 'CHG>DCHG STO' },
   { value: 5, label: 'DCHG>CHG STO' },
 ];
+
+// Which programs the charger's memory screen offers ("Show"). One bit each in +0x35, 1 = shown.
+const shows = (key: string, label: string, bit: number, types: readonly BatteryType[]): FieldDef => ({
+  key, tab: 'Setup', section: 'Shown on the charger', label,
+  offset: 0x35, kind: 'u8', bit, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+  types, confidence: 'high', writable: true,
+  notes: `Bit ${bit}. Confirmed by switching Show off for a different program in five DX8 memories.`,
+});
 
 export const FIELDS: readonly FieldDef[] = [
   {
@@ -388,13 +397,18 @@ export const FIELDS: readonly FieldDef[] = [
     confidence: 'medium', writable: true,
     notes: 'One diff: counter 0 -> 12 changed +0x3B from 00 to 0C. Manual range 0-999, so 2 bytes. Earlier mislabelled as cell count.',
   },
+  shows('show_charge', 'Charge', 0, PROGRAMS),
+  shows('show_storage', 'Storage', 1, WITH_STORAGE),
+  shows('show_discharge', 'Discharge', 2, PROGRAMS),
+  shows('show_cycle', 'Cycle', 3, PROGRAMS),
+  shows('show_balance', 'Balance only', 4, WITH_STORAGE),
 ];
 
 export const FIELD_BY_KEY: ReadonlyMap<string, FieldDef> = new Map(FIELDS.map((f) => [f.key, f]));
 
 /** What one charger model changes about a field, for all types or for one. See chargers.ts. */
 type Limits = Partial<Pick<FieldDef, 'min' | 'max' | 'options'>>;
-export type ChargerFields = Readonly<Record<string, Limits & { types?: Partial<Record<BatteryType, Limits>> }>>;
+export type ChargerFields = Readonly<Record<string, Limits & { absent?: boolean; types?: Partial<Record<BatteryType, Limits>> }>>;
 
 /** The field as one battery type has it on one charger: its own place in the file, limits and choices. */
 export function fieldFor(def: FieldDef, type: string, charger?: { fields: ChargerFields }): FieldDef {
@@ -407,12 +421,13 @@ export function fieldFor(def: FieldDef, type: string, charger?: { fields: Charge
   }
   const model = charger?.fields[def.key];
   if (!model) return own;
-  const { types, ...all } = model;
+  const { types, absent: _absent, ...all } = model;
   return { ...own, ...all, ...types?.[type as BatteryType] };
 }
 
 /** Whether the charger's menus for this battery type have the setting at all. */
-export function appliesTo(def: FieldDef, type: string): boolean {
+export function appliesTo(def: FieldDef, type: string, charger?: { fields: ChargerFields }): boolean {
+  if (charger?.fields[def.key]?.absent) return false; // not worked out for this model
   return !def.types || (def.types as readonly string[]).includes(type);
 }
 

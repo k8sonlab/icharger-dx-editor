@@ -38,6 +38,7 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - +0x00 marker bytes: `00 00` = built-in slot, `AA 55` = user-saved (0x55AA read little-endian).
 - +0x02 name, null-terminated, at most 29 chars ending by +0x1E; +0x1F is always 0. In user records byte +0x02 is often 0x00 (the leading letter is lost), so the text starts at +0x03.
 - +0x28 u32 capacity in mAh (manual allows up to 999,900, so 4 bytes).
+- +0x35 u8, the memory screen's Show switches, 1 = shown: bit 0 Charge, bit 1 Storage, bit 2 Discharge, bit 3 Cycle, bit 4 Balance Only [high, five diffs on a DX8]. Not checked on the Duos.
 - +0x39 u16 log interval in 0.1 s [medium, one diff].
 - +0x3B u16 run counter, 0-999 [medium, one diff: 0 -> 12 gave 0x0C]. Earlier guesses (cell count, nibbles, regen mode) were wrong.
 - +0x3D u8 battery type, 0 LiPo, 1 LiIo, 2 LiFe, 3 LiHV, 4 LTO, 5 NiMH, 6 NiCd, 7 NiZn, 8 Pb, 9 Power [high].

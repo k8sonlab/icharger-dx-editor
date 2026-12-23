@@ -152,6 +152,7 @@ export function getField(bak: Bak, slot: number, def: FieldDef): number {
   }
   const { offset, kind } = fieldFor(def, batteryType(bak, slot), bak.charger);
   const raw = readRaw(bak.bytes, recordOffset(slot) + offset, kind);
+  if (def.bit !== undefined) return (raw >> def.bit) & 1;
   return Math.round(raw * def.scale * 1e6) / 1e6;
 }
 
@@ -168,13 +169,15 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   if (!def) throw new Error(`Unknown field "${key}"`);
   if (!def.writable) throw new Error(`Field "${key}" is read-only (confidence: ${def.confidence})`);
   const type = batteryType(bak, slot);
-  if (!appliesTo(def, type)) throw new Error(`Field "${key}" is not a setting of ${type} memories`);
+  if (!appliesTo(def, type, bak.charger)) throw new Error(`Field "${key}" is not a setting of ${type} memories`);
   const own = fieldFor(def, type, bak.charger);
   if (own.unmapped) throw new Error(`Field "${key}": where ${type} memories keep it is not known yet`);
   const problem = valueProblem(own, value);
   if (problem) throw new Error(`Field "${key}": ${problem}`);
-  const raw = Math.round(value / def.scale);
-  writeRaw(bak.bytes, recordOffset(slot) + own.offset, def.kind, raw);
+  const at = recordOffset(slot) + own.offset;
+  let raw = Math.round(value / def.scale);
+  if (def.bit !== undefined) raw = value ? bak.bytes[at]! | (1 << def.bit) : bak.bytes[at]! & ~(1 << def.bit);
+  writeRaw(bak.bytes, at, def.kind, raw);
 }
 
 /** What the charger's list shows: the field's own value, or EXTRA_CHOICE while the merged on/off field is on. */

@@ -51,7 +51,7 @@ function summary(bak: Bak, slot: number): string {
   const parts = [type];
   const add = (key: string, text: (value: string) => string) => {
     const f = FIELD_BY_KEY.get(key)!;
-    if (appliesTo(f, type)) parts.push(text(formatValue(fieldFor(f, type, bak.charger), getField(bak, slot, f))));
+    if (appliesTo(f, type, bak.charger)) parts.push(text(formatValue(fieldFor(f, type, bak.charger), getField(bak, slot, f))));
   };
   add('cells', (v) => `cells ${v}`);
   if (type === 'LiPo') add('full_charge_mV', (v) => `${v} per cell`);
