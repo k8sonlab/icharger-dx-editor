@@ -5,7 +5,7 @@
 // so an unedited CSV produces a byte-identical .bak. raw_hex is informational and is
 // never written back; every byte not covered by a field or the name is left untouched.
 
-import { FIELDS, fieldFor, parseFieldInput } from './fields.ts';
+import { FIELDS, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
 import { batteryType, getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 
 function quote(v: string): string {
@@ -24,9 +24,9 @@ export function exportCsv(bak: Bak): string {
       String(r.slot),
       '0x' + r.marker.toString(16).padStart(4, '0'),
       quote(r.name),
-      ...FIELDS.map((f) => (bak.charger.fields[f.key]?.absent ? '' : getField(bak, r.slot, f).toFixed(f.decimals))),
+      ...FIELDS.map((f) => (isExported(f, batteryType(bak, r.slot), bak.charger) ? getField(bak, r.slot, f).toFixed(f.decimals) : '')),
       toHex(bak.bytes.subarray(recordOffset(r.slot), recordOffset(r.slot) + RECORD_SIZE)),
-      '2',
+      '3',
     ];
     lines.push(row.join(','));
   }
@@ -72,13 +72,13 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
   if (col('slot') < 0) throw new Error('CSV has no "slot" column');
   const changes: Change[] = [];
 
-  // Exports from before format 2 put the LiPo voltage under every battery type.
+  // Exports from before format 3 put the LiPo voltage under battery types whose own place was not known.
   const unversioned = col('format_version') < 0;
   const oldExport = unversioned && col('raw_hex') >= 0;
 
   for (const [n, row] of rows.slice(1).entries()) {
     const version = row[col('format_version')]?.trim();
-    if (!unversioned && version !== '2') throw new Error(`Row ${n + 2}: format_version "${version ?? ''}" is not supported; it must be 2`);
+    if (!unversioned && version !== '2' && version !== '3') throw new Error(`Row ${n + 2}: format_version "${version ?? ''}" is not supported; it must be 3`);
     const slot = Number(row[col('slot')]);
     if (!Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount) {
       throw new Error(`Row ${n + 2}: invalid slot "${row[col('slot')]}"`);
@@ -97,14 +97,14 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
     for (const f of FIELDS) {
       const idx = col(f.key);
       if (idx < 0 || row[idx] === undefined || row[idx] === '') continue;
-      if (oldExport && f.offsets && batteryType(bak, slot) !== 'LiPo') continue;
+      if (staleVoltage(f, batteryType(bak, slot), oldExport ? 1 : Number(version))) continue;
       const want = parseFieldInput(fieldFor(f, batteryType(bak, slot), bak.charger), row[idx]!);
       const have = getField(bak, slot, f);
       if (Number.isNaN(want)) throw new Error(`Row ${n + 2}, ${f.key}: "${row[idx]}" is not a number`);
       if (Math.abs(want - have) > 1e-9) {
         // Without the version column the value may be a LiPo one, left over from an old export with raw_hex removed.
         if (unversioned && f.offsets && batteryType(bak, slot) !== 'LiPo') {
-          throw new Error(`Row ${n + 2}, ${f.key}: add a format_version column holding 2 to change the voltages of a ${batteryType(bak, slot)} memory`);
+          throw new Error(`Row ${n + 2}, ${f.key}: add a format_version column holding 3 to change the voltages of a ${batteryType(bak, slot)} memory`);
         }
         try { setField(bak, slot, f.key, want); }
         catch (e) { throw new Error(`Row ${n + 2}: ${(e as Error).message}`); }

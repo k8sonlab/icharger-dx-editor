@@ -12,12 +12,12 @@ See `docs/fields.csv` (generated from `src/core/fields.ts`), with the evidence f
 |---|---|---|
 | Regenerative: Channel Join | +0x99, changed together with other settings; shown read-only | change it on its own |
 | Balance Only program settings | unknown | change one |
-| Cell voltages for NiZn, Pb; discharge voltage for NiMH, NiCd | not located | change one per type |
+| Pb charge mode (Normal/Reflex) | NiMH keeps its own at +0x43; not checked for Pb | change it on a Pb memory |
 
 ## Not decoded at all
 - Global settings block 0x200..0x2B3 (180 bytes). Probably the charger-wide menu (input limits, buzzer, language, calibration).
 - Header 0x00..0x4F. Byte 0x1B went from 0 to 0x0F after charger-side changes.
-- Other battery types (NiMH/NiCd, NiZn, Pb, Power) use different menus (reflex charge, sensitivity, trickle, ...). Only the shared fields are mapped.
+- The Power type has its own menu; none of it is mapped. The NiZn, Pb, NiMH and NiCd positions have not been checked on the Duos.
 
 ## Faster way to find many settings at once
 Make one extra memory and give each setting a different odd value that no other setting uses, for example cycle count 7, cycle delay 11, safety timer 77, balance diff 4 mV, restore time 5 min. Save one backup. Each value then shows up as a distinct byte, so many settings are identified from one file. Safety-related ones still get a one-setting check before the tool is allowed to write them.

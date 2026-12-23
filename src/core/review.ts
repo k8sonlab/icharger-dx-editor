@@ -81,7 +81,8 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
       if (MERGED.has(f.key)) continue; // listed with the field whose list it belongs to
       const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
       if (!differs(f) && !(merged && differs(merged))) continue;
-      const label = f.section ? `${f.tab}, ${f.section}: ${f.label}` : `${f.tab}: ${f.label}`;
+      const own = fieldFor(f, batteryType(after, slot), after.charger).label; // some types name a setting their own way
+      const label = f.section ? `${f.tab}, ${f.section}: ${own}` : `${f.tab}: ${own}`;
       let from = formatChoice(was, slot, f);
       let to = formatChoice(after, slot, f);
       if (from === to) { // only the value stored behind the extra choice changed, which an import can do
@@ -108,7 +109,7 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
   // Known bytes depend on the record's battery type: a LiIo memory may not change the LiPo voltage, and so on.
   // Which bits of a byte may change: a switch owns one bit, and a setting this model lacks owns none.
   const fieldBits = (r: number, type: string) => FIELDS.reduce((bits, def) => {
-    if (after.charger.fields[def.key]?.absent) return bits;
+    if (!appliesTo(def, type, after.charger)) return bits;
     const f = fieldFor(def, type, after.charger);
     if (f.unmapped || r < f.offset || r >= f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1)) return bits;
     return bits | (f.bit === undefined ? 0xff : 1 << f.bit);
