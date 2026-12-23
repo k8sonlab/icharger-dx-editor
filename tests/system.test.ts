@@ -48,11 +48,13 @@ test('refuses out of range, read-only and unmapped bytes', () => {
   assert.throws(() => setSystem(bak, 'input1_current_A', 66), /between/);
   assert.throws(() => setSystem(bak, 'partiality', 1), /read-only/);
   assert.throws(() => setSystem(bak, 'language', 2), /between/);
+  assert.throws(() => setSystem(bak, 'usb_pd', 0.5), /choices/);
   const stray = parseBak(syntheticSetupBak());
   stray.bytes[0x280] = 1;
   stray.bytes[0x20c] = 1;
   assert.deepEqual(unexpectedChanges(parseBak(syntheticSetupBak()), stray), [0x20c, 0x280]);
-  assert.match(describeOffset(0x202), /temp_shut_down_C/);
+  assert.match(describeOffset(0x202, 3, stray.charger), /temp_shut_down_C/);
+  assert.match(describeOffset(0x208, 3, parseBak(syntheticDuoBak()).charger), /UNMAPPED/);
 });
 
 test('the switches and language sit where the single-setting backups put them', () => {

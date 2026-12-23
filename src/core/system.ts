@@ -73,6 +73,7 @@ export function getSystem(bytes: Uint8Array, def: SystemField): number {
 export function systemProblem(def: SystemField, value: number): string | null {
   if (!Number.isFinite(value)) return 'not a number';
   if (value === 0 && def.zeroMeans) return null;
+  if (def.options && !def.options.some((o) => o.value === value)) return 'not one of the choices';
   if (value < def.min || value > def.max) return `must be between ${def.min} and ${def.max}`;
   return null;
 }

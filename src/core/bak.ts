@@ -3,7 +3,7 @@
 
 import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, EXTRA_CHOICE, appliesTo, fieldFor, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef, formatValue } from './fields.ts';
 import { detectCharger, type Charger } from './chargers.ts';
-import { DX8_SYSTEM, systemProblem, systemSize } from './system.ts';
+import { systemProblem, systemSize } from './system.ts';
 export { EXTRA_CHOICE };
 
 export const FILE_SIZE = 0x5a00;
@@ -290,11 +290,11 @@ export function diffBytes(a: Uint8Array, b: Uint8Array): ByteDiff[] {
 }
 
 /** Human-readable location of an absolute offset, using the field table where it matches. */
-export function describeOffset(offset: number, recordCount = MAX_MEMORIES): string {
+export function describeOffset(offset: number, recordCount = MAX_MEMORIES, charger?: Charger): string {
   if (offset < 0x50) return 'header (0x00-0x4F)';
   if (offset < 0x200) return 'header padding';
   if (offset < 0x2b4) {
-    const s = DX8_SYSTEM.find((d) => offset >= d.offset && offset < d.offset + systemSize(d));
+    const s = charger?.system?.find((d) => offset >= d.offset && offset < d.offset + systemSize(d));
     return `global settings block: ${s?.key ?? 'UNMAPPED'} (+0x${(offset - 0x200).toString(16)})`;
   }
   if (offset >= ORDER_OFFSET && offset < ORDER_OFFSET + 2 + MAX_MEMORIES) {

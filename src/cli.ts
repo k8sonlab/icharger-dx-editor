@@ -152,7 +152,7 @@ function main(argv: string[]): void {
       if (diffs.length === 0) console.log('files are identical');
       for (const d of diffs) {
         const hex = (v: number) => (v < 0 ? '--' : v.toString(16).padStart(2, '0'));
-        console.log(`0x${d.offset.toString(16).padStart(4, '0')}  ${hex(d.a)} -> ${hex(d.b)}  ${describeOffset(d.offset, A.recordCount)}`);
+        console.log(`0x${d.offset.toString(16).padStart(4, '0')}  ${hex(d.a)} -> ${hex(d.b)}  ${describeOffset(d.offset, A.recordCount, A.charger)}`);
       }
       if (diffs.length) console.log(`${diffs.length} byte(s) differ`);
       break;
