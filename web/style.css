@@ -76,7 +76,7 @@ footer a { color: var(--accent); }
 .views button { border: 0; background: none; font-weight: 600; padding: .55rem 1.4rem; }
 .views button[aria-current] { background: var(--accent); color: var(--on-accent); }
 .views b { margin-left: .5rem; font-size: .82rem; padding: 0 .35rem; border-radius: 4px; background: var(--panel); }
-.editor[aria-label="Charger setup"] { grid-column: 1 / -1; }
+.editor[aria-label="Charger setup"], .editor[aria-label="Live values"] { grid-column: 1 / -1; }
 .memories { list-style: none; padding: .3rem; overflow-y: auto; max-height: calc(100dvh - 12rem); }
 .memories li { display: flex; align-items: center; border-radius: 6px; border-block: 2px solid transparent; }
 .memories li.over-above { border-top-color: var(--accent); }
@@ -115,7 +115,7 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .channel h2 { margin: 0 .6rem .2rem; font-size: 1rem; }
 .live { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; margin: 0; padding: .4rem .6rem; }
 .live dt { color: var(--soft); }
-.live dd { margin: 0; font-variant-numeric: tabular-nums; }
+.live dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .channel .row { grid-template-columns: minmax(0, 1fr); }
 .channel .row > label { padding-top: 0; }
 .sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; padding: .3rem .6rem .8rem; }
