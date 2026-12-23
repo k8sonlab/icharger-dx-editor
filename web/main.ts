@@ -385,16 +385,18 @@ function exportDialog(s: Session): void {
 
 /** Applies an export to the open file, all of it or nothing, then shows every change for review. */
 async function importJson(s: Session, file: File): Promise<void> {
-  const draft = parseBak(s.bak.bytes);
+  let draft: Bak;
   let count = 0;
   try {
     if (file.size > 1_000_000) throw new Error('This file is too large to be an export of this editor.');
-    count = applyJson(draft, await file.text()).length;
+    const text = await file.text();
+    if (session !== s) return; // the file was closed meanwhile
+    draft = parseBak(s.bak.bytes); // copied after reading, so no edit made meanwhile is lost
+    count = applyJson(draft, text).length;
   } catch (e) {
     message('JSON not imported', `${(e as Error).message}. Nothing was changed.`);
     return;
   }
-  if (session !== s) return; // the file was closed meanwhile
   if (!count) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
   s.bak = draft;
   s.invalid.clear();
@@ -405,7 +407,7 @@ async function importJson(s: Session, file: File): Promise<void> {
 // ---------- review and download ----------
 function reviewDialog(s: Session): void {
   const dialog = byId('dialog') as HTMLDialogElement;
-  const changes = listChanges(s.original, s.bak);
+  const changes = listChanges(s.original, s.bak, s.baseline);
   const close = () => dialog.close();
   if (s.invalid.size) {
     const slots = [...new Set([...s.invalid.keys()].map((k) => Number(k.split(':')[0])))];
@@ -506,7 +508,7 @@ function render(): void {
 
 function updateReviewButton(s: Session): void {
   (byId('import-json') as HTMLButtonElement).disabled = s.readOnly;
-  const n = listChanges(s.original, s.bak).length;
+  const n = listChanges(s.original, s.bak, s.baseline).length;
   const button = byId('review') as HTMLButtonElement;
   button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0 && !hasDraft());
   button.textContent = n ? `Review and save (${n})` : 'Review and save';
@@ -527,7 +529,7 @@ jsonInput.addEventListener('change', () => {
 byId('export-json').addEventListener('click', () => { if (session) exportDialog(session); });
 byId('review').addEventListener('click', () => {
   if (!session) return;
-  if (session.invalid.size || listChanges(session.original, session.bak).length) reviewDialog(session);
+  if (session.invalid.size || listChanges(session.original, session.bak, session.baseline).length) reviewDialog(session);
   else render(); // the typed text turned out to be the value already there
 });
 // Typing makes the button clickable at once; the click itself stores the value first.

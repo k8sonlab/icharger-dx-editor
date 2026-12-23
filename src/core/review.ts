@@ -55,20 +55,21 @@ function summary(bak: Bak, slot: number): string {
 }
 
 /** Every edit between two versions of the same backup, in words. */
-export function listChanges(before: Bak, after: Bak): ReviewChange[] {
+export function listChanges(before: Bak, after: Bak, created: Bak = after): ReviewChange[] {
   const out: ReviewChange[] = [];
   const pos = (i: number) => `Position ${String(i).padStart(2, '0')}`;
   const kept = after.order.filter((s) => s < before.recordCount); // memories that were already there
   for (const slot of after.order) {
     if (slot >= before.recordCount) {
       out.push({ slot, memory: getDisplayName(after, slot).name, label: 'New memory', from: 'Not there', to: `${pos(after.order.indexOf(slot))}: ${summary(after, slot)}` });
-      continue;
     }
+    // A new memory is compared with how it was when added (`created`), so later edits to it are listed too.
+    const was = slot < before.recordCount ? before : created;
     const memory = getDisplayName(after, slot).name;
-    const oldName = getDisplayName(before, slot).name;
+    const oldName = getDisplayName(was, slot).name;
     if (oldName !== memory) out.push({ slot, memory, label: 'Name', from: oldName, to: memory });
     for (const f of FIELDS) {
-      const a = getField(before, slot, f);
+      const a = getField(was, slot, f);
       const b = getField(after, slot, f);
       if (a !== b) {
         const label = f.section ? `${f.tab}, ${f.section}: ${f.label}` : `${f.tab}: ${f.label}`;

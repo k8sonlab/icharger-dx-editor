@@ -142,3 +142,12 @@ test('a bad name adds nothing', () => {
   assert.deepEqual(bak.bytes, syntheticBak());
   assert.equal(bak.recordCount, 3);
 });
+
+test('edits to a new memory are listed in the review', () => {
+  const before = parseBak(syntheticBak());
+  const created = parseBak(syntheticBak());
+  addMemory(created, 0, 'Fresh');
+  const after = parseBak(created.bytes);
+  setField(after, 3, 'charge_safety_timer_min', 60);
+  assert.deepEqual(listChanges(before, after, created).map((c) => c.label), ['New memory', 'Charge, Safety: Safety timer']);
+});
