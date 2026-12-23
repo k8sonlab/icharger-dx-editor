@@ -13,7 +13,7 @@ offset,size,key,kind,scale,min,max,confidence,writable,notes
 0x39,2,log_interval_s,u16,0.1,0.5,60,high,true,"Manual: 0.5-60 s in 0.5 s steps. Confirmed by two diffs: 1.0 -> 1.5 and 1.0 -> 2.5 s, stored in tenths of a second."
 0x3b,2,run_counter,u16,1,0,999,high,true,"Diffs: 0 -> 12 and 0 -> 111. Counter 0 -> 12 changed +0x3B from 00 to 0C. Manual range 0-999, so 2 bytes. Earlier mislabelled as cell count."
 0x3d,1,battery_type,u8,1,0,9,high,false,"Read-only: changing it would leave the other settings meant for the old chemistry."
-0x3e,1,cells,u8,1,0,8,high,true,"Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S; Pb 2-15S."
+0x3e,1,cells,u8,1,0,8,high,true,"Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S. Pb: the DX8 offers 1-15S and shows a stored 0 as 6S (seen on its screen)."
 0x41,1,not_balance,u8,1,0,1,high,true,"Diff: User -> Not Balance changed only +0x41 0 -> 1 and left the charge mode byte alone. Also 1 in the memories named Unbal."
 0x42,1,extra_discharge,u8,1,0,1,high,true,"Bit 0. Confirmed by restoring a file with each combination of the two switches and reading them on a DX8."
 0x42,1,discharge_balance,u8,1,0,1,high,true,"Bit 1. Confirmed by restoring a file with each combination of the two switches and reading them on a DX8."
