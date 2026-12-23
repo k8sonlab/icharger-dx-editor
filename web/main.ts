@@ -161,7 +161,9 @@ function memoryList(s: Session): HTMLElement {
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
     s.bak.charger.system && el('button', { type: 'button', id: 'setup', class: 'setup-pick', 'aria-current': s.setup ? 'true' : undefined, onclick: () => { s.setup = true; render(); byId('setup').focus(); } },
-      'Charger setup', [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')),
+      el('span', { class: 'what' }, el('span', { 'aria-hidden': 'true' }, '\u2699 '), 'Charger setup', el('span', { 'aria-hidden': 'true' }, ' \u203a'),
+        [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')),
+      el('span', { class: 'meta' }, 'Fans, beeps, power and input limits, language')),
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
       !s.readOnly && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
     list);

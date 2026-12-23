@@ -42,7 +42,8 @@ button:disabled { opacity: .5; cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .notice { padding: .7rem 1.25rem; background: var(--bad-bg); color: var(--bad); }
 main { flex: 1; min-height: 0; }
-footer { padding: .8rem 1.25rem; color: var(--soft); font-size: .85rem; }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1.5rem; padding: .9rem 1.25rem; background: var(--panel); border-top: 1px solid var(--line); color: var(--soft); font-size: .85rem; }
+footer strong { color: var(--ink); }
 footer a { color: var(--accent); }
 .brand .beta { margin-left: .5rem; padding: .05rem .55rem; border: 0; border-radius: 999px; background: var(--changed-bg); color: var(--changed); font-size: .8rem; font-weight: 600; }
 .brand .beta:hover, .brand .beta:focus-visible { text-decoration: underline; }
@@ -71,8 +72,10 @@ footer a { color: var(--accent); }
 .title-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .new-memory { display: grid; gap: .5rem; }
 .new-memory input, .new-memory select { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); width: 100%; min-width: 0; }
-.setup-pick { display: flex; gap: .7rem; width: calc(100% - .6rem); margin: .3rem .3rem 0; border: 0; text-align: left; }
-.setup-pick[aria-current] { background: var(--pick); font-weight: 600; }
+.setup-pick { display: grid; gap: .15rem; width: calc(100% - 1.2rem); margin: .6rem .6rem .2rem; padding: .7rem .9rem; border-color: var(--accent); background: var(--pick); text-align: left; }
+.setup-pick .what { font-weight: 600; font-size: 1.05rem; }
+.setup-pick b { margin-left: .5rem; font-size: .82rem; }
+.setup-pick[aria-current] { box-shadow: inset 0 0 0 1px var(--accent); }
 .memories { list-style: none; padding: .3rem; overflow-y: auto; max-height: calc(100dvh - 12rem); }
 .memories li { display: flex; align-items: center; border-radius: 6px; border-block: 2px solid transparent; }
 .memories li.over-above { border-top-color: var(--accent); }
