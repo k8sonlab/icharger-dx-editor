@@ -34,6 +34,8 @@ export interface FieldDef {
   // An on/off field the charger shows as one more choice in this list, not as a setting of its own.
   // Choosing it sets that field to 1 and stores `store` here, which is what the charger was seen to do.
   extraChoice?: { key: string; label: string; store: number };
+  types?: readonly BatteryType[]; // battery types whose charger menus have this setting; all if not set
+  typeRules?: Partial<Record<BatteryType, Partial<Pick<FieldDef, 'min' | 'max' | 'options'>>>>; // limits that differ by type
   confidence: Confidence;
   writable: boolean; // low-confidence fields are read-only until verified on the charger
   lipoOnly?: boolean; // LiPo slot of a per-chemistry table; only editable on LiPo records
@@ -52,6 +54,15 @@ export function isActive(def: FieldDef, parentValue: number): boolean {
 
 export const BATTERY_TYPE_OFFSET = 0x3d;
 export const BATTERY_TYPES = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO', 'NiMH', 'NiCd', 'NiZn', 'Pb', 'Power'] as const;
+
+export type BatteryType = (typeof BATTERY_TYPES)[number];
+
+// Which battery types have which menus (DX8 manual 1.0.2, "Setup of Different Batteries").
+// The manual also lists a "User" lithium type; it has not been seen in a backup, so it has no type number here.
+const BALANCED: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO', 'NiZn'];
+const WITH_STORAGE: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO'];
+const CONSTANT_VOLTAGE: readonly BatteryType[] = [...BALANCED, 'Pb']; // charged to a voltage, then down to an end current
+const PROGRAMS: readonly BatteryType[] = BATTERY_TYPES.filter((t) => t !== 'Power'); // Power only has voltage and current
 
 const named = (labels: readonly string[]): FieldOption[] => labels.map((label, value) => ({ value, label }));
 const ON_OFF = named(['Off', 'On']);
@@ -80,18 +91,22 @@ export const FIELDS: readonly FieldDef[] = [
   {
     key: 'cells', tab: 'Setup', label: 'Cells',
     offset: 0x3e, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 8, options: named(['Auto', '1S', '2S', '3S', '4S', '5S', '6S', '7S', '8S']),
+    types: ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO', 'NiZn', 'Pb'],
+    typeRules: { Pb: { min: 2, max: 15, options: Array.from({ length: 14 }, (_, n) => ({ value: n + 2, label: `${n + 2}S` })) } },
     confidence: 'high', writable: true,
-    notes: 'Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S.',
+    notes: 'Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S; Pb 2-15S.',
   },
   {
     key: 'capacity_mAh', tab: 'Setup', label: 'Capacity',
     offset: 0x28, kind: 'u32', scale: 1, decimals: 0, min: 50, max: 999900, unit: 'mAh', zeroMeans: 'Ignore',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: Ignore (default) or 50-999900 mAh, so it needs 4 bytes.',
   },
   {
     key: 'charge_current_A', tab: 'Charge', label: 'Charge current',
     offset: 0x62, kind: 'u16', scale: 0.01, decimals: 2, min: 0.05, max: 30, unit: 'A',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Stored in 10 mA units. 30 A is the per-channel maximum of the DX8.',
   },
@@ -99,198 +114,231 @@ export const FIELDS: readonly FieldDef[] = [
     key: 'charge_mode', tab: 'Charge', label: 'Charge mode',
     offset: 0x47, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 3, options: ['Slow', 'Normal', 'Fast', 'User'].map((name, value) => ({ value, label: `${name} Balance`, alias: name })),
     extraChoice: { key: 'not_balance', label: 'Not Balance', store: 3 },
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Diffs: Normal 1, Slow 0, Fast 2, User 3. Not Balance leaves this byte at User and sets flag +0x41 = 1 (not exposed).',
   },
   {
     key: 'not_balance', tab: 'Charge', label: 'Balancing',
     offset: 0x41, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: named(['Balance', 'Not Balance']),
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Diff: User -> Not Balance changed only +0x41 0 -> 1 and left the charge mode byte alone. Also 1 in the memories named Unbal.',
   },
   {
     key: 'full_charge_mV', tab: 'Charge', label: 'Cell voltage',
     offset: 0x50, kind: 'u16', scale: 1, decimals: 0, min: 3850, max: 4350, unit: 'mV', display: CELL_VOLTS,
+    types: CONSTANT_VOLTAGE,
     confidence: 'high', writable: true, lipoOnly: true,
     notes: 'Part of a per-chemistry table (+0x50 full: LiPo, LiIo, LiFe; +0x56 storage: LiPo, LiIo, LiFe). This slot is the LiPo value.',
   },
   {
     key: 'charge_end_pct', tab: 'Charge', label: 'End current',
     offset: 0x66, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 50, unit: '%',
+    types: CONSTANT_VOLTAGE,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-50 %, default 10 %. Confirmed by diffs: 10, 25, 50 and 30 % were saved at +0x66 (one byte changed each time).',
   },
   {
     key: 'balance_charge_end_raw', tab: 'Charge', label: 'Stop when',
     offset: 0x2d, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 3, options: named(['End Current OFF, Detect Balance ON', 'End Current ON, Detect Balance OFF', 'End Current OR Detect Balance', 'End Current AND Detect Balance']),
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Menu order: 1 OFF/ON (Current off, Balance on), 2 ON/OFF (Current on, Balance off), 3 OR, 4 AND. Diffs: OFF/ON (default) 0, OR 2, AND 3; ON/OFF = 1 by elimination (the menu has only four options). Check the screen after restoring.',
   },
   {
     key: 'balance_start_V', tab: 'Charge', section: 'User balance', label: 'Start balancing at',
     offset: 0x48, kind: 'u8', scale: 0.1, decimals: 1, min: 0, max: 1.1, options: BALANCE_START, activeWhen: { key: 'charge_mode', not: EXTRA_CHOICE },
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Manual: used by every balance mode, not by Not Balance. Diffs: CV-0.1 V = 1, CV-0.2 V = 2, CV-0.5 V = 5, Always = 11 (0x0B), shown as 1.1. Values 0-1.1 are range-checked.',
   },
   {
     key: 'balance_diff_mV', tab: 'Charge', section: 'User balance', label: 'Balance diff',
     offset: 0x4b, kind: 'u8', scale: 1, decimals: 0, min: 1, max: 10, unit: 'mV', activeWhen: { key: 'charge_mode', value: 3 },
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-10 mV, default 5. Diff: 5 -> 3. Only used in User charge mode.',
   },
   {
     key: 'balance_set_point_mV', tab: 'Charge', section: 'User balance', label: 'Balance set point',
     offset: 0x4d, kind: 'u8', scale: 1, decimals: 0, min: 1, max: 50, unit: 'mV', activeWhen: { key: 'charge_mode', value: 3 },
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-50 mV, default 5. Diff: 5 -> 8.',
   },
   {
     key: 'balance_over_charge_mV', tab: 'Charge', section: 'User balance', label: 'Balance over charge',
     offset: 0x4c, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 50, unit: 'mV', activeWhen: { key: 'charge_mode', value: 3 },
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Manual: 0-50 mV, default 0. Diff: 0 -> 4. The manual warns to keep 0 unless you understand it.',
   },
   {
     key: 'balance_done_delay_min', tab: 'Charge', section: 'User balance', label: 'Balance done delay',
     offset: 0x4e, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 20, unit: 'min', activeWhen: { key: 'charge_mode', value: 3 },
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Manual: 0-20 min, default 1. Diff: 1 -> 7.',
   },
   {
     key: 'restore_lowest_mV', tab: 'Charge', section: 'Advanced', label: 'Restore lowest voltage',
     offset: 0x82, kind: 'u16', scale: 1, decimals: 0, min: 500, max: 2500, unit: 'mV', display: CELL_VOLTS,
+    types: CONSTANT_VOLTAGE,
     confidence: 'high', writable: true,
     notes: 'Manual: 0.5-2.5 V/cell, default 1.0 V. Confirmed by a diff: 1000 -> 1500 mV.',
   },
   {
     key: 'restore_time_min', tab: 'Charge', section: 'Advanced', label: 'Restore charge time',
     offset: 0x84, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 5, unit: 'min',
+    types: CONSTANT_VOLTAGE,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-5 min, default 3. Confirmed by two diffs: 3 -> 4 and 3 -> 2.',
   },
   {
     key: 'restore_current_A', tab: 'Charge', section: 'Advanced', label: 'Restore charge current',
     offset: 0x86, kind: 'u16', scale: 0.01, decimals: 2, min: 0.02, max: 0.5, unit: 'A',
+    types: CONSTANT_VOLTAGE,
     confidence: 'high', writable: true,
     notes: 'Manual: 0.02-0.5 A, default 0.1. Confirmed by two diffs: 0.1 -> 0.25 and 0.1 -> 0.35 A (10 mA units).',
   },
   {
     key: 'keep_charging_flag', tab: 'Charge', section: 'Advanced', label: 'Keep charging after done',
     offset: 0x4f, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: BALANCED,
     confidence: 'high', writable: true,
     notes: 'Diff: off -> on changed +0x4F 0 -> 1 with no other flag changing. An earlier guess put this at +0x8C.',
   },
   {
     key: 'charge_cut_temp_C', tab: 'Charge', section: 'Safety', label: 'Cut temperature',
     offset: 0x91, kind: 'u16', scale: 0.1, decimals: 1, min: 20, max: 80, unit: '°C',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 20-80 C, default 45 C. Confirmed by a diff: 45 -> 60 C stored as 600 (tenths of a degree).',
   },
   {
     key: 'charge_max_capacity_pct', tab: 'Charge', section: 'Safety', label: 'Max capacity',
     offset: 0x8f, kind: 'u16', scale: 1, decimals: 0, min: 50, max: 200, unit: '%',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 50-200 %, default 120 %. Confirmed by a diff: 120 -> 150. Packed at an odd offset.',
   },
   {
     key: 'charge_safety_timer_min', tab: 'Charge', section: 'Safety', label: 'Safety timer',
     offset: 0x8d, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 9999, unit: 'min', zeroMeans: 'Off',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-9999 min, default off. Confirmed by a diff: off -> 60 min changed +0x8D (earlier guess +0x93 was wrong).',
   },
   {
     key: 'storage_mV', tab: 'Storage', label: 'Storage cell voltage',
     offset: 0x56, kind: 'u16', scale: 1, decimals: 0, min: 3700, max: 3900, unit: 'mV', display: CELL_VOLTS,
+    types: WITH_STORAGE,
     confidence: 'high', writable: true, lipoOnly: true,
     notes: 'Part of a per-chemistry table (+0x50 full: LiPo, LiIo, LiFe; +0x56 storage: LiPo, LiIo, LiFe). This slot is the LiPo value.',
   },
   {
     key: 'storage_compensation_V', tab: 'Storage', label: 'Storage compensation',
     offset: 0x9f, kind: 'u8', scale: 0.001, decimals: 3, min: 0, max: 0.2, unit: 'V',
+    types: WITH_STORAGE,
     confidence: 'medium', writable: true,
     notes: 'Manual: 0-0.2 V, default 0.01. Diff: 0.01 -> 0.05 changed +0x9F 10 -> 50 (mV).',
   },
   {
     key: 'accelerated_storage_flag', tab: 'Storage', label: 'Accelerated storage',
     offset: 0x9e, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: WITH_STORAGE,
     confidence: 'medium', writable: true,
     notes: 'Diff: on -> off changed +0x9E 1 -> 0.',
   },
   {
     key: 'discharge_current_A', tab: 'Discharge', label: 'Discharge current',
     offset: 0x64, kind: 'u16', scale: 0.01, decimals: 2, min: 0.05, max: 30, unit: 'A',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Stored in 10 mA units.',
   },
   {
     key: 'discharge_cutoff_mV', tab: 'Discharge', label: 'Discharge cell voltage',
     offset: 0x5c, kind: 'u16', scale: 1, decimals: 0, min: 3000, max: 4100, unit: 'mV', display: CELL_VOLTS,
+    types: PROGRAMS,
     confidence: 'high', writable: true, lipoOnly: true,
     notes: 'Manual LiPo range 3.0-4.1 V/cell, default 3.5 V. Confirmed by a diff: 3.3 -> 3.4 V. LiPo slot of a per-chemistry table.',
   },
   {
     key: 'discharge_end_pct', tab: 'Discharge', label: 'End current',
     offset: 0x68, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 100, unit: '%',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-100 %, default 50 %. Confirmed by a diff: 50 -> 30 changed +0x68.',
   },
   {
     key: 'regen_mode', tab: 'Discharge', section: 'Regenerative', label: 'Regenerative mode',
     offset: 0x6a, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 2, options: named(['Off', 'To input', 'To channel']),
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Diffs: off 0, to input 1, to channel 2.',
   },
   {
     key: 'regen_channel_join', tab: 'Discharge', section: 'Regenerative', label: 'Type of',
     offset: 0x99, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: named(['Resistance or bulbs', 'Charging battery']), activeWhen: { key: 'regen_mode', value: 2 },
+    types: PROGRAMS,
     confidence: 'medium', writable: false,
     notes: 'Charger menu "Channel join". Changed 0 -> 1 when Battery was chosen, together with the limits, which the charger then greys out. Read-only until checked on its own.',
   },
   {
     key: 'regen_voltage_limit_V', tab: 'Discharge', section: 'Regenerative', label: 'Voltage limit',
     offset: 0x9a, kind: 'u16', scale: 0.001, decimals: 3, min: 2, max: 36.5, unit: 'V', display: { unit: 'V', factor: 1, decimals: 1 }, activeWhen: { key: 'regen_mode', value: 2 },
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 2-36.5 V in 0.1 V steps, default 12 V. Diff: 12 V (12000 mV) -> 36.5 V (36500).',
   },
   {
     key: 'regen_current_limit_A', tab: 'Discharge', section: 'Regenerative', label: 'Current limit',
     offset: 0x9c, kind: 'u16', scale: 0.01, decimals: 2, min: 0.05, max: 30, unit: 'A', activeWhen: { key: 'regen_mode', value: 2 },
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 0.05-30 A, default 1 A. Diff: 1 A (100) -> 30 A (3000), 10 mA units.',
   },
   {
     key: 'discharge_cut_temp_C', tab: 'Discharge', section: 'Safety', label: 'Cut temperature',
     offset: 0x97, kind: 'u16', scale: 0.1, decimals: 1, min: 20, max: 80, unit: '°C',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 20-80 C, default 45 C. Confirmed by a diff: 45 -> 55 C stored as 550.',
   },
   {
     key: 'discharge_max_capacity_pct', tab: 'Discharge', section: 'Safety', label: 'Max capacity',
     offset: 0x95, kind: 'u16', scale: 1, decimals: 0, min: 50, max: 200, unit: '%',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 50-200 %, default 90 %. Confirmed by a diff: 90 -> 110.',
   },
   {
     key: 'discharge_safety_timer_min', tab: 'Discharge', section: 'Safety', label: 'Safety timer',
     offset: 0x93, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 9999, unit: 'min', zeroMeans: 'Off',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-9999 min, default off. Diff: off -> 77 min changed +0x93.',
   },
   {
     key: 'cycle_mode', tab: 'Cycle', label: 'Cycle mode',
     offset: 0x8c, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: CYCLE_MODES,
+    types: PROGRAMS,
     confidence: 'medium', writable: true,
     notes: 'Diff: CHG>DCHG -> DCHG>CHG changed +0x8C 0 -> 1. Values 4 and 5 exist in user memories; names 2-5 follow the manual order and are not verified, so they cannot be written yet.',
   },
   {
     key: 'cycle_count', tab: 'Cycle', label: 'Cycle count',
     offset: 0x88, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 99,
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-99, default 3. Confirmed by two diffs: 3 -> 7 and 3 -> 9.',
   },
   {
     key: 'cycle_delay_min', tab: 'Cycle', label: 'Delay time',
     offset: 0x8a, kind: 'u16', scale: 1, decimals: 0, min: 0, max: 9999, unit: 'min',
+    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: 0-9999 min, default 3. Diff: 3 -> 11.',
   },
@@ -309,6 +357,17 @@ export const FIELDS: readonly FieldDef[] = [
 ];
 
 export const FIELD_BY_KEY: ReadonlyMap<string, FieldDef> = new Map(FIELDS.map((f) => [f.key, f]));
+
+/** The field as one battery type has it: its own limits and choices. */
+export function fieldFor(def: FieldDef, type: string): FieldDef {
+  const rules = def.typeRules?.[type as BatteryType];
+  return rules ? { ...def, ...rules } : def;
+}
+
+/** Whether the charger's menus for this battery type have the setting at all. */
+export function appliesTo(def: FieldDef, type: string): boolean {
+  return !def.types || (def.types as readonly string[]).includes(type);
+}
 
 const sameValue = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 

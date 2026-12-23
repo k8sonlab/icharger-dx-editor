@@ -2,10 +2,10 @@
 // The forms are generated from src/core/fields.ts, so a newly mapped setting needs no change here.
 
 import {
-  BATTERY_TYPES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, EXTRA_CHOICE,
+  BATTERY_TYPES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
   type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
@@ -118,10 +118,6 @@ const RECORD_CHANGED = (s: Session, slot: number) => {
   const o = recordOffset(slot);
   return !sameBytes(s.bak.bytes.subarray(o, o + RECORD_SIZE), s.baseline.bytes.subarray(o, o + RECORD_SIZE));
 };
-const batteryName = (s: Session, slot: number) => {
-  const t = getField(s.bak, slot, FIELD_BY_KEY.get('battery_type')!);
-  return BATTERY_TYPES[t] ?? `Type ${t}`;
-};
 const slotInvalid = (s: Session, slot: number) => [...s.invalid.keys()].some((k) => k.startsWith(`${slot}:`));
 
 let dragged: number | null = null;
@@ -151,7 +147,7 @@ function memoryList(s: Session): HTMLElement {
       el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot ? 'true' : undefined, onclick: () => { s.slot = slot; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
         el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
         el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
-          el('span', { class: 'meta' }, batteryName(s, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
+          el('span', { class: 'meta' }, batteryType(s.bak, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
       !s.readOnly && el('span', { class: 'move' },
         el('button', { type: 'button', class: 'up', disabled: pos === 0, 'aria-label': `Move ${r.name} up`, onclick: () => move(slot, pos - 1, 'up') }, '↑'),
         el('button', { type: 'button', class: 'down', disabled: pos === s.bak.order.length - 1, 'aria-label': `Move ${r.name} down`, onclick: () => move(slot, pos + 1, 'down') }, '↓'))));
@@ -168,15 +164,16 @@ const rangeText = (f: FieldDef): string => {
   return f.zeroMeans ? `${range}, or 0 for ${f.zeroMeans}` : range;
 };
 
-function fieldRow(s: Session, f: FieldDef): HTMLElement {
+function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const { slot, bak } = s;
+  const f = fieldFor(def, batteryType(bak, slot));
   const id = `f-${f.key}`;
   const stateKey = `${slot}:${f.key}`;
   const value = getChoice(bak, slot, f);
   const before = getChoice(s.baseline, slot, f);
   const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
   const rejected = s.invalid.get(stateKey);
-  const otherChemistry = f.lipoOnly && batteryName(s, slot) !== 'LiPo';
+  const otherChemistry = f.lipoOnly && batteryType(s.bak, slot) !== 'LiPo';
   const parent = f.activeWhen && FIELD_BY_KEY.get(f.activeWhen.key)!;
   const inactive = !!parent && !isActive(f, getChoice(bak, slot, parent));
   if (otherChemistry) s.invalid.delete(stateKey); // the field cannot be edited, so nothing can be pending in it
@@ -184,7 +181,7 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
   const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
 
   let hint = f.options ? '' : rangeText(f);
-  if (otherChemistry) hint = `Not available for ${batteryName(s, slot)} yet. Its position in the file is not known.`;
+  if (otherChemistry) hint = `Not available for ${batteryType(s.bak, slot)} yet. Its position in the file is not known.`;
   else if (inactive) {
     const { value: only, not } = f.activeWhen!;
     const name = not === EXTRA_CHOICE ? parent!.extraChoice!.label : formatValue(parent!, only ?? not!);
@@ -284,8 +281,14 @@ function nameRow(s: Session): HTMLElement {
 
 function editor(s: Session): HTMLElement {
   const { slot } = s;
-  const tabFields = FIELDS.filter((f) => f.tab === s.tab && !FIELDS.some((o) => o.extraChoice?.key === f.key));
+  const type = batteryType(s.bak, slot);
+  const shown = FIELDS.filter((f) => appliesTo(f, type) && !FIELDS.some((o) => o.extraChoice?.key === f.key));
+  const tabs = TABS.filter((t) => shown.some((f) => f.tab === t));
+  if (!tabs.includes(s.tab)) s.tab = 'Setup'; // the memory picked has no such menu
+  const tabFields = shown.filter((f) => f.tab === s.tab);
   const sections = [...new Set(tabFields.map((f) => f.section ?? ''))];
+  // Their charger menus have settings whose place in the file is still unknown.
+  const unmapped = ['NiMH', 'NiCd', 'Pb', 'Power'].includes(type);
   const warn = cautions(s.bak, slot);
   const dirty = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
   const selectTab = (t: Tab) => { s.tab = t; render(); byId(`tab-${t}`).focus(); };
@@ -302,15 +305,16 @@ function editor(s: Session): HTMLElement {
       } }, 'Undo changes to this memory')),
     ),
     warn.length > 0 && el('ul', { class: 'cautions' }, ...warn.map((w) => el('li', {}, w))),
-    el('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Settings' }, ...TABS.map((t, i) => el('button', {
+    el('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Settings' }, ...tabs.map((t, i) => el('button', {
       type: 'button', role: 'tab', id: `tab-${t}`, 'aria-selected': String(t === s.tab), 'aria-controls': 'panel', tabindex: t === s.tab ? '0' : '-1',
       onclick: () => selectTab(t),
       onkeydown: (e: KeyboardEvent) => {
         const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-        if (step) { e.preventDefault(); selectTab(TABS[(i + step + TABS.length) % TABS.length]!); }
+        if (step) { e.preventDefault(); selectTab(tabs[(i + step + tabs.length) % tabs.length]!); }
       },
     }, t))),
     el('div', { id: 'panel', role: 'tabpanel', 'aria-labelledby': `tab-${s.tab}` },
+      unmapped && el('p', { class: 'hint' }, `Some ${type} settings on the charger are not shown, because their place in the file is not known yet.`),
       ...sections.map((sec) => el('fieldset', {},
         el('legend', { class: sec ? undefined : 'visually-hidden' }, sec || s.tab),
         s.tab === 'Setup' && !sec && nameRow(s),
@@ -325,7 +329,7 @@ function newMemoryDialog(s: Session, from: number): void {
     const r = records[slot]!;
     return (r.builtIn ? `New ${r.name}` : `${r.name} copy`).slice(0, NAME_MAX);
   };
-  const option = (slot: number) => el('option', { value: slot }, `${records[slot]!.name} (${batteryName(s, slot)})`);
+  const option = (slot: number) => el('option', { value: slot }, `${records[slot]!.name} (${batteryType(s.bak, slot)})`);
   const group = (label: string, builtIn: boolean) => {
     const slots = s.bak.order.filter((x) => records[x]!.builtIn === builtIn);
     return slots.length > 0 && el('optgroup', { label }, ...slots.map(option));
