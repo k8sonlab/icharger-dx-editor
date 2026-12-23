@@ -1,7 +1,7 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/varet80/icharger-configuration-modifier
+  repository: ghcr.io/k8sonlab/icharger-dx-editor
   tag: "" # defaults to the chart's appVersion
   pullPolicy: IfNotPresent
 imagePullSecrets: []

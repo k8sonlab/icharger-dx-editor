@@ -2,7 +2,7 @@
 
 > **Work in progress, experimental.** Built on DX8 firmware 1.19. Always confirm your changes on the
 > charger before you connect a battery, and
-> [report back](https://github.com/varet80/icharger-configuration-modifier/issues) what worked and what did not.
+> [report back](https://github.com/k8sonlab/icharger-dx-editor/issues) what worked and what did not.
 
 Unofficial web editor and command line tool for the battery memories in an iCharger DX8 `.bak`
 backup. Not affiliated with Junsi. The file format was reverse-engineered from one charger, so keep
@@ -33,7 +33,7 @@ docker run --rm -p 8080:8080 dx8-editor     # http://localhost:8080
 ### Kubernetes (Helm)
 ```
 helm install dx8 charts/dx8-editor                                                  # from this repo
-helm install dx8 oci://ghcr.io/varet80/charts/dx8-editor --version 0.1.0            # from a release
+helm install dx8 oci://ghcr.io/k8sonlab/charts/dx8-editor --version 0.1.0            # from a release
 ```
 Set `ingress.enabled=true` and `ingress.hosts` to expose it. All settings: `charts/dx8-editor/values.yaml`.
 
