@@ -260,8 +260,8 @@ function openDefaults(): void {
 }
 
 // ---------- start screen ----------
-const SUPPORTED = ['DX8'];
-const EXPERIMENTAL = ['DX12', '406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
+const SUPPORTED = ['DX8', 'DX12'];
+const EXPERIMENTAL = ['406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
 const PLANNED = ['DX6', 'S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
 
 function chargerList(): HTMLElement {

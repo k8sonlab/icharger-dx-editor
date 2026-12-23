@@ -15,8 +15,8 @@ From one backup (firmware 1.19, 2026-12-23). Size, order table, record layout an
 
 - Header: the first two bytes are 0E 76 (DX8: E6 75); 55 04 E8 03 follow as on the DX8. This is how the model is told apart.
 - Global block at 0x200: the DX8 positions hold the DX12 manual's limits (1200 W charge and 50 W discharge per channel; input 11.0 V, 65.0 A, 1700 W), so the setup is read the same way.
-- Limits: 12S (DX12 manual V1.0.3). Currents stay at 30 A per channel.
-- Not checked: restoring a written file, the cell count limit for NiMH, NiCd, NiZn and Pb (12 is used), the regeneration voltage range, and USB.
+- Limits (DX12 manual V1.0.3): lithium and NiZn 12S, Pb 20S, LiHV charge 4.45 V, NiMH and NiCd discharge and Power output 50 V, log interval from 0.2 s. Currents stay at 30 A; the manual's 50 A is for synchronous mode only.
+- Not checked: restoring a written file on a DX12, and USB.
 
 ## 406 Duo and 4010 Duo
 From one backup of each (2026-12-23). Size, order table, record layout, name handling and field offsets match the DX8 as far as checked: built-in memories hold the same defaults, and cell counts, capacities and currents agree with the memory names.

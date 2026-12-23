@@ -103,6 +103,17 @@ test('a Duo export leaves out voltages whose place on the Duos is not known', ()
   assert.deepEqual(applyCsv(target, exportCsv(other)), []);
 });
 
+test('the DX12 takes its manual\'s limits', () => {
+  const dx12 = CHARGERS.find((c) => c.id === 'DX12')!;
+  const limit = (key: string, type: string) => fieldFor(FIELD_BY_KEY.get(key)!, type, dx12);
+  assert.equal(limit('cells', 'Pb').max, 20);
+  assert.equal(limit('full_charge_mV', 'LiHV').max, 4450);
+  assert.equal(limit('full_charge_mV', 'LiPo').max, 4350);
+  assert.equal(limit('discharge_cutoff_mV', 'NiMH').max, 50000);
+  assert.equal(limit('power_voltage_mV', 'Power').max, 50000);
+  assert.equal(dx12.untried, undefined);
+});
+
 test('a DX12 is told by its header and takes 12 cells', () => {
   const bak = parseBak(syntheticDx12Bak());
   assert.equal(bak.charger.id, 'DX12');

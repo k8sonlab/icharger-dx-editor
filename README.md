@@ -10,9 +10,9 @@ Unofficial web editor and command line tool for the battery memories in an iChar
 backup. Not affiliated with Junsi. The file formats were reverse-engineered from a few backups, so keep
 your original backups and treat this as experimental.
 
-**Supported:** DX8.
+**Supported:** DX8 and DX12.
 
-**Experimental:** DX12, 406 Duo and 4010 Duo. They can be edited, but no edited DX12 or Duo file has been restored on a charger yet. Memories can also be copied between these chargers and the DX8, in any direction ("Convert to" in the editor, or `node src/cli.ts convert from.bak into.bak out.bak`).
+**Experimental:** 406 Duo and 4010 Duo. They can be edited, but no edited Duo file has been restored on a charger yet. Memories can also be copied between all of these chargers, in any direction ("Convert to" in the editor, or `node src/cli.ts convert from.bak into.bak out.bak`).
 
 **Planned:** DX6, S6, S8, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
 

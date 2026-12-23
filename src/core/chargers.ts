@@ -37,15 +37,24 @@ function cells(most: number): { max: number; options: FieldOption[] } {
 }
 
 // The DX12 writes its backups as the DX8 does: in one backup (firmware 1.19) the built-in memories are byte for
-// byte the DX8's defaults. Limits from the DX12 manual V1.0.3: 12S, 30 A per channel (the DX8 table's).
-const PB_CELLS = FIELD_BY_KEY.get('cells')!.typeRules!.Pb!.options!.filter((o) => o.value <= 12);
+// byte the DX8's defaults. Limits from the DX12 manual V1.0.3 where they differ from the DX8 table. Currents
+// stay at 30 A: the manual's 50 A is for synchronous mode only, which a limit per setting cannot say.
+const DX12_PB_CELLS: FieldOption[] = [
+  FIELD_BY_KEY.get('cells')!.typeRules!.Pb!.options![0]!,
+  ...Array.from({ length: 20 }, (_, n) => ({ value: n + 1, label: `${2 * (n + 1)} V (${n + 1}S)`, alias: `${n + 1}S` })),
+];
 export const DX12: Charger = {
   ...DX8,
   id: 'DX12', name: 'DX12',
   match: { header: [0x0e, 0x76, 0x55, 0x04, 0xe8, 0x03] },
-  untried: true,
   system: DX12_SYSTEM,
-  fields: { cells: { ...cells(12), types: { Pb: { min: 0, max: 12, options: PB_CELLS } } } },
+  fields: {
+    cells: { ...cells(12), types: { Pb: { min: 0, max: 20, options: DX12_PB_CELLS } } },
+    full_charge_mV: { types: { LiHV: { max: 4450 } } },
+    discharge_cutoff_mV: { types: { NiMH: { max: 50000 }, NiCd: { max: 50000 } } },
+    power_voltage_mV: { max: 50000 },
+    log_interval_s: { min: 0.2 },
+  },
 };
 
 // Limits from the makers' manuals: 406DUO V1.2.0 and 4010DUO V2.5. Where a manual has less than a backup of the
