@@ -181,3 +181,9 @@ test('balance start is used by every balance mode, the other balance settings on
   assert.deepEqual([EXTRA_CHOICE, 0, 1, 2, 3].map((m) => isActive(start, m)), [false, true, true, true, true]);
   assert.deepEqual([EXTRA_CHOICE, 0, 1, 2, 3].map((m) => isActive(diff, m)), [false, false, false, false, true]);
 });
+
+test('the earlier Stop when names are still accepted as input', () => {
+  const stop = FIELD_BY_KEY.get('balance_charge_end_raw')!;
+  const old = ['Cells balanced', 'End current reached', 'Either one (OR)', 'Both (AND)'];
+  assert.deepEqual(old.map((name) => parseFieldInput(stop, name)), [0, 1, 2, 3]);
+});

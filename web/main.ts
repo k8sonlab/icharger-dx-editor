@@ -231,7 +231,8 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
       }),
       unit && el('span', { class: 'unit' }, unit));
   }
-  const changed = value !== before || (!!merged && getField(bak, slot, merged) !== getField(s.baseline, slot, merged));
+  // Compared as stored: an import can change what sits behind "Not Balance" without changing what is shown.
+  const changed = [f, merged].some((d) => !!d && getField(bak, slot, d) !== getField(s.baseline, slot, d));
   return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
     el('label', { for: id }, f.label),
     el('div', { class: 'control' }, control,
