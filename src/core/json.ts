@@ -5,13 +5,13 @@
 // Raise FORMAT_VERSION when the layout changes in a way older code would read wrongly, and keep
 // reading the older versions here.
 
-import { FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './fields.ts';
+import { FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput, staleVoltage } from './fields.ts';
 import { batteryType, getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 import { isKnownCharger } from './review.ts';
 import type { Change } from './csv.ts';
 
 export const FORMAT = 'icharger-dx-memories';
-export const FORMAT_VERSION = 2; // 1 held the LiPo voltage under every battery type
+export const FORMAT_VERSION = 3; // 1 and 2 held the LiPo voltage under battery types whose own place was not known
 
 export function exportJson(bak: Bak, options: { appVersion: string; raw?: boolean }): string {
   const records = listRecords(bak);
@@ -37,7 +37,7 @@ export function applyJson(bak: Bak, text: string): Change[] {
   catch { throw new Error('This is not a JSON file'); }
   if (!isObject(data) || data['format'] !== FORMAT || !Array.isArray(data['memories'])) throw new Error('This is not a memory export from this editor');
   const version = data['formatVersion'];
-  if (version !== 1 && version !== FORMAT_VERSION) throw new Error(`Format version ${String(data['formatVersion'])} is not supported; it may come from a newer editor`);
+  if (version !== 1 && version !== 2 && version !== FORMAT_VERSION) throw new Error(`Format version ${String(data['formatVersion'])} is not supported; it may come from a newer editor`);
   if (data['model'] !== bak.charger.id || !isKnownCharger(bak)) throw new Error(`Exported for "${String(data['model'])}", which does not match the open ${bak.charger.name} backup`);
   const changes: Change[] = [];
   const seen = new Set<number>();
@@ -61,7 +61,7 @@ export function applyJson(bak: Bak, text: string): Change[] {
     for (const [key, value] of Object.entries(settings)) {
       const f = FIELD_BY_KEY.get(key);
       if (!f) throw new Error(`Slot ${slot}: unknown setting "${key}"`);
-      if (version === 1 && f.offsets && batteryType(bak, slot) !== 'LiPo') continue; // that was the LiPo value
+      if (staleVoltage(f, batteryType(bak, slot), version)) continue; // that was the LiPo value
       const want = typeof value === 'number' ? value : typeof value === 'string' ? parseFieldInput(fieldFor(f, batteryType(bak, slot), bak.charger), value) : NaN;
       if (Number.isNaN(want)) throw new Error(`Slot ${slot}, ${key}: "${String(value)}" is not a number`);
       const have = getField(bak, slot, f);

@@ -306,7 +306,7 @@ function editor(s: Session): HTMLElement {
   const tabFields = shown.filter((f) => f.tab === s.tab);
   const sections = [...new Set(tabFields.map((f) => f.section ?? ''))];
   // Their charger menus have settings whose place in the file is still unknown.
-  const unmapped = ['NiMH', 'NiCd', 'Pb', 'Power'].includes(type);
+  const unmapped = ['Pb', 'Power'].includes(type) || (s.bak.charger.id !== 'DX8' && ['NiMH', 'NiCd'].includes(type));
   const warn = cautions(s.bak, slot);
   const dirty = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
   const selectTab = (t: Tab) => { s.tab = t; render(); byId(`tab-${t}`).focus(); };

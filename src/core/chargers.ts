@@ -39,6 +39,12 @@ const DUO_FIELDS: ChargerFields = {
   channel_mode: { absent: true }, auto_save: { absent: true }, log_to_sd: { absent: true }, log_after_done: { absent: true },
   show_charge: { absent: true }, show_storage: { absent: true }, show_discharge: { absent: true },
   show_cycle: { absent: true }, show_balance: { absent: true },
+  // Nor the NiMH and NiCd charge options.
+  ni_charge_mode: { absent: true }, peak_sensitivity_mV: { absent: true }, peak_delay_min: { absent: true },
+  allow_0V: { absent: true }, trickle: { absent: true }, trickle_current_A: { absent: true }, trickle_timeout_min: { absent: true },
+  // Nor, on a Duo, where these types keep their voltages.
+  full_charge_mV: { types: { NiZn: { unmapped: true }, Pb: { unmapped: true } } },
+  discharge_cutoff_mV: { types: { NiZn: { unmapped: true }, Pb: { unmapped: true }, NiMH: { unmapped: true }, NiCd: { unmapped: true } } },
   charge_current_A: { max: 40 },
   discharge_current_A: { max: 40 },
   regen_voltage_limit_V: { min: 0.1, max: 40 },

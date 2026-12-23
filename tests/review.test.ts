@@ -198,7 +198,9 @@ test('balance start is used by every balance mode, the other balance settings on
 test('each battery type has only the settings and limits of its charger menus', () => {
   const keys = (type: string) => FIELDS.filter((f) => appliesTo(f, type)).map((f) => f.key);
   for (const type of ['LiIo', 'LiFe', 'LiHV', 'LTO']) assert.deepEqual(keys(type), keys('LiPo'));
-  assert.deepEqual(keys('LiPo'), FIELDS.map((f) => f.key));
+  const nickelOnly = ['ni_charge_mode', 'peak_sensitivity_mV', 'peak_delay_min', 'allow_0V', 'trickle', 'trickle_current_A', 'trickle_timeout_min'];
+  assert.deepEqual(keys('LiPo'), FIELDS.map((f) => f.key).filter((k) => !nickelOnly.includes(k)));
+  assert.ok(nickelOnly.every((k) => keys('NiMH').includes(k) && keys('NiCd').includes(k) && !keys('Pb').includes(k)));
   assert.ok(keys('NiZn').includes('charge_mode') && !keys('NiZn').includes('storage_mV'));
   for (const type of ['NiMH', 'NiCd']) {
     for (const k of ['cells', 'charge_mode', 'not_balance', 'charge_end_pct', 'storage_mV']) assert.ok(!keys(type).includes(k), `${type} ${k}`);
