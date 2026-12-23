@@ -19,7 +19,7 @@ A browser editor in `web/` uses the same core. It is published to GitHub Pages; 
 - `npm run typecheck` — needs `npm install` first (typescript, @types/node)
 - `npm run dev` / `npm run build` — web editor
 - `node src/cli.ts show|export|import|set|move|diff ...` (see README)
-- Release: push a tag `vX.Y.Z`
+- Release: Actions > Release > "Run workflow" on `main`, kind `fix` or `minor` (creates the tag, the GitHub release and the Pages site)
 
 ## Current knowledge
 See `docs/format.md`. Confidence levels: high = confirmed by memory names / manual defaults, medium = inferred from other memories, low = guess.
