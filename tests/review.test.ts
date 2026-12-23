@@ -216,7 +216,8 @@ test('each battery type has only the settings and limits of its charger menus', 
   assert.throws(() => setField(bak, 0, 'cells', 12), /outside allowed range/);
   bak.bytes[type] = 8; // Pb
   setField(bak, 0, 'cells', 12);
-  assert.throws(() => setField(bak, 0, 'cells', 0), /outside allowed range/);
+  setField(bak, 0, 'cells', 0); // the built-in memory's default
+  assert.throws(() => setField(bak, 0, 'cells', 16), /outside allowed range/);
   bak.bytes[type] = 5; // NiMH
   assert.throws(() => setField(bak, 0, 'charge_mode', 1), /not a setting of NiMH/);
 });
