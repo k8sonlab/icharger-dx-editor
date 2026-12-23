@@ -173,11 +173,11 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   // A rejected entry stays editable, even if another setting has made the field unused since.
   const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
 
-  // The ranges are the DX8's, so they are left out on other chargers.
-  let hint = f.options || bak.charger.viewOnly ? '' : rangeText(f);
+  let hint = f.options ? '' : rangeText(f);
   if (otherChemistry) {
     const type = batteryType(s.bak, slot);
-    const range = f.voltage && VOLTAGES[f.voltage][type as BatteryType];
+    // These ranges are the DX8's.
+    const range = !bak.charger.viewOnly && f.voltage && VOLTAGES[f.voltage][type as BatteryType];
     const volts = (mv: number) => (mv / 1000).toFixed(2);
     hint = `Not available for ${type} yet. Its position in the file is not known.`
       + (range ? ` On the charger${range.wholePack ? ', for the whole pack' : ''}: ${volts(range.min)} to ${volts(range.max)} V, default ${volts(range.def)} V.` : '');

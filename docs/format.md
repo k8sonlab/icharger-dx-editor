@@ -16,7 +16,7 @@ From one backup of each (2026-12-23). Size, order table, record layout, name han
 - The model name is null-terminated ASCII at 0x0E0A (`406DUO`, `4010DUO`), followed at 0x0E1A by what looks like the firmware build date.
 - Battery type (+0x3D): 0 LiPo, 1 LiIo, 2 LiFe, 3 NiMH, 4 NiCd, 5 Pb, 6 NiZn, 7 LiHV. There is no LTO.
 - 0x0000-0x01FF holds another table than the DX8 header. Not decoded.
-- Limits differ (40 A discharge and regen current seen, above the DX8's 30 A). Not mapped yet, so nothing is written.
+- Limits differ from the DX8 (40 A, more or fewer cells). Those from the manuals (406DUO V1.2.0, 4010DUO V2.5, at icharger.pl) are in the profiles. Both backups hold things their manual lacks (LiHV, cycle mode 4), so their firmware is newer.
 - Each model is a profile in `src/core/chargers.ts` (how to recognise it, type numbers, limits that differ).
 - Not checked by a one-setting diff or a restore on either charger.
 

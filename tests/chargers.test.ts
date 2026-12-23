@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIELD_BY_KEY, fieldFor, formatValue } from '../src/core/fields.ts';
 import { RECORDS_OFFSET, addMemory, batteryType, getField, moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
-import { detectCharger } from '../src/core/chargers.ts';
+import { CHARGERS, detectCharger } from '../src/core/chargers.ts';
 import { isKnownCharger, layoutProblems } from '../src/core/review.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { exportJson } from '../src/core/json.ts';
@@ -48,4 +48,15 @@ test('a charger profile changes limits, also for one battery type only', () => {
   assert.equal(fieldFor(current, 'LiPo', model).max, 40);
   assert.equal(fieldFor(current, 'NiMH', model).max, 10);
   assert.equal(fieldFor(current, 'LiPo').max, 30);
+});
+
+test('each Duo has its own limits', () => {
+  const [, small, big] = CHARGERS;
+  const cells = FIELD_BY_KEY.get('cells')!;
+  const current = FIELD_BY_KEY.get('charge_current_A')!;
+  assert.equal(fieldFor(cells, 'LiPo', small).max, 6);
+  assert.equal(fieldFor(cells, 'LiPo', big).max, 10);
+  assert.equal(formatValue(fieldFor(cells, 'Pb', big), 15), '15S');
+  assert.equal(fieldFor(current, 'LiPo', small).max, 40);
+  assert.equal(fieldFor(current, 'NiZn', big).max, 30);
 });

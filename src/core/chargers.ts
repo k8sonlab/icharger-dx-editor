@@ -1,7 +1,7 @@
 // One profile per charger, as data: supporting another model, or a firmware that differs, should be a new
 // entry here and not new code. Browser-safe, no Node-only APIs.
 
-import { BATTERY_TYPES, type BatteryType, type ChargerFields } from './fields.ts';
+import { BATTERY_TYPES, type BatteryType, type ChargerFields, type FieldOption } from './fields.ts';
 
 export interface Charger {
   id: string; // as written in exports
@@ -23,18 +23,44 @@ export const DX8: Charger = {
   fields: {}, // fields.ts is written from the DX8 manual
 };
 
+/** Auto, then 1S up to the most cells the model takes. */
+function cells(most: number): { max: number; options: FieldOption[] } {
+  return { max: most, options: Array.from({ length: most + 1 }, (_, n) => ({ value: n, label: n ? `${n}S` : 'Auto' })) };
+}
+
+// Limits from the makers' manuals: 406DUO V1.2.0 and 4010DUO V2.5. Where a manual has less than a backup of the
+// same model (LiHV, more cycle modes), the firmware is newer than the manual and the DX8 table stands.
+const DUO_FIELDS: ChargerFields = {
+  charge_current_A: { max: 40 },
+  discharge_current_A: { max: 40 },
+  regen_voltage_limit_V: { min: 0.1, max: 40 },
+  regen_current_limit_A: { max: 40 },
+};
+
 // The Duo models have no LTO and number the types differently. Worked out from the names of the built-in
 // memories in one backup of each.
 const DUO = {
   types: ['LiPo', 'LiIo', 'LiFe', 'NiMH', 'NiCd', 'Pb', 'NiZn', 'LiHV'] as const,
   viewOnly: true,
-  fields: {},
 };
 
 export const CHARGERS: readonly Charger[] = [
   DX8,
-  { id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, ...DUO },
-  { id: '4010DUO', name: '4010 Duo', match: { model: '4010DUO' }, ...DUO },
+  {
+    id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, ...DUO,
+    fields: { ...DUO_FIELDS, cells: { ...cells(6), types: { Pb: { min: 0, ...cells(12) } } } },
+  },
+  {
+    id: '4010DUO', name: '4010 Duo', match: { model: '4010DUO' }, ...DUO,
+    fields: {
+      ...DUO_FIELDS,
+      // The manual's feature list says 10S for lithium, its setup page 8S.
+      cells: { ...cells(10), types: { NiZn: cells(8), Pb: { min: 0, ...cells(15) } } },
+      charge_current_A: { max: 40, types: { NiZn: { max: 30 } } },
+      discharge_current_A: { max: 40, types: { NiZn: { max: 30 } } },
+      balance_over_charge_mV: { max: 10 },
+    },
+  },
 ];
 
 function textAt(bytes: Uint8Array, at: number, length: number): string {
