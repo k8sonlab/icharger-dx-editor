@@ -4,8 +4,6 @@ name: Publish to GitHub Pages
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/web-editor] # TEMPORARY: publishes the test branch; remove before merging
 
 permissions:
   contents: read
