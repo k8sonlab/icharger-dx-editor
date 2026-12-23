@@ -7,7 +7,7 @@
 //   node src/cli.ts set    <in.bak> <out.bak> <slot> key=value [key=value ...] [--force]
 //   node src/cli.ts move   <in.bak> <out.bak> <slot> <position> [--force]
 //   node src/cli.ts copy   <in.bak> <out.bak> <slot> <name> [--force]
-//   node src/cli.ts convert <duo.bak> <dx8.bak> <out.bak> [slot...] [--force]
+//   node src/cli.ts convert <from.bak> <into.bak> <out.bak> [slot...] [--force]
 //   node src/cli.ts diff   <a.bak> <b.bak>
 //
 // Safety: never writes over the input file; refuses to overwrite any existing output
@@ -163,7 +163,7 @@ function main(argv: string[]): void {
 }
 
 function usage(): never {
-  console.error('usage: show <in.bak> | export <in.bak> <out.json|out.csv> [--raw] | import <in.bak> <edits.json|edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | convert <duo.bak> <dx8.bak> <out.bak> [slot...] [--force] | diff <a.bak> <b.bak>');
+  console.error('usage: show <in.bak> | export <in.bak> <out.json|out.csv> [--raw] | import <in.bak> <edits.json|edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | convert <from.bak> <into.bak> <out.bak> [slot...] [--force] | diff <a.bak> <b.bak>');
   process.exit(2);
 }
 

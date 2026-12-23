@@ -27,8 +27,9 @@ function templateFor(target: Bak, type: string): number | undefined {
 
 function assertPair(source: Bak, target: Bak): void {
   if (source.charger.id === target.charger.id) throw new Error(`Both files are ${target.charger.name} backups`);
-  if (!isKnownCharger(target)) throw new Error(`Converting needs a backup from a charger this tool can edit, such as the DX8, to add the memories to`);
-  if (target.charger.untried) throw new Error(`Converting into a ${target.charger.name} is not available yet`);
+  // A view-only Duo still says which model it is, so it can be read. An unknown header cannot be trusted to mean DX8.
+  if (!isKnownCharger(source) && !source.charger.match.model) throw new Error('The open file is from a charger this tool does not know, so it cannot be converted');
+  if (!isKnownCharger(target)) throw new Error('The backup to add the memories to must be from a charger and firmware this tool can edit');
   const bad = [...layoutProblems(source), ...layoutProblems(target)];
   if (bad.length) throw new Error(bad.join(' '));
 }
@@ -38,6 +39,10 @@ function copyMemory(source: Bak, target: Bak, from: number): Candidate {
   const { name } = getDisplayName(source, from);
   const type = batteryType(source, from);
   const found: Candidate = { slot: from, name, type, builtIn: listRecords(source)[from]!.builtIn, problems: [], notes: [] };
+  if (!(target.charger.types as readonly string[]).includes(type)) {
+    found.problems.push(`The ${target.charger.name} has no ${type} battery type`);
+    return found;
+  }
   const template = templateFor(target, type);
   if (template === undefined) {
     found.problems.push(`The ${target.charger.name} backup has no ${type} memory to start from`);
