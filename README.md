@@ -1,4 +1,4 @@
-# Junsi iCharger DX Series Editor
+# Junsi iCharger Backup Editor
 
 > **Work in progress, experimental.** Built on DX8 firmware 1.19. Always confirm your changes on the
 > charger before you connect a battery, and
