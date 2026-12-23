@@ -77,6 +77,8 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
   const oldExport = unversioned && col('raw_hex') >= 0;
 
   for (const [n, row] of rows.slice(1).entries()) {
+    const version = row[col('format_version')]?.trim();
+    if (!unversioned && version !== '2') throw new Error(`Row ${n + 2}: format_version "${version ?? ''}" is not supported; it must be 2`);
     const slot = Number(row[col('slot')]);
     if (!Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount) {
       throw new Error(`Row ${n + 2}: invalid slot "${row[col('slot')]}"`);
