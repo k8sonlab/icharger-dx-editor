@@ -19,7 +19,8 @@ Online at <https://dx-editor.k8sonlab.eu> once published (not live yet).
 Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, add new ones from
 a built-in template or an existing memory, review every
 change, and download a new file. "Export CSV" saves all memories
-as a spreadsheet; apply edits to it with `node src/cli.ts import` against the same `.bak`. Everything runs in the browser: the file is never uploaded, and the
+as a spreadsheet, and "Import CSV" applies your edits to the open `.bak`, with the same range checks
+and review. It cannot add memories or change their order, so add them in the page before exporting. Everything runs in the browser: the file is never uploaded, and the
 page's security policy blocks it from sending data. Files with an unknown header open view-only.
 
 ```

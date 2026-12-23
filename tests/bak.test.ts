@@ -204,3 +204,10 @@ test('User-mode balance settings sit at +0x4B..+0x4E', () => {
   assert.throws(() => setField(bak, 0, 'balance_diff_mV', 11), /outside allowed range/);
   assert.throws(() => setField(bak, 0, 'balance_done_delay_min', 21), /outside allowed range/);
 });
+
+test('CSV from a spreadsheet: semicolons, decimal commas and a byte order mark', () => {
+  const bak = parseBak(syntheticBak());
+  const changes = applyCsv(bak, '\uFEFFslot;charge_current_A\n1;5,5\n');
+  assert.deepEqual(changes.map((c) => c.to), ['5.50']);
+  assert.throws(() => applyCsv(bak, 'slot,charge_current_A\n1,99\n'), /Row 2: .*outside allowed range/);
+});

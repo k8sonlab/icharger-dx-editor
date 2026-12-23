@@ -119,6 +119,9 @@ td:last-child { font-weight: 600; }
 @media (max-width: 860px) {
   /* The button can be on either side here, so the menu spans the page below the header. */
   .top { position: relative; }
+  #actions { display: contents; } /* one wrapping row with Convert */
+  .top .actions { gap: .35rem; }
+  .top button, .top .button { padding: .35rem .6rem; font-size: .9rem; }
   .menu { position: static; }
   .menu-items { left: 1.25rem; right: 1.25rem; width: auto; top: calc(100% + .3rem); }
   .workspace { grid-template-columns: minmax(0, 1fr); padding: .75rem; }

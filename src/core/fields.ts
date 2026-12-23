@@ -309,7 +309,7 @@ export function parseFieldInput(def: FieldDef, text: string): number {
   const named = def.options?.find((o) => o.label.toLowerCase() === t);
   if (named) return named.value;
   if (def.zeroMeans?.toLowerCase() === t) return 0;
-  return Number(t);
+  return Number(/^-?\d+,\d+$/.test(t) ? t.replace(',', '.') : t); // spreadsheets in many countries write 8,9
 }
 
 /** Why `value` may not be written to this field, or null if it is fine. */
