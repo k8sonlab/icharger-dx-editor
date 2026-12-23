@@ -24,6 +24,10 @@ class FakeCharger implements HidLink {
   listCopy = new Uint8Array(66);
   onList: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the list does, then 'store'
   unlocked = false;
+  systemCopy = new Uint8Array(0xb4);
+  onSystem: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the setup does, then 'store'
+  requests = 0;
+  lostAt = Infinity; // nothing is answered from this request on; a write that is lost has still arrived
   silentAfter = Infinity; // stops answering once it has received this many writes
   onOrder: 'store' | 'ignore' | 'damage' = 'store';
 
@@ -37,7 +41,10 @@ class FakeCharger implements HidLink {
   private holding(a: number): number | null {
     const word = (at: number) => this.bak[at]! | (this.bak[at + 1]! << 8);
     if (a === 0x8001) return this.selected;
-    if (a >= 0x8400 && a < 0x8400 + 90) return word(0x200 + (a - 0x8400) * 2);
+    if (a >= 0x8400 && a < 0x8400 + 90) {
+      this.systemCopy = this.bak.slice(0x200, 0x2b4);
+      return word(0x200 + (a - 0x8400) * 2);
+    }
     if (a >= 0x8800 && a < 0x8800 + 33) this.listCopy = this.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66);
     if (a >= 0x8800 && a < 0x8800 + 33) return word(ORDER_OFFSET + (a - 0x8800) * 2);
     if (a >= 0x8c00 && a < 0x8c00 + 96) {
@@ -52,10 +59,12 @@ class FakeCharger implements HidLink {
     assert.equal(q.length, 64);
     assert.equal(q[1], 0x30);
     if (this.silent) return;
+    if (++this.requests >= this.lostAt) this.silent = true; // this one still arrives, but its answer does not
     const fn = q[2]!;
     const address = (q[3]! << 8) | q[4]!;
     const count = q[6]!;
     const answer = (...bytes: number[]) => {
+      if (this.silent) return;
       const r = new Uint8Array(64);
       r.set([bytes.length + 2, 0x30, ...bytes]);
       if (this.chatter) this.replies.push(Uint8Array.of(40, 0x10, 1, ...new Array<number>(61).fill(0)));
@@ -70,10 +79,16 @@ class FakeCharger implements HidLink {
       this.writes.push([address, value]);
       if (address === 0x8001 && !this.ignoreSelect) this.selected = value;
       if (address === 0x8003) this.unlocked = value === 0x55aa;
+      if (address >= 0x8400 && address < 0x8800) values.forEach((v, i) => { this.systemCopy[(address - 0x8400 + i) * 2] = v & 0xff; this.systemCopy[(address - 0x8400 + i) * 2 + 1] = v >> 8; });
       if (address >= 0x8c00) values.forEach((v, i) => { this.copy[(address - 0x8c00 + i) * 2] = v & 0xff; this.copy[(address - 0x8c00 + i) * 2 + 1] = v >> 8; });
       if (address >= 0x8800 && address < 0x8c00) values.forEach((v, i) => { this.listCopy[(address - 0x8800 + i) * 2] = v & 0xff; this.listCopy[(address - 0x8800 + i) * 2 + 1] = v >> 8; });
-      if (address === 0x8004) assert.ok(value === 4 || value === 5, 'an order that this program must never give');
+      if (address === 0x8004) assert.ok(value === 3 || value === 4 || value === 5, 'an order that this program must never give');
       if (address === 0x8004 && !this.unlocked) { answer(fn | 0x80, 4); return; }
+      if (address === 0x8004 && value === 3) {
+        const does = this.onSystem.shift() ?? 'store';
+        if (does === 'damage') this.systemCopy[0xa0]! ^= 1; // a byte that is no known setting
+        if (does !== 'ignore') this.bak.set(this.systemCopy, 0x200);
+      }
       if (address === 0x8004 && value === 4) {
         const does = this.onList.shift() ?? 'store';
         if (does === 'damage') this.listCopy[2]! ^= 1;
@@ -456,6 +471,104 @@ test('USB delete: built-in or changed memories, and wrong lists, are refused', a
   fake.input.set(0x137, 7);
   await assert.rejects(usb.deleteMemory(list, listWith(list, [0, 2]), at(1)), /in use/);
   assert.deepEqual(fake.bak, whole);
+});
+
+/** The setup as it is and with another fan temperature and CH-2 discharge power. */
+function setup(fake: FakeCharger): { old: Uint8Array; next: Uint8Array; stored: () => Uint8Array } {
+  const stored = () => fake.bak.slice(0x200, 0x2b4);
+  const next = stored();
+  next.set([430 & 0xff, 430 >> 8], 0x04);
+  next[0x7e] = 37;
+  return { old: stored(), next, stored };
+}
+
+test('USB setup: the block is replaced, everything else stays, and it can be undone', async () => {
+  const fake = new FakeCharger();
+  const before = Uint8Array.from(fake.bak);
+  const { old, next } = setup(fake);
+  const usb = new UsbCharger(fake);
+  await usb.writeSystem(old, next);
+  assert.deepEqual(fake.bak, Uint8Array.from(before, (v, i) => (i >= 0x200 && i < 0x2b4 ? next[i - 0x200]! : v)));
+  assert.deepEqual(fake.writes.map(([a]) => a), [0x8400, 0x841c, 0x8438, 0x8454, 0x8003, 0x8004, 0x8003]);
+  assert.deepEqual(fake.writes[5], [0x8004, 3]);
+  assert.equal(fake.unlocked, false);
+  await usb.writeSystem(next, old, true);
+  assert.deepEqual(fake.bak, before);
+});
+
+test('USB setup: refused before anything is written', async () => {
+  const refused = async (change: (f: FakeCharger, a: ReturnType<typeof setup>) => void, message: RegExp) => {
+    const fake = new FakeCharger();
+    const a = setup(fake);
+    change(fake, a);
+    const before = Uint8Array.from(fake.bak);
+    await assert.rejects(new UsbCharger(fake).writeSystem(a.old, a.next), (e: Error) => message.test(e.message) && !(e instanceof WriteError));
+    assert.deepEqual(fake.bak, before);
+    assert.deepEqual(fake.writes, []);
+  };
+  await refused((f) => f.input.set(0x137, 7), /Channel 1 is in use/);
+  await refused((f) => f.input.set(0x204, 100), /Channel 2 is in use/);
+  await refused((f) => { f.bak[0x2a0]! ^= 1; }, /changed on the charger/);
+  await refused((f) => f.input.set(7, 1110), /not supported/);
+  await refused((f) => f.input.set(0, 0xa7), /not supported/);
+  await refused((f) => f.input.set(9, 0xb8), /not supported/);
+  await refused((_, a) => { a.next[0xa0]! ^= 1; }, /not known settings/);
+  await refused((_, a) => { a.next.set([900 & 0xff, 900 >> 8], 0x04); }, /Fan on temperature: must be between/);
+  await refused((_, a) => { a.next[0x28] = 2; }, /Language: not one of|Language: must be/);
+  await refused((_, a) => { a.next = a.next.slice(2); }, /another size/);
+});
+
+test('USB setup: a value from the charger outside the limits can be put back', async () => {
+  const fake = new FakeCharger();
+  fake.bak[0x20e] = 40; // brightness, above the assumed top of 32
+  const old = fake.bak.slice(0x200, 0x2b4);
+  const next = Uint8Array.from(old);
+  next[0x0e] = 20;
+  const usb = new UsbCharger(fake);
+  await usb.writeSystem(old, next);
+  await assert.rejects(usb.writeSystem(next, old), /Brightness/);
+  await usb.writeSystem(next, old, true);
+  assert.deepEqual(fake.bak.slice(0x200, 0x2b4), old);
+});
+
+test('USB setup: an ignored order or a wrong result leaves the old setup, or says that it may not', async () => {
+  for (const [onSystem, message, maybeChanged] of [
+    [['ignore'], /did not store the new setup/, false],
+    [['damage'], /old setup was put back/, false],
+    [['damage', 'ignore'], /another setup/, true],
+  ] as const) {
+    const fake = new FakeCharger();
+    fake.onSystem = [...onSystem];
+    const { old, next, stored } = setup(fake);
+    await assert.rejects(new UsbCharger(fake).writeSystem(old, next), (e: WriteError) => message.test(e.message) && e.maybeChanged === maybeChanged && (e.found !== null) === maybeChanged);
+    if (maybeChanged) assert.notDeepEqual(stored(), old);
+    else assert.deepEqual(stored(), old);
+    assert.equal(fake.unlocked, false);
+  }
+});
+
+test('USB setup: a connection lost at every step says whether the setup may have changed', async () => {
+  // The same with a good order and with a damaged one, which adds the steps that put the old block back.
+  for (const onSystem of [[], ['damage']] as const) {
+    const whole = new FakeCharger();
+    whole.onSystem = [...onSystem];
+    const a = setup(whole);
+    await new UsbCharger(whole).writeSystem(a.old, a.next).catch(() => {});
+    for (let n = 1; n <= whole.requests; n++) {
+      const fake = new FakeCharger();
+      fake.onSystem = [...onSystem];
+      fake.lostAt = n;
+      const { old, next, stored } = setup(fake);
+      const usb = new UsbCharger(fake, 5);
+      await assert.rejects(usb.writeSystem(old, next), (e: Error) => {
+        // Whenever the charger no longer holds the old setup, the error must say so.
+        if (String(stored()) !== String(old)) assert.ok(e instanceof WriteError && e.maybeChanged, `request ${n}`);
+        // When the loss hits while the old block is put back, the first fault is the one reported.
+        return /did not answer/.test(e.message) || (onSystem.length > 0 && /another setup/.test(e.message));
+      });
+      assert.equal(usb.usable, false);
+    }
+  }
 });
 
 test('USB: firmware as the charger shows it', () => {

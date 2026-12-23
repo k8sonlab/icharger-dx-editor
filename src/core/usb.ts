@@ -2,11 +2,12 @@
 // Frame layout and addresses come from Junsi's "iCharger MODBUS Protocol (V2.1)"; see docs/usb.md.
 //
 // Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory(),
-// addMemory() and deleteMemory() change what is stored. Every write goes through mayWrite(), which knows no other
-// addresses.
+// addMemory(), deleteMemory() and writeSystem() change what is stored. Every write goes through mayWrite(), which
+// knows no other addresses.
 
 import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, validOrder, type Bak } from './bak.ts';
 import { layoutProblems } from './review.ts';
+import { DX8_SYSTEM, getSystem, systemProblem, systemSize } from './system.ts';
 
 export const USB_VENDOR = 0x0483;
 export const USB_PRODUCT = 0x5751; // shared by several models, so the model is read from the charger
@@ -27,14 +28,15 @@ const ORDER_LOCK = 0x8003;
 const GIVE_ORDER = 0x8004;
 const UNLOCK = 0x55aa;
 const LOCK = 0;
+const SAVE_SYSTEM = 3; // stores the setup at 0x8400 for good. Not tried on a real charger.
 const SAVE_LIST = 4; // stores the list at 0x8800 for good
 const SAVE_MEMORY = 5; // stores the memory at 0x8C00 for good. 1 (run) and the others are not used.
 
-const SYSTEM_BYTES = 0xb4; // the block at 0x0200 of a .bak
+export const SYSTEM_BYTES = 0xb4; // the block at 0x0200 of a .bak
 const ORDER_BYTES = 2 + MAX_MEMORIES; // the table at 0x0A00
 export const MEMORY_BYTES = 0xc0; // the first part of a 256-byte record; the rest is 0xFF in a .bak
 
-const SYSTEM_OFFSET = 0x0200;
+export const SYSTEM_OFFSET = 0x0200;
 
 /** Carries whole reports. The browser and the tests each have their own. */
 export interface HidLink {
@@ -83,7 +85,8 @@ export const canWrite = (c: { deviceId: number; firmware: number }) => WRITABLE.
 function mayWrite(address: number, values: readonly number[]): boolean {
   if (address === SELECT_MEMORY) return values.length === 1 && values[0]! < MAX_MEMORIES;
   if (address === ORDER_LOCK) return values.length === 1 && (values[0] === UNLOCK || values[0] === LOCK);
-  if (address === GIVE_ORDER) return values.length === 1 && (values[0] === SAVE_MEMORY || values[0] === SAVE_LIST);
+  if (address === GIVE_ORDER) return values.length === 1 && (values[0] === SAVE_MEMORY || values[0] === SAVE_LIST || values[0] === SAVE_SYSTEM);
+  if (address >= SYSTEM && address < ORDER) return values.length > 0 && address + values.length <= SYSTEM + SYSTEM_BYTES / 2;
   if (address >= ORDER && address < MEMORY) return values.length > 0 && address + values.length <= ORDER + ORDER_BYTES / 2;
   return address >= MEMORY && values.length > 0 && address + values.length <= MEMORY + MEMORY_BYTES / 2;
 }
@@ -127,6 +130,29 @@ function extraSlot(less: Uint8Array, more: Uint8Array): number {
     throw new Error('The new list changes more than one memory');
   }
   return extra[0]!;
+}
+
+/**
+ * Why `next` may not replace `old` as the charger setup, or null. Only bytes of writable settings may differ, and
+ * unless an earlier version is put back, a changed setting must be within its limits.
+ */
+function setupProblem(old: Uint8Array, next: Uint8Array, putBack: boolean): string | null {
+  const known = new Set<number>();
+  for (const d of DX8_SYSTEM) {
+    if (!d.writable) continue;
+    const at = d.offset - SYSTEM_OFFSET;
+    let changed = false;
+    for (let i = at; i < at + systemSize(d); i++) {
+      known.add(i);
+      changed ||= old[i] !== next[i];
+    }
+    if (!changed || putBack) continue;
+    const file = new Uint8Array(SYSTEM_OFFSET + SYSTEM_BYTES);
+    file.set(next, SYSTEM_OFFSET);
+    const problem = systemProblem(d, getSystem(file, d));
+    if (problem) return `${d.section}, ${d.label}: ${problem}`;
+  }
+  return next.some((v, i) => v !== old[i] && !known.has(i)) ? 'This would change bytes of the setup that are not known settings' : null;
 }
 
 const isUserMemory = (m: Uint8Array) => (m[0]! | (m[1]! << 8)) === USER_MARKER;
@@ -310,6 +336,26 @@ export class UsbCharger {
     }
   }
 
+  /**
+   * Replaces the charger setup for good and checks the result. `expected` is what the charger should hold now; when it
+   * holds something else, nothing is written. `next` may differ from it in writable settings only. `putBack` is for
+   * undoing a write: the old values came from the charger, so they are not held to the limits. A plain Error means
+   * that nothing was written, a WriteError says more.
+   */
+  writeSystem(expected: Uint8Array, next: Uint8Array, putBack = false): Promise<void> {
+    return this.alone(async () => {
+      if (expected.length !== SYSTEM_BYTES || next.length !== SYSTEM_BYTES) throw new Error('The charger setup has another size than expected');
+      const [old, wanted] = [Uint8Array.from(expected), Uint8Array.from(next)]; // the caller may go on editing
+      const problem = setupProblem(old, wanted, putBack);
+      if (problem) throw new Error(problem);
+      await this.assertWritable();
+      if (!same(await this.readBytes(SYSTEM, SYSTEM_BYTES), old)) {
+        throw new Error('The charger setup was changed on the charger since it was read. Connect again to get the current version');
+      }
+      await this.saveBlock(SYSTEM, SAVE_SYSTEM, old, wanted, 'setup');
+    });
+  }
+
   private async assertWritable(): Promise<void> {
     const info = await this.info();
     if (!canWrite(info) || info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
@@ -348,7 +394,7 @@ export class UsbCharger {
           await this.save(MEMORY, memory, SAVE_MEMORY, () => {});
           if (!same(await this.stored(slot), memory)) throw new Error('The charger did not store the new memory as sent');
         } catch (e) { throw new WriteError((e as Error).message, false); } // not in the list, so not in use
-        await this.saveList(before, after);
+        await this.saveBlock(ORDER, SAVE_LIST, before, after, 'list');
       } finally {
         if (!this.failed) await this.selectMemory(selected!).catch(() => {});
       }
@@ -372,7 +418,7 @@ export class UsbCharger {
         await this.selectMemory(slot);
         if (!same(await this.readBytes(MEMORY, MEMORY_BYTES), memory)) throw new Error('This memory was changed on the charger since it was read. Connect again to get the current version');
         await this.selectMemory(other); // not the one that goes
-        await this.saveList(before, after);
+        await this.saveBlock(ORDER, SAVE_LIST, before, after, 'list');
       } finally {
         if (!this.failed) await this.selectMemory(selected === slot ? other : selected!).catch(() => {});
       }
@@ -385,26 +431,29 @@ export class UsbCharger {
     }
   }
 
-  /** Replaces the list. If the charger ends up with any other list than these two, the old one is put back at once. */
-  private async saveList(old: Uint8Array, next: Uint8Array): Promise<void> {
+  /**
+   * Replaces the list or the setup. If the charger ends up with anything else than the old or the new block, the old
+   * one is put back at once.
+   */
+  private async saveBlock(address: number, order: number, old: Uint8Array, next: Uint8Array, what: 'list' | 'setup'): Promise<void> {
     let ordered = false;
-    let reason = 'The charger stored another list than was sent';
-    try { await this.save(ORDER, next, SAVE_LIST, () => { ordered = true; }); } catch (e) {
+    let reason = `The charger stored another ${what} than was sent`;
+    try { await this.save(address, next, order, () => { ordered = true; }); } catch (e) {
       reason = (e as Error).message;
       if (this.failed) throw new WriteError(reason, ordered);
     }
     let found: Uint8Array | null = null;
     try {
-      found = await this.readBytes(ORDER, ORDER_BYTES);
+      found = await this.readBytes(address, old.length);
       if (same(found, next)) return;
-      if (same(found, old)) throw new WriteError('The charger did not store the new list', false);
-      await this.save(ORDER, old, SAVE_LIST, () => {});
-      found = await this.readBytes(ORDER, ORDER_BYTES);
+      if (same(found, old)) throw new WriteError(`The charger did not store the new ${what}`, false);
+      await this.save(address, old, order, () => {});
+      found = await this.readBytes(address, old.length);
     } catch (e) {
       if (e instanceof WriteError) throw e;
-      throw new WriteError(reason, true, found);
+      throw new WriteError(found ? reason : (e as Error).message, true, found);
     }
-    if (same(found, old)) throw new WriteError(`${reason}, so the old list was put back`, false);
+    if (same(found, old)) throw new WriteError(`${reason}, so the old ${what} was put back`, false);
     throw new WriteError(reason, true, found);
   }
 
