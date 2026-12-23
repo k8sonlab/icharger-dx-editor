@@ -51,20 +51,24 @@ footer a { color: var(--accent); }
 .beta-info:popover-open { display: grid; gap: .5rem; }
 .beta-info a { color: var(--accent); font-weight: 600; }
 
-.start { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem; display: grid; gap: 1rem; }
+.start { width: 100%; max-width: 52rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .start h1 { font-size: 1.9rem; }
-.start h2 { margin-top: 1rem; }
-.chargers { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem .8rem; align-items: baseline; margin: 0; font-size: .9rem; }
-.chargers dt { color: var(--soft); }
-.chargers dd { margin: 0; }
-.start .chargers ul { display: flex; flex-wrap: wrap; gap: .4rem; padding: 0; list-style: none; }
-.start .drop .chargers dd { text-align: left; }
-.chargers li { padding: .15rem .65rem; border: 1px dashed var(--line); border-radius: 999px; color: var(--soft); white-space: nowrap; }
-.chargers .ready li { border: 1px solid var(--accent); background: var(--pick); color: var(--ink); }
+.start h2 { margin-top: 1rem; font-size: 1.2rem; }
 .start ul { padding-left: 1.2rem; display: grid; gap: .4rem; }
-.drop { display: grid; justify-items: center; gap: .6rem; padding: 2.2rem 1rem; border: 2px dashed var(--line); border-radius: 10px; background: var(--panel); color: var(--soft); }
+.ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 1rem; }
+.way { display: grid; align-content: start; justify-items: center; gap: .6rem; padding: 1.4rem 1.2rem; text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--soft); }
+.way h2 { margin: 0; color: var(--ink); }
 .drop input:focus-visible + label { outline: 3px solid var(--accent); outline-offset: 2px; }
 .dropping .drop, .dropping .editor { border-color: var(--accent); }
+.support { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); }
+.support th, .support td { padding: .5rem .6rem; }
+.support td, .support td:last-child { font-weight: 400; }
+.support thead th { color: var(--soft); font-size: .85rem; font-weight: 400; }
+.support tbody th { white-space: nowrap; }
+.state { display: inline-block; padding: .1rem .6rem; border: 1px solid transparent; border-radius: 12px; font-size: .85rem; font-weight: 400; overflow-wrap: normal; }
+.state.ok { border-color: var(--accent); background: var(--pick); }
+.state.trial { background: var(--changed-bg); color: var(--changed); }
+.state.none { border: 1px dashed var(--line); color: var(--soft); }
 .private { color: var(--accent); font-weight: 600; }
 
 .workspace { display: grid; grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr); gap: 1rem; padding: 1rem 1.25rem; align-items: start; }
