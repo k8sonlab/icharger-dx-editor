@@ -85,3 +85,16 @@ test('a value over the limit is refused even when the template holds the same on
   b[RECORDS_OFFSET + 0x62] = 4000 & 0xff; b[RECORDS_OFFSET + 0x63] = 4000 >> 8; // the DX8 LiPo template
   assert.match(planConversion(source, parseBak(b)).find((c) => c.slot === 1)!.problems.join(), /Charge current 40\.00 A/);
 });
+
+test('the type byte is the target charger\'s own where the numbers differ', () => {
+  const b = syntheticBak();
+  b[RECORDS_OFFSET + RECORD_SIZE + 0x3d] = 5; // NiMH on a DX8
+  for (const model of ['406DUO', '4010DUO']) {
+    const t = syntheticDuoBak(model);
+    t[RECORDS_OFFSET + 0x3d] = 3; // NiMH on a Duo
+    const target = parseBak(t);
+    const out = convert(parseBak(b), target, [1]);
+    assert.equal(batteryType(out, target.recordCount), 'NiMH');
+    assert.equal(out.bytes[RECORDS_OFFSET + target.recordCount * RECORD_SIZE + 0x3d], 3);
+  }
+});
