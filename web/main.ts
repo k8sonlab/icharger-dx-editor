@@ -7,6 +7,7 @@ import {
 } from '../src/core/fields.ts';
 import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
+import { reordering, startReorder } from './reorder.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -120,37 +121,23 @@ const RECORD_CHANGED = (s: Session, slot: number) => {
 };
 const slotInvalid = (s: Session, slot: number) => [...s.invalid.keys()].some((k) => k.startsWith(`${slot}:`));
 
-let dragged: number | null = null;
-
 function memoryList(s: Session): HTMLElement {
   const records = new Map(listRecords(s.bak).map((r) => [r.slot, r]));
-  const move = (slot: number, pos: number, focus?: string) => {
-    moveInOrder(s.bak, slot, pos);
-    render();
-    if (focus) document.querySelector<HTMLElement>(`[data-slot="${slot}"] .${focus}:not(:disabled)`)?.focus();
-  };
   const list = el('ol', { class: 'memories' });
   s.bak.order.forEach((slot, pos) => {
     const r = records.get(slot)!;
     const flag = slotInvalid(s, slot) ? 'needs fixing' : slot >= s.original.recordCount ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
     list.append(el('li', {
-      'data-slot': slot, class: slot === s.slot ? 'selected' : undefined, draggable: s.readOnly ? undefined : 'true',
-      ondragstart: (e: DragEvent) => { dragged = slot; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', r.name); },
-      ondragend: () => { dragged = null; },
-      ondragover: (e: DragEvent) => { if (dragged !== null) { e.preventDefault(); (e.currentTarget as HTMLElement).classList.add(s.bak.order.indexOf(dragged) < pos ? 'over-below' : 'over-above'); } },
-      ondragleave: (e: DragEvent) => {
-        const li = e.currentTarget as HTMLElement;
-        if (!li.contains(e.relatedTarget as Node | null)) li.classList.remove('over-above', 'over-below'); // not when moving onto a child
-      },
-      ondrop: (e: DragEvent) => { if (dragged !== null) { e.preventDefault(); e.stopPropagation(); const d = dragged; dragged = null; move(d, pos); } },
+      'data-slot': slot, class: slot === s.slot ? 'selected' : undefined,
+      onpointerdown: s.readOnly ? undefined : (e: PointerEvent) => startReorder(e, e.currentTarget as HTMLElement, (to) => { moveInOrder(s.bak, slot, to); render(); }),
     },
+      !s.readOnly && el('span', { class: 'grip', title: 'Drag to move', 'aria-hidden': 'true' }, '\u283F'),
       el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot ? 'true' : undefined, onclick: () => { s.slot = slot; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
         el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
         el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
           el('span', { class: 'meta' }, batteryType(s.bak, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
-      !s.readOnly && el('span', { class: 'move' },
-        el('button', { type: 'button', class: 'up', disabled: pos === 0, 'aria-label': `Move ${r.name} up`, onclick: () => move(slot, pos - 1, 'up') }, '↑'),
-        el('button', { type: 'button', class: 'down', disabled: pos === s.bak.order.length - 1, 'aria-label': `Move ${r.name} down`, onclick: () => move(slot, pos + 1, 'down') }, '↓'))));
+      // Next to the selected row, so that it is one Tab away from it.
+      !s.readOnly && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
@@ -322,7 +309,31 @@ function editor(s: Session): HTMLElement {
         ...tabFields.filter((f) => (f.section ?? '') === sec).map((f) => fieldRow(s, f))))));
 }
 
-// ---------- adding and removing memories ----------
+// ---------- moving, adding and removing memories ----------
+/** For the keyboard, and for moves too long to drag comfortably. */
+function moveDialog(s: Session, slot: number): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const last = s.bak.recordCount - 1;
+  const position = el('input', { type: 'number', id: 'move-to', min: 0, max: last, step: 1, required: true, value: s.bak.order.indexOf(slot) });
+  dialog.replaceChildren(el('form', { class: 'new-memory', onsubmit: (e: Event) => {
+    e.preventDefault(); // the browser has already checked that it is a whole number in range
+    dialog.close();
+    moveInOrder(s.bak, slot, Number(position.value));
+    render();
+    // Bring the row into view by scrolling the list only, so that the page stays where it is.
+    const list = document.querySelector('.memories')!;
+    const row = list.querySelector('.selected')!.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    list.scrollTop += Math.min(0, row.top - box.top) + Math.max(0, row.bottom - box.bottom);
+    byId('move-memory').focus({ preventScroll: true });
+  } },
+    el('h2', { id: 'dialog-title' }, `Move ${getDisplayName(s.bak, slot).name || '(no name)'}`),
+    el('label', { for: 'move-to' }, `New position (0 to ${last})`), position,
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), el('button', { type: 'submit', class: 'primary' }, 'Move'))));
+  dialog.showModal();
+  position.select();
+}
+
 function newMemoryDialog(s: Session, from: number): void {
   const dialog = byId('dialog') as HTMLDialogElement;
   const records = listRecords(s.bak);
@@ -489,13 +500,13 @@ let refresh: (() => void) | null = null;
 const runRefresh = () => setTimeout(() => { if (!pointerDown) refresh?.(); }, 0);
 document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
 document.addEventListener('pointerup', () => { pointerDown = false; runRefresh(); }, true);
-document.addEventListener('pointercancel', () => { if (dragged === null) { pointerDown = false; runRefresh(); } }, true);
-document.addEventListener('dragend', () => { pointerDown = false; runRefresh(); }, true);
+document.addEventListener('pointercancel', () => { pointerDown = false; runRefresh(); }, true);
 document.addEventListener('drop', () => { pointerDown = false; runRefresh(); }, true);
 
 /** Re-render after an edit, once Tab or a click has moved the focus, then put the focus back. */
 function refreshKeepingFocus(fallbackId: string): void {
   refresh = () => {
+    if (reordering) return; // the release at the end of the drag runs it
     const active = document.activeElement as HTMLElement | null;
     const id = active && active !== document.body ? active.id : fallbackId;
     render();

@@ -16,7 +16,7 @@ screen before connecting a battery.** Restoring a file made by this tool has not
 ## Web editor
 Online at <https://icharger-editor.k8sonlab.eu> once published (not live yet).
 
-Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, add new ones from
+Open a `.bak`, edit memories in forms that follow the charger's menus, drag them into another order, add new ones from
 a built-in template or an existing memory, review every
 change, and download a new file. "Export JSON" saves all memories with the
 charger model, editor version and a format version (raw record bytes optional), and "Import JSON"
