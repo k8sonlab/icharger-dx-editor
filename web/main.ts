@@ -262,24 +262,20 @@ function openDefaults(): void {
 }
 
 // ---------- start screen ----------
-const SUPPORTED = ['DX8', 'DX12'];
-const EXPERIMENTAL = ['DX6', '406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
-const PLANNED = ['S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
+const PLANNED = ['S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6']; // no profile yet
 
-/** Which models can be connected, taken from the same data that decides what may be written. */
-function usbList(): HTMLElement {
-  const models = CHARGERS.flatMap((c) => (c.usb ? [{ name: c.name, write: c.usb.write }] : []));
-  const group = (label: string, items: string[], ready?: boolean) =>
-    (items.length ? [el('dt', {}, label), el('dd', {}, el('ul', { class: ready ? 'ready' : undefined }, ...items.map((n) => el('li', {}, n))))] : []);
-  return el('dl', { class: 'chargers', id: 'usb-models', 'aria-label': 'Chargers that work over USB' },
-    ...group('Read and write', models.filter((m) => m.write.length).map((m) => `${m.name} (firmware ${m.write.map(firmwareText).join(', ')})`), true),
-    ...group('Read only', models.filter((m) => !m.write.length).map((m) => m.name)));
-}
-
-function chargerList(): HTMLElement {
-  const group = (label: string, names: string[], ready?: boolean) =>
-    [el('dt', {}, label), el('dd', {}, el('ul', { class: ready ? 'ready' : undefined }, ...names.map((n) => el('li', {}, n))))];
-  return el('dl', { class: 'chargers', 'aria-label': 'Chargers' }, ...group('Supported', SUPPORTED, true), ...group('Experimental', EXPERIMENTAL), ...group('Planned', PLANNED));
+/** One row per profile, so a new charger, or new USB support, shows here without touching the page. */
+function chargerTable(): HTMLElement {
+  const state = (kind: 'ok' | 'trial' | 'none', text: string) => el('td', {}, el('span', { class: `state ${kind}` }, text));
+  const usb = (c: Charger) => (!c.usb ? state('none', 'Not yet')
+    : !c.usb.write.length ? state('ok', 'Read only')
+      : el('td', {}, el('span', { class: 'state ok' }, 'Read and write'), ' ', el('span', { class: 'hint' }, `firmware ${c.usb.write.map(firmwareText).join(', ')}`)));
+  return el('table', { class: 'support', 'aria-labelledby': 'chargers-title' },
+    el('thead', {}, el('tr', {}, ...['Model', 'Backup file', 'Live over USB'].map((h) => el('th', { scope: 'col' }, h)))),
+    el('tbody', {}, ...CHARGERS.map((c) => el('tr', {},
+      el('th', { scope: 'row' }, c.name),
+      c.untried ? state('trial', 'Experimental') : state('ok', 'Supported'),
+      usb(c)))));
 }
 
 function startScreen(): HTMLElement {
@@ -287,24 +283,29 @@ function startScreen(): HTMLElement {
     const f = input.files?.[0];
     if (f) void (isJson(f) ? openUsbBackup(f) : openFile(f));
   } });
+  const planned = PLANNED.filter((name) => !CHARGERS.some((c) => c.name === name));
   return el('section', { class: 'start' },
     el('h1', {}, 'Edit your battery memories'),
-    el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
-    chargerList(),
-    el('div', { class: 'drop' },
-      input,
-      el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
-      el('p', {}, 'or drop it anywhere on this page'),
-      el('button', { type: 'button', onclick: openDefaults }, 'Try it with DX8 defaults'),
-      el('p', { class: 'hint' }, 'No backup at hand? Look around with a blank DX8.')),
-    el('div', { class: 'drop' },
-      el('button', { type: 'button', id: 'connect', class: 'primary', disabled: !usbSupported, onclick: (e: Event) => {
-        const button = e.currentTarget as HTMLButtonElement;
-        button.disabled = true;
-        void connectUsb().finally(() => { button.disabled = false; });
-      } }, 'Connect to a USB charger'),
-      usbList(),
-      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values, and writes your changes back. Other firmware is read only, and other models are not known over USB yet.' : 'Needs Chrome or Edge on a computer.')),
+    el('div', { class: 'ways' },
+      el('div', { class: 'way drop' },
+        el('h2', {}, 'Backup file'),
+        el('p', {}, 'Open a .bak saved by the charger and download a new one to restore.'),
+        input,
+        el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
+        el('p', { class: 'hint' }, 'or drop it anywhere on this page'),
+        el('button', { type: 'button', onclick: openDefaults }, 'Try it with DX8 defaults')),
+      el('div', { class: 'way' },
+        el('h2', {}, 'Live over USB'),
+        el('p', {}, 'Read and write the charger directly, and watch its values.'),
+        el('button', { type: 'button', id: 'connect', class: 'primary', disabled: !usbSupported, onclick: (e: Event) => {
+          const button = e.currentTarget as HTMLButtonElement;
+          button.disabled = true;
+          void connectUsb().finally(() => { button.disabled = false; });
+        } }, 'Connect to a USB charger'),
+        el('p', { id: 'usb-status', class: 'hint', role: 'status' }, usbSupported ? 'Chrome or Edge on a computer. Other firmware is read only.' : 'Needs Chrome or Edge on a computer.'))),
+    el('h2', { id: 'chargers-title' }, 'Chargers'),
+    chargerTable(),
+    planned.length ? el('p', { class: 'hint' }, `Planned: ${planned.join(', ')}`) : '',
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
