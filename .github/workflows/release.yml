@@ -69,6 +69,9 @@ jobs:
       group: release
     permissions:
       contents: write # create the tag and the release
+      pull-requests: read
+    outputs:
+      version: ${{ steps.v.outputs.version }} # empty when there was nothing left to release
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,8 +80,29 @@ jobs:
         id: v
         env:
           BUMP: ${{ needs.plan.outputs.bump }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           last=$(git tag -l 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$last" ]; then
+            # Also stops a late or re-run job from releasing an older commit under a higher version.
+            if git merge-base --is-ancestor "$GITHUB_SHA" "$last"; then
+              if [ "$GITHUB_EVENT_NAME" = push ]; then
+                echo "::notice::Nothing to release, $last already includes this commit."
+                exit 0
+              fi
+              echo "::error::This commit of main is already released, $last includes it."
+              exit 1
+            fi
+            # A release on merge also carries earlier merges still waiting, so one feat: among them makes
+            # it a minor release.
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$BUMP" = fix ]; then
+              for commit in $(git rev-list "$last..$GITHUB_SHA"); do
+                title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
+                  --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].title // ""')
+                if grep -qE '^feat(\([^)]*\))?!?:' <<< "$title"; then BUMP=minor; break; fi
+              done
+            fi
+          fi
           # With no release tag yet, count from the version in package.json.
           from=${last:-v$(jq -r .version package.json)}
           IFS=. read -r major minor fix <<< "${from#v}"
@@ -87,22 +111,18 @@ jobs:
             minor) version="$major.$((minor + 1)).0" ;;
             *) echo "::error::Unknown kind of release: $BUMP"; exit 1 ;;
           esac
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            # Also stops a late or re-run job from putting an older page over a newer one.
-            if [ -n "$last" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$last"; then
-              echo "::error::This commit of main is already released, $last includes it."
-              exit 1
-            fi
-          else
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
             version="$version-test-${GITHUB_SHA::7}"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Releasing $version" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@v7
+        if: steps.v.outputs.version != ''
         with:
           node-version: 22
           cache: npm
       - name: Build the web page
+        if: steps.v.outputs.version != ''
         env:
           APP_VERSION: ${{ steps.v.outputs.version }}
         run: |
@@ -112,11 +132,12 @@ jobs:
           mkdir out
           (cd dist && zip -qr "../out/icharger-dx-editor-web-$APP_VERSION.zip" .)
       - name: Keep the build for GitHub Pages
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.v.outputs.version != ''
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
       - name: Create the tag and the GitHub release
+        if: steps.v.outputs.version != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.v.outputs.version }}
@@ -128,16 +149,31 @@ jobs:
   # First set Settings > Pages > Source to "GitHub Actions".
   pages:
     needs: release
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.release.outputs.version != ''
     runs-on: ubuntu-latest
     concurrency:
       group: pages
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      # Checked here, while holding the lock: a late or re-run job must not replace a newer page.
+      - name: Check this is still the newest release
+        id: newest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.release.outputs.version }}
+        run: |
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.prerelease | not) | .tag_name' | sort -V | tail -n 1)
+          if [ "$newest" = "$TAG" ]; then
+            echo "deploy=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not publishing $TAG, $newest is newer."
+          fi
       - id: deploy
+        if: steps.newest.outputs.deploy == 'yes'
         uses: actions/deploy-pages@v5

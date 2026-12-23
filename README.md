@@ -49,7 +49,8 @@ Merging a pull request into `main` releases according to its title:
 | `feat:`           | minor   | 0.1.1 -> 0.2.0 |
 | anything else     | none    |                |
 
-A release includes everything on `main`, also earlier merges that released nothing. To release without
+A release includes everything on `main`, also earlier merges that released nothing. If a `feat:` is
+among them, it is a minor release even when the merge that started it was a `fix:`. To release without
 a merge, open Actions > Release > "Run workflow", keep the branch on `main` and pick `fix` or `minor`.
 
 The workflow runs all checks, tags that commit of `main`, creates a GitHub release with the static
