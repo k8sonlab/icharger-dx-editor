@@ -7,6 +7,7 @@
 //   node src/cli.ts set    <in.bak> <out.bak> <slot> key=value [key=value ...] [--force]
 //   node src/cli.ts move   <in.bak> <out.bak> <slot> <position> [--force]
 //   node src/cli.ts copy   <in.bak> <out.bak> <slot> <name> [--force]
+//   node src/cli.ts convert <duo.bak> <dx8.bak> <out.bak> [slot...] [--force]
 //   node src/cli.ts diff   <a.bak> <b.bak>
 //
 // Safety: never writes over the input file; refuses to overwrite any existing output
@@ -14,6 +15,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { convert, planConversion } from './core/convert.ts';
 import { addMemory, describeOffset, diffBytes, batteryType, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
 import { FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
@@ -121,6 +123,25 @@ function main(argv: string[]): void {
       console.log(`wrote ${out}. Check the memory list on the charger before using a battery.`);
       break;
     }
+    case 'convert': {
+      const [from, into, out, ...slotTexts] = rest;
+      if (!from || !into || !out) usage();
+      const source = load(from);
+      const target = load(into);
+      const plan = planConversion(source, target);
+      // Without a list of slots: every memory the person made.
+      const slots = slotTexts.length ? slotTexts.map(Number) : plan.filter((c) => !c.builtIn).map((c) => c.slot);
+      for (const slot of slots) {
+        const c = plan.find((x) => x.slot === slot);
+        if (!c) throw new Error(`No memory in slot ${slot}`);
+        console.log(`slot ${slot} ${c.name} (${c.type}): ${c.problems.length ? `cannot be converted: ${c.problems.join('; ')}` : c.notes.join('; ') || 'ok'}`);
+      }
+      const able = plan.filter((c) => !c.problems.length && slots.includes(c.slot)).map((c) => c.slot);
+      if (able.length < slots.length) throw new Error(`Nothing written. To convert the others, list their slots: ${able.join(' ')}`);
+      safeWrite(out, convert(source, target, slots).bytes, [from, into], force);
+      console.log(`wrote ${out}: ${into} with ${slots.length} memories added. Check each on the charger before using a battery.`);
+      break;
+    }
     case 'diff': {
       const [a, b] = rest;
       if (!a || !b) usage();
@@ -141,7 +162,7 @@ function main(argv: string[]): void {
 }
 
 function usage(): never {
-  console.error('usage: show <in.bak> | export <in.bak> <out.json|out.csv> [--raw] | import <in.bak> <edits.json|edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | diff <a.bak> <b.bak>');
+  console.error('usage: show <in.bak> | export <in.bak> <out.json|out.csv> [--raw] | import <in.bak> <edits.json|edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | convert <duo.bak> <dx8.bak> <out.bak> [slot...] [--force] | diff <a.bak> <b.bak>');
   process.exit(2);
 }
 
