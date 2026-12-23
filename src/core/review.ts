@@ -6,6 +6,7 @@ import {
   batteryType, diffBytes, formatChoice, getDisplayName, getField, recordOffset, type Bak,
 } from './bak.ts';
 import { headerMatches } from './chargers.ts';
+import { formatSystem, getSystem, systemSize } from './system.ts';
 import { BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, VOLTAGES, appliesTo, fieldFor, formatValue, type BatteryType, type FieldDef } from './fields.ts';
 
 /** Structural problems. Any entry means the layout is not the one this tool understands. */
@@ -67,6 +68,11 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
   const out: ReviewChange[] = [];
   const pos = (i: number) => `Position ${String(i).padStart(2, '0')}`;
   const kept = after.order.filter((s) => s < before.recordCount); // memories that were already there
+  for (const d of after.charger.system ?? []) {
+    const from = getSystem(before.bytes, d);
+    const to = getSystem(after.bytes, d);
+    if (from !== to) out.push({ slot: null, memory: 'Charger setup', label: `${d.section}: ${d.label}`, from: formatSystem(d, from), to: formatSystem(d, to) });
+  }
   for (const slot of after.order) {
     if (slot >= before.recordCount) {
       out.push({ slot, memory: getDisplayName(after, slot).name, label: 'New memory', from: 'Not there', to: `${pos(after.order.indexOf(slot))}: ${summary(after, slot)}` });
@@ -115,6 +121,7 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
   }, 0);
   const known = (r: number, slot: number) => (r >= NAME_OFFSET && r < NAME_END ? 0xff : fieldBits(r, batteryType(after, slot)));
   const added = after.recordCount - before.recordCount;
+  const system = new Set((after.charger.system ?? []).filter((d) => d.writable).flatMap((d) => Array.from({ length: systemSize(d) }, (_, i) => d.offset + i)));
   const out: number[] = [];
   // A new memory must be a user memory whose unknown bytes are those of one memory that was already there.
   for (let slot = before.recordCount; slot < after.recordCount; slot++) {
@@ -131,6 +138,7 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     out.push(...best);
   }
   for (const { offset, a, b } of diffBytes(before.bytes, after.bytes)) {
+    if (system.has(offset)) continue;
     if (offset === ORDER_OFFSET && added >= 0 && after.bytes[offset] === after.recordCount) continue;
     if (offset >= ORDER_OFFSET + 2 && offset < ORDER_OFFSET + 2 + after.recordCount) continue;
     const rel = offset - RECORDS_OFFSET;

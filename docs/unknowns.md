@@ -15,7 +15,7 @@ See `docs/fields.csv` (generated from `src/core/fields.ts`), with the evidence f
 | Cell voltages for NiZn, Pb; discharge voltage for NiMH, NiCd | not located | change one per type |
 
 ## Not decoded at all
-- Global settings block 0x200..0x2B3 (180 bytes). Probably the charger-wide menu (input limits, buzzer, language, calibration).
+- Global settings block 0x200..0x2B3: temperature, fans, output power and input limits are mapped (see format.md). Beep tones, LCD screen, USB PD, language, selected input source and output anti-spark are not: change them and save one backup.
 - Header 0x00..0x4F. Byte 0x1B went from 0 to 0x0F after charger-side changes.
 - Other battery types (NiMH/NiCd, NiZn, Pb, Power) use different menus (reflex charge, sensitivity, trickle, ...). Only the shared fields are mapped.
 

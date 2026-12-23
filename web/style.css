@@ -71,6 +71,8 @@ footer a { color: var(--accent); }
 .title-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .new-memory { display: grid; gap: .5rem; }
 .new-memory input, .new-memory select { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); width: 100%; min-width: 0; }
+.setup-pick { display: flex; gap: .7rem; width: calc(100% - .6rem); margin: .3rem .3rem 0; border: 0; text-align: left; }
+.setup-pick[aria-current] { background: var(--pick); font-weight: 600; }
 .memories { list-style: none; padding: .3rem; overflow-y: auto; max-height: calc(100dvh - 12rem); }
 .memories li { display: flex; align-items: center; border-radius: 6px; border-block: 2px solid transparent; }
 .memories li.over-above { border-top-color: var(--accent); }

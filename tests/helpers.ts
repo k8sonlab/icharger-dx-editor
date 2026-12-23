@@ -35,3 +35,14 @@ export function syntheticDuoBak(model = '4010DUO', build = model === '406DUO' ? 
   b[0x0e1a + build.length] = 0;
   return b;
 }
+
+/** A synthetic charger setup block on the DX8 sample, so that no real settings are in the tests. */
+export function syntheticSetupBak(): Uint8Array {
+  const b = syntheticBak();
+  b.fill(0, 0x200, 0x2b4);
+  const u16 = (at: number, v: number) => { b[at] = v & 0xff; b[at + 1] = v >> 8; };
+  u16(0x202, 800); u16(0x204, 400); u16(0x206, 100); u16(0x20a, 2);
+  for (let n = 0; n < 4; n++) [100, 650, 1600, 0, 145, 100, 1600, 0, 0].forEach((v, i) => u16(0x230 + n * 18 + i * 2, v));
+  [1100, 1100, 45, 45, 0].forEach((v, i) => u16(0x278 + i * 2, v));
+  return b;
+}
