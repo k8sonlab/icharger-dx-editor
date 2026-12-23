@@ -54,3 +54,10 @@ test('a setting that is out of range but not in use does not stop the memory', (
   assert.match(planConversion(source, target).find((c) => c.slot === 1)!.notes.join(), /not in use/);
   assert.doesNotThrow(() => convert(source, target, [1]));
 });
+
+test('a value over the limit is refused even when the template holds the same one', () => {
+  const source = duo(4000);
+  const b = syntheticBak();
+  b[RECORDS_OFFSET + 0x62] = 4000 & 0xff; b[RECORDS_OFFSET + 0x63] = 4000 >> 8; // the DX8 LiPo template
+  assert.match(planConversion(source, parseBak(b)).find((c) => c.slot === 1)!.problems.join(), /Charge current 40\.00 A/);
+});

@@ -54,7 +54,8 @@ function copyMemory(source: Bak, target: Bak, from: number): Candidate {
       continue;
     }
     const value = getField(source, from, def);
-    if (value === getField(target, to, def)) continue;
+    // A value the template already holds still has to be one the target takes. 0 (Auto, Off) may stay: the file has it.
+    if (value === getField(target, to, def) && (value === 0 || !valueProblem(own, value))) continue;
     const shown = formatValue(fieldFor(def, type, source.charger), value);
     // Whether the source charger uses it at all, with the memory's other settings.
     const used = !def.activeWhen || isActive(def, getChoice(source, from, FIELD_BY_KEY.get(def.activeWhen.key)!));

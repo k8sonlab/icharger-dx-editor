@@ -464,15 +464,19 @@ async function importJson(s: Session, file: File): Promise<void> {
 function convertDialog(s: Session): void {
   const dialog = byId('dialog') as HTMLDialogElement;
   const body = el('div', {});
+  let latest = 0; // a file that finishes reading after a later choice is dropped
   const input = el('input', { type: 'file', id: 'target', accept: '.bak,.BAK', onchange: async () => {
     const file = input.files?.[0];
+    const mine = ++latest;
+    body.replaceChildren();
     if (!file) return;
     try {
       if (file.size > 1_000_000) throw new Error('This file is too large to be a DX8 backup');
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (session !== s) return; // the file was closed meanwhile
+      if (session !== s || mine !== latest) return; // the file was closed, or another one chosen
       body.replaceChildren(chooseMemories(s, file.name, bytes));
     } catch (e) {
+      if (mine !== latest) return;
       body.replaceChildren(el('p', { class: 'hint bad', role: 'alert' }, `${(e as Error).message}. Nothing was changed.`));
     }
   } });
