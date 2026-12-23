@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Junsi iCharger Backup Editor</title>
-<meta name="description" content="Edit the battery memories in an iCharger DX8 backup file, in your browser.">
+<meta name="description" content="Edit the battery memories in an iCharger DX8, 406 Duo or 4010 Duo backup file, in your browser.">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="./style.css">
@@ -29,8 +29,10 @@
     </select>
   </div>
   <div id="beta-info" class="beta-info" popover>
-    <p><strong>Work in progress.</strong> Built on DX8 firmware 1.19.</p>
-    <p>Always confirm your changes on the charger before you connect a battery.</p>
+    <p><strong>No file from this editor has been confirmed on a charger yet.</strong></p>
+    <p>Worked out from backups of the DX8 (firmware 1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19).</p>
+    <p>The LiIo, LiFe, LiHV and LTO voltage settings are less certain than the rest.</p>
+    <p>Keep your original backup. After restoring, check every value on the charger before you connect a battery.</p>
     <p><a href="https://github.com/k8sonlab/icharger-dx-editor/issues" target="_blank" rel="noreferrer">Report back</a></p>
   </div>
 </header>
