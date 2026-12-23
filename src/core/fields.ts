@@ -5,7 +5,7 @@
 
 export type Confidence = 'high' | 'medium' | 'low';
 export type FieldKind = 'u32' | 'u16' | 'u8';
-export const TABS = ['Setup', 'Charge', 'Storage', 'Discharge', 'Cycle', 'Options'] as const;
+export const TABS = ['Setup', 'Power', 'Charge', 'Storage', 'Discharge', 'Cycle', 'Options'] as const;
 export type Tab = (typeof TABS)[number];
 
 export interface FieldOption {
@@ -36,7 +36,7 @@ export interface FieldDef {
   // Choosing it sets that field to 1 and stores `store` here, which is what the charger was seen to do.
   extraChoice?: { key: string; label: string; store: number };
   types?: readonly BatteryType[]; // battery types whose charger menus have this setting; all if not set
-  typeRules?: Partial<Record<BatteryType, Partial<Pick<FieldDef, 'label' | 'min' | 'max' | 'options'>>>>; // what differs by type
+  typeRules?: Partial<Record<BatteryType, Partial<Pick<FieldDef, 'label' | 'min' | 'max' | 'options' | 'tab'>>>>; // what differs by type
   confidence: Confidence;
   writable: boolean; // low-confidence fields are read-only until verified on the charger
   // Where each battery type keeps its own value. `offset` is the LiPo one. Use fieldFor() to get a type's field.
@@ -67,7 +67,10 @@ const BALANCED: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO',
 const WITH_STORAGE: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO'];
 const CONSTANT_VOLTAGE: readonly BatteryType[] = [...BALANCED, 'Pb']; // charged to a voltage, then down to an end current
 const NICKEL: readonly BatteryType[] = ['NiMH', 'NiCd'];
-const PROGRAMS: readonly BatteryType[] = BATTERY_TYPES.filter((t) => t !== 'Power'); // Power only has voltage and current
+const POWER: readonly BatteryType[] = ['Power'];
+// A supply memory has the same safety limits as a charge, on its own screen.
+const IN_POWER_TAB: FieldDef['typeRules'] = { Power: { tab: 'Power' } };
+const PROGRAMS: readonly BatteryType[] = BATTERY_TYPES.filter((t) => t !== 'Power'); // Power is an adjustable supply, with no battery programs
 
 /** Charger range and default of a voltage, in mV. */
 export interface VoltageRange { min: number; max: number; def: number; wholePack?: boolean }
@@ -140,6 +143,41 @@ export const FIELDS: readonly FieldDef[] = [
     types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Manual: Ignore (default) or 50-999900 mAh, so it needs 4 bytes.',
+  },
+  {
+    key: 'power_voltage_mV', tab: 'Power', label: 'Output voltage',
+    offset: 0xb9, kind: 'u16', scale: 1, decimals: 0, min: 2000, max: 36500, unit: 'mV', display: CELL_VOLTS,
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Manual: 2-36.5 V, default 5 V. One change on a DX8: 5 -> 36.2 V changed +0xB9.',
+  },
+  {
+    key: 'power_current_A', tab: 'Power', label: 'Output current',
+    offset: 0xbb, kind: 'u16', scale: 0.01, decimals: 2, min: 1, max: 30, unit: 'A',
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Manual: 1-30 A, default 15 A. One change on a DX8: 15 -> 2.4 A changed +0xBB (10 mA units).',
+  },
+  {
+    key: 'power_lock', tab: 'Power', label: 'Lock',
+    offset: 0xbd, kind: 'u8', bit: 0, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Bit 0. The settings cannot be changed while the program runs. One change on a DX8.',
+  },
+  {
+    key: 'power_auto_start', tab: 'Power', label: 'Auto start',
+    offset: 0xbd, kind: 'u8', bit: 1, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Bit 1. The program starts by itself when the charger is powered on again. Set on two DX8 memories.',
+  },
+  {
+    key: 'power_live_update', tab: 'Power', label: 'Live update',
+    offset: 0xbd, kind: 'u8', bit: 2, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: POWER,
+    confidence: 'high', writable: true,
+    notes: 'Bit 2. Changes take effect while the program runs. Set with auto start on one DX8 memory.',
   },
   {
     key: 'charge_current_A', tab: 'Charge', label: 'Charge current',
@@ -304,7 +342,7 @@ export const FIELDS: readonly FieldDef[] = [
   {
     key: 'charge_cut_temp_C', tab: 'Charge', section: 'Safety', label: 'Cut temperature',
     offset: 0x91, kind: 'u16', scale: 0.1, decimals: 1, min: 20, max: 80, unit: '°C',
-    types: PROGRAMS,
+    typeRules: IN_POWER_TAB,
     confidence: 'high', writable: true,
     notes: 'Manual: 20-80 C, default 45 C. Confirmed by a diff: 45 -> 60 C stored as 600 (tenths of a degree).',
   },
@@ -318,7 +356,7 @@ export const FIELDS: readonly FieldDef[] = [
   {
     key: 'charge_safety_timer_min', tab: 'Charge', section: 'Safety', label: 'Safety timer',
     offset: 0x8d, kind: 'u16', scale: 1, decimals: 0, min: 1, max: 9999, unit: 'min', zeroMeans: 'Off',
-    types: PROGRAMS,
+    typeRules: IN_POWER_TAB,
     confidence: 'high', writable: true,
     notes: 'Manual: 1-9999 min, default off. Confirmed by a diff: off -> 60 min changed +0x8D (earlier guess +0x93 was wrong).',
   },
@@ -453,28 +491,24 @@ export const FIELDS: readonly FieldDef[] = [
   {
     key: 'channel_mode', tab: 'Options', label: 'Channel mode',
     offset: 0x37, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: named(['Asynchronous', 'Synchronous']),
-    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'One change on a DX8: Asynchronous -> Synchronous changed +0x37 0 -> 1.',
   },
   {
     key: 'auto_save', tab: 'Options', label: 'Auto save before the program runs',
     offset: 0x2c, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
-    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'One change on a DX8: on -> off changed +0x2C 1 -> 0.',
   },
   {
     key: 'log_to_sd', tab: 'Options', label: 'Save log to SD card',
     offset: 0x38, kind: 'u8', bit: 0, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
-    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Bit 0. One change on a DX8: on -> off changed +0x38 1 -> 0.',
   },
   {
     key: 'log_after_done', tab: 'Options', label: 'Continue logging after completion',
     offset: 0x38, kind: 'u8', bit: 1, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
-    types: PROGRAMS,
     confidence: 'high', writable: true,
     notes: 'Bit 1. One change on a DX8: off -> on changed +0x38 1 -> 3.',
   },

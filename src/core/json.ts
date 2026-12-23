@@ -6,7 +6,7 @@
 // reading the older versions here.
 
 import { FIELDS, FIELD_BY_KEY, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
-import { batteryType, getDisplayName, getField, listRecords, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
+import { batteryType, getDisplayName, isSameName, getField, listRecords, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 import { isKnownCharger } from './review.ts';
 import { getSystem, type SystemField } from './system.ts';
 import type { Change } from './csv.ts';
@@ -66,7 +66,7 @@ export function applyJson(bak: Bak, text: string): Change[] {
     if (name !== undefined) {
       const have = getDisplayName(bak, slot).name;
       if (typeof name !== 'string') throw new Error(`Slot ${slot}: name must be text`);
-      if (name !== have) {
+      if (!isSameName(bak, slot, name)) {
         setName(bak, slot, name);
         changes.push({ slot, column: 'name', from: have, to: name });
       }

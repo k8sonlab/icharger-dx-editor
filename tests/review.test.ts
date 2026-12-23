@@ -199,14 +199,15 @@ test('each battery type has only the settings and limits of its charger menus', 
   const keys = (type: string) => FIELDS.filter((f) => appliesTo(f, type)).map((f) => f.key);
   for (const type of ['LiIo', 'LiFe', 'LiHV', 'LTO']) assert.deepEqual(keys(type), keys('LiPo'));
   const nickelOnly = ['ni_charge_mode', 'peak_sensitivity_mV', 'peak_delay_min', 'allow_0V', 'trickle', 'trickle_current_A', 'trickle_timeout_min'];
-  assert.deepEqual(keys('LiPo'), FIELDS.map((f) => f.key).filter((k) => !nickelOnly.includes(k)));
+  assert.deepEqual(keys('LiPo'), FIELDS.map((f) => f.key).filter((k) => !nickelOnly.includes(k) && !k.startsWith('power_')));
   assert.ok(nickelOnly.every((k) => keys('NiMH').includes(k) && keys('NiCd').includes(k) && !keys('Pb').includes(k)));
   assert.ok(keys('NiZn').includes('charge_mode') && !keys('NiZn').includes('storage_mV'));
   for (const type of ['NiMH', 'NiCd']) {
     for (const k of ['cells', 'charge_mode', 'not_balance', 'charge_end_pct', 'storage_mV']) assert.ok(!keys(type).includes(k), `${type} ${k}`);
   }
   assert.ok(keys('Pb').includes('restore_time_min') && !keys('Pb').includes('keep_charging_flag'));
-  assert.deepEqual(keys('Power'), ['battery_type', 'log_interval_s', 'run_counter']);
+  assert.deepEqual(keys('Power'), ['battery_type', 'power_voltage_mV', 'power_current_A', 'power_lock', 'power_auto_start', 'power_live_update',
+    'charge_cut_temp_C', 'charge_safety_timer_min', 'channel_mode', 'auto_save', 'log_to_sd', 'log_after_done', 'log_interval_s', 'run_counter']);
 
   const cells = FIELD_BY_KEY.get('cells')!;
   assert.equal(formatValue(fieldFor(cells, 'Pb'), 15), '30 V (15S)');

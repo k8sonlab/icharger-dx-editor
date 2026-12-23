@@ -56,3 +56,8 @@ offset,size,key,kind,scale,min,max,confidence,writable,notes
 0x9c,2,regen_current_limit_A,u16,0.01,0.05,30,high,true,"Manual: 0.05-30 A, default 1 A. Diff: 1 A (100) -> 30 A (3000), 10 mA units."
 0x9e,1,accelerated_storage_flag,u8,1,0,1,medium,true,"Diff: on -> off changed +0x9E 1 -> 0."
 0x9f,1,storage_compensation_V,u8,0.001,0,0.2,medium,true,"Manual: 0-0.2 V, default 0.01. Diff: 0.01 -> 0.05 changed +0x9F 10 -> 50 (mV)."
+0xb9,2,power_voltage_mV,u16,1,2000,36500,high,true,"Manual: 2-36.5 V, default 5 V. One change on a DX8: 5 -> 36.2 V changed +0xB9."
+0xbb,2,power_current_A,u16,0.01,1,30,high,true,"Manual: 1-30 A, default 15 A. One change on a DX8: 15 -> 2.4 A changed +0xBB (10 mA units)."
+0xbd,1,power_lock,u8,1,0,1,high,true,"Bit 0. The settings cannot be changed while the program runs. One change on a DX8."
+0xbd,1,power_auto_start,u8,1,0,1,high,true,"Bit 1. The program starts by itself when the charger is powered on again. Set on two DX8 memories."
+0xbd,1,power_live_update,u8,1,0,1,high,true,"Bit 2. Changes take effect while the program runs. Set with auto start on one DX8 memory."
