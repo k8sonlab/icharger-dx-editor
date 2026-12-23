@@ -25,6 +25,7 @@ test('Duo battery type numbers are read in the Duo order', () => {
   }
   bytes[RECORDS_OFFSET + 0x3d] = 8;
   assert.match(layoutProblems(parseBak(bytes)).join(' '), /unknown battery type/);
+  assert.match(formatValue(type, getField(parseBak(bytes), 0, type)), /^Unknown/);
 });
 
 test('a Duo backup can be edited, and only its own export goes back in', () => {
