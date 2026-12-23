@@ -1,5 +1,9 @@
 # Junsi iCharger DX Series Editor
 
+> **Work in progress, experimental.** Built on DX8 firmware 1.19. Always confirm your changes on the
+> charger before you connect a battery, and
+> [report back](https://github.com/varet80/icharger-configuration-modifier/issues) what worked and what did not.
+
 Unofficial web editor and command line tool for the battery memories in an iCharger DX8 `.bak`
 backup. Not affiliated with Junsi. The file format was reverse-engineered from one charger, so keep
 your original backups and treat this as experimental.

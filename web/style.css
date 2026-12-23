@@ -43,6 +43,8 @@ button:disabled { opacity: .5; cursor: default; }
 main { flex: 1; min-height: 0; }
 footer { padding: .8rem 1.25rem; color: var(--soft); font-size: .85rem; }
 footer a { color: var(--accent); }
+.wip { padding: .5rem 1.25rem; background: var(--changed-bg); color: var(--changed); font-size: .9rem; }
+.wip a { color: inherit; font-weight: 600; }
 
 .start { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem; display: grid; gap: 1rem; }
 .start h1 { font-size: 1.9rem; }

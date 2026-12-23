@@ -1,5 +1,7 @@
 # DX8 .bak format (reverse-engineered)
 
+All findings come from one DX8 on firmware 1.19. Other firmware versions have not been checked.
+
 Status: partial. Derived from one 23,040-byte backup (checked against the owner's DX8_SAVE1.bak on 2026-11-08: 14 records, byte-identical CSV round trip). Little-endian. Erased flash reads 0xFF.
 Verify against your charger firmware (manual mentions v1.17); the layout may change between versions.
 
