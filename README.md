@@ -14,6 +14,8 @@ your original backups and treat this as experimental.
 screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.
 
 ## Web editor
+Online at <https://dx-editor.k8sonlab.eu> once published (not live yet).
+
 Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, review every
 change, and download a new file. Everything runs in the browser: the file is never uploaded, and the
 page's security policy blocks it from sending data. Files with an unknown header open view-only.
