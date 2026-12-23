@@ -39,8 +39,9 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - +0x02 name, null-terminated, at most 29 chars ending by +0x1E; +0x1F is always 0. In user records byte +0x02 is often 0x00 (the leading letter is lost), so the text starts at +0x03.
 - +0x28 u32 capacity in mAh (manual allows up to 999,900, so 4 bytes).
 - +0x35 u8, the memory screen's Show switches, 1 = shown: bit 0 Charge, bit 1 Storage, bit 2 Discharge, bit 3 Cycle, bit 4 Balance Only [high, five diffs on a DX8]. Not checked on the Duos.
+- +0x2C u8 auto save before the program runs (1 on). +0x37 u8 channel mode (0 asynchronous, 1 synchronous). +0x38 bit 0 save log to SD, bit 1 continue logging after completion [high, one change each on a DX8]. Not checked on the Duos.
 - +0x39 u16 log interval in 0.1 s [medium, one diff].
-- +0x3B u16 run counter, 0-999 [medium, one diff: 0 -> 12 gave 0x0C]. Earlier guesses (cell count, nibbles, regen mode) were wrong.
+- +0x3B u16 run counter, 0-999 [high, diffs: 0 -> 12 gave 0x0C, 0 -> 111 gave 0x6F]. Earlier guesses (cell count, nibbles, regen mode) were wrong.
 - +0x3D u8 battery type, 0 LiPo, 1 LiIo, 2 LiFe, 3 LiHV, 4 LTO, 5 NiMH, 6 NiCd, 7 NiZn, 8 Pb, 9 Power [high].
 - +0x3E u8 cell count, 0 = auto [high: 3S -> 3, 8S -> 8, Auto -> 0, manual 1-8S].
 - +0x47 u8 charge mode: 0 Slow, 1 Normal, 2 Fast, 3 User [high, diffs]. Not Balance leaves it at 3 and sets +0x41 = 1.

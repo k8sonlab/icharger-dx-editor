@@ -35,6 +35,8 @@ function cells(most: number): { max: number; options: FieldOption[] } {
 const DUO_FIELDS: ChargerFields = {
   // Where the Duos keep "Show" and the two discharge switches has not been checked.
   extra_discharge: { absent: true }, discharge_balance: { absent: true },
+  // Nor the memory options found on the DX8.
+  channel_mode: { absent: true }, auto_save: { absent: true }, log_to_sd: { absent: true }, log_after_done: { absent: true },
   show_charge: { absent: true }, show_storage: { absent: true }, show_discharge: { absent: true },
   show_cycle: { absent: true }, show_balance: { absent: true },
   charge_current_A: { max: 40 },
