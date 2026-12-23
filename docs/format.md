@@ -10,6 +10,17 @@ leaves them alone. After a deletion the old record can stay in the file, and its
 Status: partial. Derived from one 23,040-byte backup (checked against the owner's DX8_SAVE1.bak on 2026-11-08: 14 records, byte-identical CSV round trip). Little-endian. Erased flash reads 0xFF.
 Verify against your charger firmware (manual mentions v1.17); the layout may change between versions.
 
+## DX12
+From one backup (firmware 1.19, 2026-12-23). Size, order table, record layout and type numbers are the DX8's: all ten built-in memories are byte for byte the DX8 defaults.
+
+- Header: the first two bytes are 0E 76 (DX8: E6 75); 55 04 E8 03 follow as on the DX8. This is how the model is told apart.
+- Global block at 0x200: the DX8 positions hold the DX12 manual's limits (1200 W charge and 50 W discharge per channel; input 11.0 V, 65.0 A, 1700 W), so the setup is read the same way.
+- Limits (DX12 manual V1.0.3): lithium and NiZn 12S, Pb 20S, LiHV charge 4.45 V, NiMH and NiCd discharge and Power output 50 V, log interval from 0.2 s. Currents stay at 30 A; the manual's 50 A is for synchronous mode only.
+- Not checked: restoring a written file on a DX12, and USB.
+
+## DX6 (assumed, no file seen)
+Assumed to be the DX8 and DX12 layout. Header worked out as D2 75 55 04 E8 03: the first two bytes, read low byte first, are 30182 on the DX8 and 30222 on the DX12, ten per cell, giving 30162 for 6S. A file with any other header opens view only. Limits from the DX6 manual V1.0.2 (6S, Pb 12S, 32 A, 900 W charge and 40 W discharge per channel, input 9-33 V, Power output 28 V). One DX6 backup would settle the header and layout.
+
 ## 406 Duo and 4010 Duo
 From one backup of each (2026-12-23). Size, order table, record layout, name handling and field offsets match the DX8 as far as checked: built-in memories hold the same defaults, and cell counts, capacities and currents agree with the memory names.
 

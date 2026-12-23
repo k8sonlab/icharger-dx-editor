@@ -1,8 +1,8 @@
 // One profile per charger, as data: supporting another model, or a firmware that differs, should be a new
 // entry here and not new code. Browser-safe, no Node-only APIs.
 
-import { DX8_SYSTEM, type SystemField } from './system.ts';
-import { BATTERY_TYPES, type BatteryType, type ChargerFields, type FieldOption } from './fields.ts';
+import { DX12_SYSTEM, DX6_SYSTEM, DX8_SYSTEM, type SystemField } from './system.ts';
+import { BATTERY_TYPES, FIELD_BY_KEY, type BatteryType, type ChargerFields, type FieldOption } from './fields.ts';
 
 export interface Charger {
   id: string; // as written in exports
@@ -36,6 +36,48 @@ function cells(most: number): { max: number; options: FieldOption[] } {
   return { max: most, options: Array.from({ length: most + 1 }, (_, n) => ({ value: n, label: n ? `${n}S` : 'Auto' })) };
 }
 
+// The DX12 writes its backups as the DX8 does: in one backup (firmware 1.19) the built-in memories are byte for
+// byte the DX8's defaults. Limits from the DX12 manual V1.0.3 where they differ from the DX8 table. Currents
+// stay at 30 A: the manual's 50 A is for synchronous mode only, which a limit per setting cannot say.
+const DX12_PB_CELLS: FieldOption[] = [
+  FIELD_BY_KEY.get('cells')!.typeRules!.Pb!.options![0]!,
+  ...Array.from({ length: 20 }, (_, n) => ({ value: n + 1, label: `${2 * (n + 1)} V (${n + 1}S)`, alias: `${n + 1}S` })),
+];
+export const DX12: Charger = {
+  ...DX8,
+  id: 'DX12', name: 'DX12',
+  match: { header: [0x0e, 0x76, 0x55, 0x04, 0xe8, 0x03] },
+  system: DX12_SYSTEM,
+  fields: {
+    cells: { ...cells(12), types: { Pb: { min: 0, max: 20, options: DX12_PB_CELLS } } },
+    full_charge_mV: { types: { LiHV: { max: 4450 } } },
+    discharge_cutoff_mV: { types: { NiMH: { max: 50000 }, NiCd: { max: 50000 } } },
+    power_voltage_mV: { max: 50000 },
+    log_interval_s: { min: 0.2 },
+  },
+};
+
+// No DX6 backup has been seen. The owner asked for the layout to be assumed from the DX8 and DX12, and the header
+// is worked out from theirs: the first two bytes read 30182 on the DX8 and 30222 on the DX12, ten for each cell
+// (the Duos step the same way), which makes the DX6 30162. A wrong guess leaves a DX6 file view only. Limits from
+// the DX6 manual V1.0.2; where it says both 12S and 15S for Pb, the lower.
+export const DX6: Charger = {
+  ...DX8,
+  id: 'DX6', name: 'DX6',
+  match: { header: [0xd2, 0x75, 0x55, 0x04, 0xe8, 0x03] },
+  untried: true,
+  system: DX6_SYSTEM,
+  fields: {
+    cells: { ...cells(6), types: { Pb: { min: 0, max: 12, options: DX12_PB_CELLS.slice(0, 13) } } },
+    charge_current_A: { max: 32 },
+    discharge_current_A: { max: 32 },
+    regen_current_limit_A: { max: 32 },
+    regen_voltage_limit_V: { max: 28 },
+    power_voltage_mV: { max: 28000 },
+    power_current_A: { max: 32 },
+  },
+};
+
 // Limits from the makers' manuals: 406DUO V1.2.0 and 4010DUO V2.5. Where a manual has less than a backup of the
 // same model (LiHV, more cycle modes), the firmware is newer than the manual and the DX8 table stands.
 const DUO_FIELDS: ChargerFields = {
@@ -67,6 +109,8 @@ const DUO = {
 
 export const CHARGERS: readonly Charger[] = [
   DX8,
+  DX12,
+  DX6,
   {
     id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, ...DUO,
     // One entry per accepted firmware, as written at 0x0E1A in its backups: 2.18, then 2.19.
@@ -93,12 +137,15 @@ function textAt(bytes: Uint8Array, at: number, length: number): string {
   return s;
 }
 
-/** The profile naming the model (and firmware) in the file; everything else is read with the DX8 layout. */
+/**
+ * The profile naming the model (and firmware) in the file, or else the one whose header it carries. Anything
+ * else is read with the DX8 layout.
+ */
 export function detectCharger(bytes: Uint8Array): Charger {
   const model = textAt(bytes, 0x0e0a, 16); // the Duo models write their name here
   const build = textAt(bytes, 0x0e1a, 24); // and here what looks like the firmware's build date
   const found = CHARGERS.find((c) => c.match.model === model && (!c.match.build || c.match.build === build));
-  if (!found) return DX8;
+  if (!found) return CHARGERS.find((c) => headerMatches(c, bytes)) ?? DX8;
   return found.builds && !found.builds.includes(build) ? { ...found, viewOnly: true } : found;
 }
 

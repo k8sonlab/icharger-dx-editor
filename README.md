@@ -1,8 +1,8 @@
 # Junsi iCharger Backup Editor
 
 > **Experimental.** On one DX8 (firmware 1.19), a file made by this tool has been loaded and checked:
-> new memories with their cell voltages, capacity and currents. Nothing has been confirmed on a Duo. The
-> tool is worked out from backups of the DX8 (1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19). Keep your
+> new memories with their cell voltages, capacity and currents. Nothing has been confirmed on a DX12 or a Duo. The
+> tool is worked out from backups of the DX8 (1.19), DX12 (1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19). Keep your
 > original backup, check every value on the charger before you connect a battery, and
 > [report back](https://github.com/k8sonlab/icharger-dx-editor/issues) what worked and what did not.
 
@@ -10,14 +10,14 @@ Unofficial web editor and command line tool for the battery memories in an iChar
 backup. Not affiliated with Junsi. The file formats were reverse-engineered from a few backups, so keep
 your original backups and treat this as experimental.
 
-**Supported:** DX8.
+**Supported:** DX8 and DX12.
 
-**Experimental:** 406 Duo and 4010 Duo. They can be edited, but no edited Duo file has been restored on a charger yet. Memories can also be copied between the DX8 and either Duo, in any direction ("Convert to" in the editor, or `node src/cli.ts convert from.bak into.bak out.bak`).
+**Experimental:** DX6, 406 Duo and 4010 Duo. They can be edited, but no edited DX6 or Duo file has been restored on a charger yet. No DX6 backup has been seen at all: its file is assumed to be laid out like the DX8's. Memories can also be copied between all of these chargers, in any direction ("Convert to" in the editor, or `node src/cli.ts convert from.bak into.bak out.bak`).
 
-**Planned:** DX6, DX12, S6, S8, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
+**Planned:** S6, S8, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
 
 **After restoring an edited file, check battery type, cells, voltages and currents on the charger's
-screen before connecting a battery.** Only part of a DX8 file made by this tool has been checked this way, and nothing on a Duo.
+screen before connecting a battery.** Only part of a DX8 file made by this tool has been checked this way, and nothing on a DX12 or a Duo.
 
 ## Web editor
 Online at <https://icharger-editor.k8sonlab.eu> once published (not live yet).

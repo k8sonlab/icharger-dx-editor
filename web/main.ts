@@ -100,7 +100,7 @@ async function openFile(file: File): Promise<void> {
     if (session.readOnly) {
       notice(bak.charger.viewOnly
         ? `View only: this ${bak.charger.name} backup is from a firmware this tool has not seen, so editing is switched off.`
-        : 'View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
+        : 'View only: this file has a header this tool does not know. It may come from another model or firmware, so editing is switched off.');
     }
   } catch (e) {
     if (request !== openRequest) return;
@@ -260,9 +260,9 @@ function openDefaults(): void {
 }
 
 // ---------- start screen ----------
-const SUPPORTED = ['DX8'];
-const EXPERIMENTAL = ['406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
-const PLANNED = ['DX6', 'DX12', 'S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
+const SUPPORTED = ['DX8', 'DX12'];
+const EXPERIMENTAL = ['DX6', '406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
+const PLANNED = ['S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
 
 function chargerList(): HTMLElement {
   const group = (label: string, names: string[], ready?: boolean) =>
@@ -638,7 +638,7 @@ function editor(s: Session): HTMLElement {
   const tabFields = shown.filter((f) => tabOf(f) === s.tab);
   const sections = [...new Set(tabFields.map((f) => f.section ?? ''))];
   // Their charger menus have settings whose place in the file is still unknown.
-  const unmapped = type === 'Pb' || (s.bak.charger.id !== 'DX8' && ['NiMH', 'NiCd'].includes(type));
+  const unmapped = type === 'Pb' || (s.bak.charger.match.model !== undefined && ['NiMH', 'NiCd'].includes(type));
   const warn = cautions(s.bak, slot);
   const dirty = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
   const selectTab = (t: Tab) => { s.tab = t; render(); byId(`tab-${t}`).focus(); };
@@ -1140,7 +1140,7 @@ function render(): void {
   byId('filename').textContent = s ? s.fileName : '';
   const device = byId('device');
   device.hidden = !s;
-  if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
+  if (s) {
     const known = isKnownCharger(s.bak);
     const named = s.bak.charger.match.model !== undefined; // the file says which model it is
     device.textContent = s.usb ? modelOf(s.usb) : known || named ? s.bak.charger.name : 'Unrecognized charger';
@@ -1148,10 +1148,8 @@ function render(): void {
     device.title = s.usb ? 'Named by the charger over USB' : named ? 'Named in the file' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
     // Memories of a recognised file can be copied into a backup of any other charger that has a profile.
     const into = known || named ? CHARGERS.filter((c) => c.id !== s.bak.charger.id) : [];
-    const later = ['DX6', 'DX12'];
     byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'),
-      ...into.map((c) => el('option', { value: c.id }, c.name)),
-      el('optgroup', { label: 'Not available yet' }, ...later.map((m) => el('option', { value: m, disabled: true }, m))));
+      ...into.map((c) => el('option', { value: c.id }, c.name)));
   }
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';

@@ -25,6 +25,13 @@ export function syntheticBak(): Uint8Array {
   return b;
 }
 
+/** The same memories as a DX12 writes them: only the header's first bytes differ. */
+export function syntheticDx12Bak(): Uint8Array {
+  const b = syntheticBak();
+  b.set([0x0e, 0x76], 0);
+  return b;
+}
+
 /** The same memories as a Duo writes them: its name in the file, another header and its own type numbers. */
 export function syntheticDuoBak(model = '4010DUO', build = model === '406DUO' ? 'Dec 12 2016 11:51:14' : 'Jul  9 2020 16:14:34'): Uint8Array {
   const b = syntheticBak();
