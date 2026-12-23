@@ -14,7 +14,7 @@ your original backups and treat this as experimental.
 screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.
 
 ## Web editor
-Online at <https://dx-editor.k8sonlab.eu> once published (not live yet).
+Online at <https://icharger-editor.k8sonlab.eu> once published (not live yet).
 
 Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, add new ones from
 a built-in template or an existing memory, review every
@@ -29,20 +29,23 @@ npm run dev      # local development
 npm run build    # static site in dist/, can be served from any web host
 ```
 
-### GitHub Pages
-In Settings > Pages set the source to "GitHub Actions", then run the workflow "Publish to GitHub Pages".
-To publish from a branch other than `main`, first allow it in Settings > Environments > github-pages.
-
 ## Releases
-```
-git tag v0.1.0 && git push origin v0.1.0
-```
-The release workflow runs all checks, then creates a GitHub release with the static site as a zip.
-Tags with a suffix, such as `v0.2.0-rc.1`, become pre-releases.
+Open Actions > Release > "Run workflow", keep the branch on `main` and pick the kind of release:
 
-To release a test branch, open Actions > Release > "Run workflow" and pick the branch. That publishes
-a pre-release such as `v0.1.0-test-1a2b3c4` (the short commit). GitHub shows the button only once the
-workflow is on `main`.
+| Kind  | Example        |
+|-------|----------------|
+| fix   | 0.1.0 -> 0.1.1 |
+| minor | 0.1.1 -> 0.2.0 |
+
+The workflow runs all checks, tags that commit of `main`, creates a GitHub release with the static
+site as a zip, and publishes the same build to GitHub Pages. The first release takes the version in
+`package.json`; after that the version follows the latest release tag, so no file needs editing.
+Pushing a tag by hand releases nothing.
+
+Picking another branch makes a test release such as `0.1.1-test-1a2b3c4` (the short commit), marked
+as a pre-release. It does not change the published page.
+
+GitHub Pages needs one setting first: in Settings > Pages set the source to "GitHub Actions".
 
 ## Command line
 Needs Node.js >= 22.18 and no installed packages.

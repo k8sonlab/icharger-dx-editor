@@ -1,15 +1,27 @@
-# Push a tag such as v0.2.0 to release. Publishes a GitHub release with the web page as a zip.
-# Or run it by hand (Actions tab, "Run workflow") on any branch except main for a test release: the
-# version is <version in package.json>-test-<short commit>, marked as a pre-release.
+# Releases are made from the Actions tab: "Release" > "Run workflow".
+#
+# On main, pick "fix" (0.1.0 -> 0.1.1) or "minor" (0.1.1 -> 0.2.0). The workflow runs all checks, tags
+# that commit of main, publishes a GitHub release with the web page as a zip, and puts the same build on
+# GitHub Pages. The first release takes the version in package.json; after that the tags count.
+#
+# On any other branch it makes a test release: <next version>-test-<short commit>, marked as a
+# pre-release, and the public page stays as it is.
 name: Release
 
 on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Kind of release
+        type: choice
+        options: [fix, minor]
+        default: fix
 
 permissions:
   contents: read
+
+concurrency:
+  group: release # one at a time, so two runs cannot pick the same version
 
 jobs:
   checks:
@@ -19,21 +31,37 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     permissions:
-      contents: write # create the release
+      contents: write # create the tag and the release
     steps:
       - uses: actions/checkout@v7
-      - id: v
+        with:
+          fetch-depth: 0 # all tags
+      - name: Work out the version
+        id: v
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            if [ "$GITHUB_REF" = refs/heads/main ]; then
-              echo "::error::To release main, push a tag such as v0.1.0."
+          last=$(git tag -l 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
+          if [ -z "$last" ]; then
+            version=$(jq -r .version package.json)
+          else
+            IFS=. read -r major minor fix <<< "${last#v}"
+            case "$BUMP" in
+              fix) version="$major.$minor.$((fix + 1))" ;;
+              minor) version="$major.$((minor + 1)).0" ;;
+              *) echo "::error::Unknown kind of release: $BUMP"; exit 1 ;;
+            esac
+          fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$GITHUB_SHA" ]; then
+              echo "::error::This commit of main is already released as $last."
               exit 1
             fi
-            version="$(jq -r .version package.json)-test-${GITHUB_SHA::7}"
           else
-            version="${GITHUB_REF_NAME#v}"
+            version="$version-test-${GITHUB_SHA::7}"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -44,20 +72,34 @@ jobs:
         run: |
           npm ci
           npm run build
-          mkdir out
           cp LICENSE dist/
+          mkdir out
           (cd dist && zip -qr "../out/icharger-dx-editor-web-$APP_VERSION.zip" .)
-
-      - name: Create the GitHub release
+      - name: Keep the build for GitHub Pages
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+      - name: Create the tag and the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.v.outputs.version }}
         run: |
-          args=(--generate-notes)
+          args=(--generate-notes --target "$GITHUB_SHA")
           case "$TAG" in *-*) args+=(--prerelease) ;; esac
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            args+=(--target "$GITHUB_SHA") # creates the tag
-          else
-            args+=(--verify-tag)
-          fi
           gh release create "$TAG" out/* "${args[@]}"
+
+  # First set Settings > Pages > Source to "GitHub Actions".
+  pages:
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
