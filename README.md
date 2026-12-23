@@ -22,6 +22,9 @@ screen before connecting a battery.** Only part of a DX8 file made by this tool 
 ## Web editor
 Online at <https://icharger-editor.k8sonlab.eu> once published (not live yet).
 
+No backup at hand? "Try it with DX8 defaults" opens a blank DX8 (the built-in memories and default settings) to look
+around in. It cannot be saved as a `.bak`.
+
 Open a `.bak`, edit memories in forms that follow the charger's menus, drag them into another order, add new ones from
 a built-in template or an existing memory, change the DX8's charger setup (temperature, fans, output
 power, input limits, anti-spark, USB PD, language and beep tones), review every
