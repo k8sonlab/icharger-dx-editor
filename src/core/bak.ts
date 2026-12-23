@@ -1,7 +1,7 @@
 // Core parser/editor for DX8 .bak files. No Node-only APIs here (no fs),
 // so this module can be reused unchanged in a browser GUI.
 
-import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, EXTRA_CHOICE, appliesTo, fieldFor, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef, formatValue } from './fields.ts';
+import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, EXTRA_CHOICE, VOLTAGES, appliesTo, fieldFor, FIELDS, FIELD_BY_KEY, valueProblem, type BatteryType, type FieldDef, formatValue } from './fields.ts';
 import { detectCharger, type Charger } from './chargers.ts';
 import { systemProblem, systemSize } from './system.ts';
 export { EXTRA_CHOICE };
@@ -179,6 +179,66 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   let raw = Math.round(value / def.scale);
   if (def.bit !== undefined) raw = value ? bak.bytes[at]! | (1 << def.bit) : bak.bytes[at]! & ~(1 << def.bit);
   writeRaw(bak.bytes, at, def.kind, raw);
+}
+
+// Lithium types count cells alike, so a count carries over between them. The others count differently.
+const LITHIUM: readonly string[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO'];
+
+/** Why the battery type of this memory cannot be changed, or null if it can. */
+export function retypeProblem(bak: Bak, slot: number): string | null {
+  const types: readonly string[] = bak.charger.retype ?? [];
+  if (!types.length) return `Changing the battery type is not supported for ${bak.charger.name} files`;
+  if ((bak.bytes[recordOffset(slot)]! | (bak.bytes[recordOffset(slot) + 1]! << 8)) !== USER_MARKER) return 'Built-in memories keep their battery type';
+  const type = batteryType(bak, slot);
+  return types.includes(type) ? null : `${type} memories cannot be changed to another type yet`;
+}
+
+/**
+ * Changes a memory to another battery type. Settings both types have are kept, and the voltages become the new
+ * type's defaults from the manual. A cell count carries over between lithium types and is otherwise set to Auto.
+ *
+ * `file` is the backup as opened (by default, `bak` as it is now). Voltages, and settings the new type does not
+ * have, return to what it holds, so that no edit made under another type stays behind unseen. Changing back
+ * to the type the file has also brings back its voltages, cell count and cycle mode.
+ */
+export function changeType(bak: Bak, slot: number, type: BatteryType, file: Bak = parseBak(bak.bytes)): void {
+  assertEditable(bak);
+  assertSlot(bak, slot);
+  const problem = retypeProblem(bak, slot);
+  if (problem) throw new Error(problem);
+  if (!bak.charger.retype!.includes(type)) throw new Error(`A memory cannot be changed to ${type}`);
+  const from = batteryType(bak, slot);
+  if (type === from) return;
+  const at = recordOffset(slot);
+  const back = (offset: number, length: number) => bak.bytes.set(file.bytes.subarray(at + offset, at + offset + length), at + offset);
+  const size = (def: FieldDef) => (def.kind === 'u32' ? 4 : def.kind === 'u16' ? 2 : 1);
+  const toFile = batteryType(file, slot) === type;
+
+  bak.bytes[at + BATTERY_TYPE_OFFSET] = bak.charger.types.indexOf(type);
+  for (const def of FIELDS) {
+    if (def.offsets) {
+      for (const offset of Object.values(def.offsets)) back(offset, size(def));
+    } else if (!appliesTo(def, type, bak.charger)) {
+      if (def.bit === undefined) back(def.offset, size(def));
+      else {
+        const mask = 1 << def.bit;
+        bak.bytes[at + def.offset] = (bak.bytes[at + def.offset]! & ~mask) | (file.bytes[at + def.offset]! & mask);
+      }
+    }
+  }
+  const cells = FIELD_BY_KEY.get('cells')!;
+  const cycle = FIELD_BY_KEY.get('cycle_mode')!;
+  if (toFile) {
+    back(cells.offset, 1);
+    back(cycle.offset, 1);
+    return;
+  }
+  for (const def of FIELDS) {
+    if (!def.voltage || !appliesTo(def, type, bak.charger)) continue;
+    setField(bak, slot, def.key, VOLTAGES[def.voltage][type]!.def);
+  }
+  if (appliesTo(cells, type, bak.charger) && !(LITHIUM.includes(from) && LITHIUM.includes(type))) bak.bytes[at + cells.offset] = 0;
+  if (appliesTo(cycle, type, bak.charger) && getField(bak, slot, cycle) > fieldFor(cycle, type, bak.charger).max) bak.bytes[at + cycle.offset] = 0;
 }
 
 /** Changes one charger-wide setting. Only chargers whose profile lists it have it. */

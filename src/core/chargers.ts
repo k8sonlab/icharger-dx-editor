@@ -12,6 +12,7 @@ export interface Charger {
   builds?: readonly string[]; // firmware builds this profile may write to; any other opens view only
   types: readonly BatteryType[]; // battery type byte -> type
   viewOnly: boolean; // recognised, but nothing is written
+  retype?: readonly BatteryType[]; // types a memory can be changed between; absent where that is not supported
   untried?: boolean; // editable, but no edited file has been restored on this charger yet: say so
   system?: readonly SystemField[]; // charger-wide settings; absent where their place is not known
   fields: ChargerFields; // limits and choices that differ from the table in fields.ts
@@ -25,6 +26,8 @@ export const DX8: Charger = {
   types: BATTERY_TYPES,
   viewOnly: false,
   system: DX8_SYSTEM,
+  // Not Power: its memories hold settings this tool does not know.
+  retype: BATTERY_TYPES.filter((t) => t !== 'Power'),
   fields: {}, // fields.ts is written from the DX8 manual
 };
 

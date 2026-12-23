@@ -23,7 +23,8 @@ screen before connecting a battery.** Only part of a DX8 file made by this tool 
 Online at <https://icharger-editor.k8sonlab.eu> once published (not live yet).
 
 Open a `.bak`, edit memories in forms that follow the charger's menus, drag them into another order, add new ones from
-a built-in template or an existing memory, change the DX8's charger setup (temperature, fans, output
+a built-in template or an existing memory, change a DX8 memory's battery type (other settings are kept, cell
+voltages become the new type's defaults; not to or from Power), change the DX8's charger setup (temperature, fans, output
 power, input limits, anti-spark, USB PD, language and beep tones), review every
 change, and download a new file. "Export JSON" saves all memories and the
 DX8 charger setup with the charger model, editor version and a format version (raw record bytes optional), and "Import JSON"

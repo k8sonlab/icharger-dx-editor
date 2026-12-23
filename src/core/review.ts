@@ -3,7 +3,7 @@
 
 import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
-  batteryType, diffBytes, formatChoice, getDisplayName, getField, recordOffset, type Bak,
+  batteryType, diffBytes, formatChoice, getDisplayName, getField, recordOffset, retypeProblem, type Bak,
 } from './bak.ts';
 import { headerMatches } from './chargers.ts';
 import { formatSystem, getSystem, systemSize } from './system.ts';
@@ -82,14 +82,21 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
     const memory = getDisplayName(after, slot).name;
     const oldName = getDisplayName(was, slot).name;
     if (oldName !== memory) out.push({ slot, memory, label: 'Name', from: oldName, to: memory });
+    const oldType = batteryType(was, slot);
+    const type = batteryType(after, slot);
     const differs = (f: FieldDef) => getField(was, slot, f) !== getField(after, slot, f);
     for (const f of FIELDS) {
       if (MERGED.has(f.key)) continue; // listed with the field whose list it belongs to
       const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
-      if (!differs(f) && !(merged && differs(merged))) continue;
-      const own = fieldFor(f, batteryType(after, slot), after.charger).label; // some types name a setting their own way
+      const retyped = oldType !== type && f.key !== 'battery_type';
+      // After a change of type, compare what the two types show: each may keep a setting in a place of its own.
+      if (retyped && !appliesTo(f, type, after.charger)) continue;
+      const had = !retyped || appliesTo(f, oldType, after.charger);
+      if (retyped) { if (had && formatChoice(was, slot, f) === formatChoice(after, slot, f)) continue; }
+      else if (!differs(f) && !(merged && differs(merged))) continue;
+      const own = fieldFor(f, type, after.charger).label; // some types name a setting their own way
       const label = f.section ? `${f.tab}, ${f.section}: ${own}` : `${f.tab}: ${own}`;
-      let from = formatChoice(was, slot, f);
+      let from = had ? formatChoice(was, slot, f) : `Not on ${oldType}`;
       let to = formatChoice(after, slot, f);
       if (from === to) { // only the value stored behind the extra choice changed, which an import can do
         from += ` (stored as ${formatValue(f, getField(was, slot, f))})`;
@@ -137,6 +144,13 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     for (let s = 1; s < before.recordCount && best.length; s++) { const o = odd(s); if (o.length < best.length) best = o; }
     if ((after.bytes[at]! | (after.bytes[at + 1]! << 8)) !== USER_MARKER) out.push(at);
     out.push(...best);
+  }
+  // Only a user memory changes type, and only between types the charger profile allows.
+  const retype: readonly string[] = after.charger.retype ?? [];
+  for (let slot = 0; slot < before.recordCount; slot++) {
+    const from = batteryType(before, slot);
+    const to = batteryType(after, slot);
+    if (from !== to && (retypeProblem(before, slot) || !retype.includes(to))) out.push(recordOffset(slot) + BATTERY_TYPE_OFFSET);
   }
   for (const { offset, a, b } of diffBytes(before.bytes, after.bytes)) {
     if (system.has(offset)) continue;
