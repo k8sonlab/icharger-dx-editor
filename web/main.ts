@@ -9,6 +9,7 @@ import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMe
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { convert, planConversion } from '../src/core/convert.ts';
 import { reordering, startReorder } from './reorder.ts';
+import { setUpTheme } from './theme.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -96,6 +97,15 @@ const hasDraft = () => {
 const hasUnsaved = () => session !== null && (hasDraft() || session.invalid.size > 0 || !sameBytes(session.bak.bytes, session.saved));
 
 // ---------- start screen ----------
+const SUPPORTED = ['DX8'];
+const PLANNED = ['DX6', 'DX12', 'S6', 'S8', '406 Duo', '4010 Duo', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
+
+function chargerList(): HTMLElement {
+  const group = (label: string, names: string[], ready?: boolean) =>
+    [el('dt', {}, label), el('dd', {}, el('ul', { class: ready ? 'ready' : undefined }, ...names.map((n) => el('li', {}, n))))];
+  return el('dl', { class: 'chargers', 'aria-label': 'Chargers' }, ...group('Supported', SUPPORTED, true), ...group('Planned', PLANNED));
+}
+
 function startScreen(): HTMLElement {
   const input = el('input', { type: 'file', id: 'file', accept: '.bak,.BAK', class: 'visually-hidden', onchange: () => {
     const f = input.files?.[0];
@@ -104,10 +114,7 @@ function startScreen(): HTMLElement {
   return el('section', { class: 'start' },
     el('h1', {}, 'Edit your battery memories'),
     el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
-    el('ul', { class: 'chargers', 'aria-label': 'Chargers' },
-      el('li', { class: 'ready' }, el('strong', {}, 'DX8'), ' supported'),
-      el('li', {}, el('strong', {}, 'DX6'), ' planned'),
-      el('li', {}, el('strong', {}, 'DX12'), ' planned')),
+    chargerList(),
     el('div', { class: 'drop' },
       input,
       el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
@@ -622,6 +629,7 @@ function updateReviewButton(s: Session): void {
 }
 
 
+setUpTheme(byId('theme') as HTMLSelectElement);
 byId('close').addEventListener('click', closeFile);
 byId('convert').addEventListener('change', (e) => {
   const select = e.target as HTMLSelectElement;
