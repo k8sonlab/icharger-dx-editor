@@ -34,7 +34,8 @@ export interface Bak {
   charger: Charger;
 }
 
-export function parseBak(input: Uint8Array): Bak {
+/** `charger` is for bytes that did not come from a file, so that the header cannot tell the model. */
+export function parseBak(input: Uint8Array, charger?: Charger): Bak {
   const bytes = Uint8Array.from(input);
   const warnings: string[] = [];
   if (bytes.length !== FILE_SIZE) {
@@ -48,7 +49,7 @@ export function parseBak(input: Uint8Array): Bak {
   }
   const order = Array.from(bytes.subarray(ORDER_OFFSET + 2, ORDER_OFFSET + 2 + recordCount));
   if (!validOrder(order)) warnings.push('Order table names a memory twice, or one that cannot exist');
-  return { bytes, recordCount, order, warnings, charger: detectCharger(bytes) };
+  return { bytes, recordCount, order, warnings, charger: charger ?? detectCharger(bytes) };
 }
 
 /** Every slot once, and none beyond what the charger holds. */
@@ -215,7 +216,7 @@ export function retypeProblem(bak: Bak, slot: number): string | null {
  * have, return to what it holds, so that no edit made under another type stays behind unseen. Changing back
  * to the type the file has also brings back its voltages, cell count and cycle mode.
  */
-export function changeType(bak: Bak, slot: number, type: BatteryType, file: Bak = parseBak(bak.bytes)): void {
+export function changeType(bak: Bak, slot: number, type: BatteryType, file: Bak = parseBak(bak.bytes, bak.charger)): void {
   assertEditable(bak);
   assertSlot(bak, slot);
   const problem = retypeProblem(bak, slot);
