@@ -252,3 +252,11 @@ test('only the NiMH and NiCd discharge voltages are for the whole pack', () => {
   const pack = Object.entries(VOLTAGES).flatMap(([use, byType]) => Object.entries(byType).filter(([, r]) => r.wholePack).map(([type]) => `${use} ${type}`));
   assert.deepEqual(pack, ['discharge NiMH', 'discharge NiCd']);
 });
+
+test('a change to a bit that no switch owns blocks saving', () => {
+  const before = parseBak(syntheticBak());
+  const after = parseBak(syntheticBak());
+  const at = recordOffset(1) + 0x35;
+  after.bytes[at] = after.bytes[at]! ^ 0x20;
+  assert.deepEqual(unexpectedChanges(before, after), [at]);
+});

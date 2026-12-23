@@ -291,8 +291,8 @@ export function describeOffset(offset: number, recordCount = MAX_MEMORIES): stri
     const tag = slot < recordCount ? '' : ' (beyond record count)';
     if (rel < 2) return `record ${slot}${tag}: marker`;
     if (rel < NAME_END) return `record ${slot}${tag}: name area (+0x${rel.toString(16)})`;
-    const f = FIELDS.find((d) => Object.values(d.offsets ?? { LiPo: d.offset }).some((o) => rel >= o && rel < o + (d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1)));
-    return `record ${slot}${tag}: ${f ? f.key : 'UNMAPPED'} (+0x${rel.toString(16)})`;
+    const f = FIELDS.filter((d) => Object.values(d.offsets ?? { LiPo: d.offset }).some((o) => rel >= o && rel < o + (d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1)));
+    return `record ${slot}${tag}: ${f.map((d) => d.key).join('/') || 'UNMAPPED'} (+0x${rel.toString(16)})`;
   }
   return 'unused/erased area';
 }
