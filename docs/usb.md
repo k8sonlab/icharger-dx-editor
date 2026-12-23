@@ -30,8 +30,8 @@ Live values, by register offset: 4 current (10 mA, signed), 5 input and 6 output
 ## Safety
 - Reading writes only 0x8001, the memory selection. It is put back afterwards.
 - `mayWrite()` lists every register and value that can be written: the memory selection, the 96 registers of the
-  selected memory, the 33 of the memory list, the order lock, and orders 4 and 5. Starting a channel and the charger
-  setup are not in it.
+  selected memory, the 33 of the memory list, the 90 of the charger setup, the order lock, and orders 3, 4 and 5.
+  Starting a channel (order 1) is not in it.
 - Writing needs a model and firmware listed in `WRITABLE`.
 - A pull is refused unless both channels are ready and without current.
 - After a missing answer the connection is dropped, so that a late reply is never taken for another one.
@@ -45,6 +45,19 @@ visit another memory, select this one again, read it and compare all 192 bytes; 
 
 The sequence comes from Junsi's document. Tried on one DX8 (firmware 1.19, 2026-12-23): one capacity was changed, read back
 and restored. The other memories, the list and the setup stayed the same.
+
+## Writing the charger setup
+Order 3 comes from Junsi's document. Tried on one DX8 (firmware 1.19, 2026-12-23): a change was written and was still there after
+the charger was unpowered. Not every setting has been written on a charger.
+
+Order of work in `writeSystem()`: refuse unless every changed byte belongs to a writable setting of `system.ts` and the new
+value is within its limits (limits are skipped only when an earlier write is undone); both channels ready; read 0x8400 and
+stop unless it is what was pulled; write it in blocks of at most 28 registers; unlock; order 3; lock; read it and compare
+all 180 bytes. When the charger holds any other block than the old or the new one, the old one is put back at once.
+
+The memory check visits another memory to make sure that it does not read back its own copy. The setup has no such step,
+so a matching read does not prove that it was stored. To check on the charger: the values in the System Menu, and that
+they are still there after it is unpowered.
 
 ## Adding a memory
 `addMemory()` selects the first free slot, stores the memory there (order 5) and checks it. Only then does it write
