@@ -14,6 +14,8 @@
   --bad-bg: light-dark(#fdeceb, #3b201e);
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
@@ -36,7 +38,7 @@ button:disabled { opacity: .5; cursor: default; }
 .badge { display: inline-block; padding: .05rem .45rem; border: 1px solid var(--line); border-radius: 999px; font-size: .8rem; font-weight: 600; white-space: nowrap; }
 .badge.unknown { border-color: currentColor; }
 .badge[hidden] { display: none; }
-#convert { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; font: inherit; }
+#convert, #theme { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; font: inherit; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .notice { padding: .7rem 1.25rem; background: var(--bad-bg); color: var(--bad); }
 main { flex: 1; min-height: 0; }
@@ -130,7 +132,7 @@ td:last-child { font-weight: 600; }
 @media (max-width: 860px) {
   #actions { display: contents; }
   .top .actions { gap: .35rem; }
-  .top button, .top .button, #convert { padding: .35rem .6rem; font-size: .9rem; }
+  .top button, .top .button, #convert, #theme { padding: .35rem .6rem; font-size: .9rem; }
   .workspace { grid-template-columns: minmax(0, 1fr); padding: .75rem; }
   .memories { max-height: 32dvh; }
   .row { grid-template-columns: minmax(0, 1fr); }

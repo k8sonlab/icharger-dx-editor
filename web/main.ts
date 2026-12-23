@@ -8,6 +8,7 @@ import {
 import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { reordering, startReorder } from './reorder.ts';
+import { setUpTheme } from './theme.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -568,6 +569,7 @@ function updateReviewButton(s: Session): void {
 }
 
 
+setUpTheme(byId('theme') as HTMLSelectElement);
 byId('close').addEventListener('click', closeFile);
 const jsonInput = byId('json-file') as HTMLInputElement;
 byId('import-json').addEventListener('click', () => jsonInput.click());
