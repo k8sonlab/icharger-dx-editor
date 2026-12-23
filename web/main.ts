@@ -168,7 +168,7 @@ async function connectUsb(): Promise<void> {
     const editable = canWrite(snapshot);
     showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, editable
       ? 'Connected over USB. You can add memories, edit your own and the charger setup, and write them to the charger. Built-in memories and the order of the list are view only for now.'
-      : 'View only: writing over USB has not been tried with this firmware.', !editable);
+      : `Connected over USB. View only: writing has not been tried on a ${modelOf(snapshot)} with firmware ${firmwareText(snapshot.firmware)} yet. You can look at everything, watch the live values and save a USB backup.`, !editable);
     void pollLive(mine);
   } catch (e) {
     if (mine && connection === mine) disconnect();
@@ -266,6 +266,16 @@ const SUPPORTED = ['DX8', 'DX12'];
 const EXPERIMENTAL = ['DX6', '406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
 const PLANNED = ['S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
 
+/** Which models can be connected, taken from the same data that decides what may be written. */
+function usbList(): HTMLElement {
+  const models = CHARGERS.flatMap((c) => (c.usb ? [{ name: c.name, write: c.usb.write }] : []));
+  const group = (label: string, items: string[], ready?: boolean) =>
+    (items.length ? [el('dt', {}, label), el('dd', {}, el('ul', { class: ready ? 'ready' : undefined }, ...items.map((n) => el('li', {}, n))))] : []);
+  return el('dl', { class: 'chargers', id: 'usb-models', 'aria-label': 'Chargers that work over USB' },
+    ...group('Read and write', models.filter((m) => m.write.length).map((m) => `${m.name} (firmware ${m.write.map(firmwareText).join(', ')})`), true),
+    ...group('Read only', models.filter((m) => !m.write.length).map((m) => m.name)));
+}
+
 function chargerList(): HTMLElement {
   const group = (label: string, names: string[], ready?: boolean) =>
     [el('dt', {}, label), el('dd', {}, el('ul', { class: ready ? 'ready' : undefined }, ...names.map((n) => el('li', {}, n))))];
@@ -292,8 +302,9 @@ function startScreen(): HTMLElement {
         const button = e.currentTarget as HTMLButtonElement;
         button.disabled = true;
         void connectUsb().finally(() => { button.disabled = false; });
-      } }, 'Connect a DX8 over USB'),
-      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values. Add or edit your own memories, change the setup and write them back.' : 'Needs Chrome or Edge on a computer.')),
+      } }, 'Connect to a USB charger'),
+      usbList(),
+      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values, and writes your changes back. Other firmware is read only, and other models are not known over USB yet.' : 'Needs Chrome or Edge on a computer.')),
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
@@ -793,7 +804,7 @@ async function importJson(s: Session, file: File): Promise<void> {
     if (file.size > 1_000_000) throw new Error('This file is too large to be an export of this editor.');
     const text = await file.text();
     if (session !== s) return; // the file was closed meanwhile
-    draft = parseBak(s.bak.bytes); // copied after reading, so no edit made meanwhile is lost
+    draft = parseBak(s.bak.bytes, s.bak.charger); // copied after reading, so no edit made meanwhile is lost
     changed = applyJson(draft, text);
   } catch (e) {
     message('JSON not imported', `${(e as Error).message}. Nothing was changed.`);
@@ -1031,7 +1042,7 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   const mine = connection;
   // The last look before anything is sent: only known settings, and new memories made from one that was there.
   const problem = !mine ? 'The charger is not connected.'
-    : !undoing && (unexpectedChanges(s.original, s.bak).length || layoutProblems(parseBak(s.bak.bytes)).length || s.bak.recordCount < s.original.recordCount)
+    : !undoing && (unexpectedChanges(s.original, s.bak).length || layoutProblems(parseBak(s.bak.bytes, s.bak.charger)).length || s.bak.recordCount < s.original.recordCount)
       ? 'A safety check found a change outside the known settings. Please report this problem.' : null;
   if (!mine || problem) { show('Nothing was written', [el('p', {}, problem)], closeButton('Close')); return; }
 
