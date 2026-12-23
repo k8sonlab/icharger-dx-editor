@@ -37,6 +37,13 @@ test('a Duo backup can be edited, and only its own export goes back in', () => {
   assert.equal(getField(bak, 0, FIELD_BY_KEY.get('charge_current_A')!), 40);
   assert.deepEqual(unexpectedChanges(parseBak(syntheticDuoBak()), bak), []);
   assert.throws(() => applyJson(parseBak(syntheticDuoBak('406DUO')), json), /does not match/);
+  // Back into the same model: nothing changes, and an edited value arrives.
+  const same = parseBak(syntheticDuoBak());
+  assert.deepEqual(applyJson(same, exportJson(same, { appVersion: 't' })), []);
+  assert.deepEqual(same.bytes, syntheticDuoBak());
+  applyJson(same, json);
+  assert.equal(getField(same, 0, FIELD_BY_KEY.get('charge_current_A')!), 40);
+  assert.deepEqual(same.bytes, bak.bytes);
 });
 
 test('both 406 Duo firmware builds can be edited', () => {
