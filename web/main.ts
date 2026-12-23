@@ -1,0 +1,556 @@
+// Web editor. Everything runs in the browser: the file is read, edited and saved locally.
+// The forms are generated from src/core/fields.ts, so a newly mapped setting needs no change here.
+
+import {
+  BATTERY_TYPES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem,
+  type FieldDef, type Tab,
+} from '../src/core/fields.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { applyJson, exportJson } from '../src/core/json.ts';
+import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
+
+declare const __APP_VERSION__: string;
+
+interface Session {
+  fileName: string;
+  original: Bak;
+  bak: Bak;
+  baseline: Bak; // the file as opened, plus each added memory as it was when added: what "Undo" returns to
+  readOnly: boolean; // unknown charger or firmware: look, but do not save
+  slot: number;
+  tab: Tab;
+  invalid: Map<string, string>; // "slot:key" -> rejected text, kept so the person can correct it
+  saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
+}
+
+let session: Session | null = null;
+
+// ---------- small DOM helpers ----------
+type Child = Node | string | null | undefined | false;
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === false) continue;
+    if (k.startsWith('on')) node.addEventListener(k.slice(2), v as EventListener);
+    else if (k === 'value') (node as unknown as HTMLInputElement).value = String(v);
+    else node.setAttribute(k, v === true ? '' : String(v));
+  }
+  node.append(...children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false));
+  return node;
+}
+const byId = (id: string) => document.getElementById(id)!;
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+function notice(text: string | null): void {
+  const n = byId('notice');
+  n.hidden = !text;
+  n.textContent = text ?? '';
+}
+
+// ---------- opening and closing ----------
+let openRequest = 0; // only the latest open counts, and Close cancels it
+
+async function openFile(file: File): Promise<void> {
+  if (session && hasUnsaved() && !confirm('Discard your unsaved changes and open another file?')) return;
+  const request = ++openRequest;
+  notice(null);
+  try {
+    if (file.size > 1_000_000) throw new Error('This file is too large to be a DX8 backup.');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (request !== openRequest) return;
+    const original = parseBak(bytes);
+    const problems = layoutProblems(original);
+    if (problems.length) throw new Error(problems.join(' '));
+    const bak = parseBak(bytes);
+    session = {
+      fileName: file.name, original, bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
+      slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
+    };
+    if (session.readOnly) {
+      notice('View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
+    }
+  } catch (e) {
+    if (request !== openRequest) return;
+    notice(`Could not open ${file.name}. ${(e as Error).message} The file was not changed.`);
+  }
+  render();
+}
+
+function closeFile(): void {
+  if (hasUnsaved() && !confirm('Close the file and discard your unsaved changes?')) return;
+  openRequest++;
+  session = null;
+  notice(null);
+  render();
+}
+
+/** Text typed into the focused field that has not been stored yet; that happens when the field loses focus. */
+const hasDraft = () => {
+  const a = document.activeElement;
+  return a instanceof HTMLInputElement && a.dataset.shown !== undefined && a.value !== a.dataset.shown;
+};
+const hasUnsaved = () => session !== null && (hasDraft() || session.invalid.size > 0 || !sameBytes(session.bak.bytes, session.saved));
+
+// ---------- start screen ----------
+function startScreen(): HTMLElement {
+  const input = el('input', { type: 'file', id: 'file', accept: '.bak,.BAK', class: 'visually-hidden', onchange: () => {
+    const f = input.files?.[0];
+    if (f) void openFile(f);
+  } });
+  return el('section', { class: 'start' },
+    el('h1', {}, 'Edit your battery memories'),
+    el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
+    el('p', {}, el('strong', {}, 'Currently supported: DX8.'), ' DX12 and DX6 are planned.'),
+    el('div', { class: 'drop' },
+      input,
+      el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
+      el('p', {}, 'or drop it anywhere on this page')),
+    el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
+    el('h2', {}, 'Before you use an edited file'),
+    el('ul', {},
+      el('li', {}, 'Keep the original backup. This page never changes it.'),
+      el('li', {}, 'The file format was worked out from one DX8, without documentation from the maker.'),
+      el('li', {}, 'After restoring, check the battery type, cells, voltages and currents on the charger before you connect a battery. Wrong values can cause a fire.')));
+}
+
+// ---------- editor ----------
+const RECORD_CHANGED = (s: Session, slot: number) => {
+  const o = recordOffset(slot);
+  return !sameBytes(s.bak.bytes.subarray(o, o + RECORD_SIZE), s.baseline.bytes.subarray(o, o + RECORD_SIZE));
+};
+const batteryName = (s: Session, slot: number) => {
+  const t = getField(s.bak, slot, FIELD_BY_KEY.get('battery_type')!);
+  return BATTERY_TYPES[t] ?? `Type ${t}`;
+};
+const slotInvalid = (s: Session, slot: number) => [...s.invalid.keys()].some((k) => k.startsWith(`${slot}:`));
+
+let dragged: number | null = null;
+
+function memoryList(s: Session): HTMLElement {
+  const records = new Map(listRecords(s.bak).map((r) => [r.slot, r]));
+  const move = (slot: number, pos: number, focus?: string) => {
+    moveInOrder(s.bak, slot, pos);
+    render();
+    if (focus) document.querySelector<HTMLElement>(`[data-slot="${slot}"] .${focus}:not(:disabled)`)?.focus();
+  };
+  const list = el('ol', { class: 'memories' });
+  s.bak.order.forEach((slot, pos) => {
+    const r = records.get(slot)!;
+    const flag = slotInvalid(s, slot) ? 'needs fixing' : slot >= s.original.recordCount ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
+    list.append(el('li', {
+      'data-slot': slot, class: slot === s.slot ? 'selected' : undefined, draggable: s.readOnly ? undefined : 'true',
+      ondragstart: (e: DragEvent) => { dragged = slot; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', r.name); },
+      ondragend: () => { dragged = null; },
+      ondragover: (e: DragEvent) => { if (dragged !== null) { e.preventDefault(); (e.currentTarget as HTMLElement).classList.add(s.bak.order.indexOf(dragged) < pos ? 'over-below' : 'over-above'); } },
+      ondragleave: (e: DragEvent) => {
+        const li = e.currentTarget as HTMLElement;
+        if (!li.contains(e.relatedTarget as Node | null)) li.classList.remove('over-above', 'over-below'); // not when moving onto a child
+      },
+      ondrop: (e: DragEvent) => { if (dragged !== null) { e.preventDefault(); e.stopPropagation(); const d = dragged; dragged = null; move(d, pos); } },
+    },
+      el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot ? 'true' : undefined, onclick: () => { s.slot = slot; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
+        el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
+        el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
+          el('span', { class: 'meta' }, batteryName(s, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
+      !s.readOnly && el('span', { class: 'move' },
+        el('button', { type: 'button', class: 'up', disabled: pos === 0, 'aria-label': `Move ${r.name} up`, onclick: () => move(slot, pos - 1, 'up') }, '↑'),
+        el('button', { type: 'button', class: 'down', disabled: pos === s.bak.order.length - 1, 'aria-label': `Move ${r.name} down`, onclick: () => move(slot, pos + 1, 'down') }, '↓'))));
+  });
+  return el('nav', { class: 'side', 'aria-label': 'Memories' },
+    el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
+      !s.readOnly && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
+    list);
+}
+
+const rangeText = (f: FieldDef): string => {
+  const unit = f.display?.unit ?? f.unit;
+  const range = `${Number(displayNumber(f, f.min))} to ${Number(displayNumber(f, f.max))}${unit ? ` ${unit}` : ''}`;
+  return f.zeroMeans ? `${range}, or 0 for ${f.zeroMeans}` : range;
+};
+
+function fieldRow(s: Session, f: FieldDef): HTMLElement {
+  const { slot, bak } = s;
+  const id = `f-${f.key}`;
+  const stateKey = `${slot}:${f.key}`;
+  const value = getField(bak, slot, f);
+  const before = getField(s.baseline, slot, f);
+  const rejected = s.invalid.get(stateKey);
+  const otherChemistry = f.lipoOnly && batteryName(s, slot) !== 'LiPo';
+  const parent = f.activeWhen && FIELD_BY_KEY.get(f.activeWhen.key)!;
+  const inactive = !!parent && getField(bak, slot, parent) !== f.activeWhen!.value;
+  if (otherChemistry) s.invalid.delete(stateKey); // the field cannot be edited, so nothing can be pending in it
+  // A rejected entry stays editable, even if another setting has made the field unused since.
+  const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
+
+  let hint = f.options ? '' : rangeText(f);
+  if (otherChemistry) hint = `Not available for ${batteryName(s, slot)} yet. Its position in the file is not known.`;
+  else if (inactive) hint = `Used only when ${parent!.label.toLowerCase()} is ${formatValue(parent!, f.activeWhen!.value)}.`;
+  else if (!f.writable) hint = 'Can be viewed but not changed here yet.';
+  const problem = rejected === undefined ? '' : `Enter ${f.options ? 'one of the choices' : rangeText(f)}.`;
+
+  const store = (v: number, text: string) => {
+    if (valueProblem(f, v)) s.invalid.set(stateKey, text);
+    else { s.invalid.delete(stateKey); setField(bak, slot, f.key, v); }
+    refreshKeepingFocus(id);
+  };
+
+  let control: HTMLElement;
+  if (otherChemistry) {
+    control = el('input', { id, type: 'text', value: 'Unknown', disabled: true, 'aria-describedby': `${id}-hint` });
+  } else if (f.options) {
+    const known = findOption(f, value);
+    control = el('select', { id, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store(Number((e.target as HTMLSelectElement).value), '') },
+      !known && el('option', { value: String(value), disabled: true }, formatValue(f, value)),
+      ...f.options.map((o) => el('option', { value: String(o.value), disabled: o.unverified }, o.label + (o.unverified ? ' (not verified)' : ''))));
+    (control as HTMLSelectElement).value = String(known?.value ?? value);
+  } else {
+    const unit = f.display?.unit ?? f.unit;
+    const factor = f.display?.factor ?? 1;
+    control = el('span', { class: 'number' },
+      el('input', {
+        id, type: 'text', inputmode: 'decimal', autocomplete: 'off', disabled: locked,
+        value: rejected ?? displayNumber(f, value), 'data-shown': rejected ?? displayNumber(f, value), 'aria-describedby': `${id}-hint`, 'aria-invalid': rejected !== undefined ? 'true' : undefined,
+        onchange: (e: Event) => {
+          const text = (e.target as HTMLInputElement).value.trim();
+          const n = f.zeroMeans && text.toLowerCase() === f.zeroMeans.toLowerCase() ? 0 : text === '' ? NaN : Number(text.replace(',', '.'));
+          // Round to what the file can hold, so the value shown is the value saved.
+          store(Number.isFinite(n) ? Math.round((n / factor) / f.scale) * f.scale : NaN, text);
+        },
+      }),
+      unit && el('span', { class: 'unit' }, unit));
+  }
+  const changed = value !== before;
+  return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
+    el('label', { for: id }, f.label),
+    el('div', { class: 'control' }, control,
+      value === 0 && f.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, f.zeroMeans),
+      el('p', { id: `${id}-hint`, class: problem ? 'hint bad' : 'hint' }, problem || hint),
+      changed && el('p', { class: 'was' }, `Was ${formatValue(f, before)}. `,
+        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
+          s.invalid.delete(stateKey);
+          restoreBytes(s, recordOffset(slot) + f.offset, f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1);
+          refreshKeepingFocus(id);
+        } }, 'Undo'))));
+}
+
+/** Undo copies the original bytes back, so it also works for values the tool would not accept as new input. */
+function restoreBytes(s: Session, offset: number, length: number): void {
+  s.bak.bytes.set(s.baseline.bytes.subarray(offset, offset + length), offset);
+}
+
+function nameRow(s: Session): HTMLElement {
+  const { slot, bak } = s;
+  const { name, guessed } = getDisplayName(bak, slot);
+  const before = getDisplayName(s.baseline, slot).name;
+  const builtIn = listRecords(bak)[slot]!.builtIn;
+  const stateKey = `${slot}:name`;
+  const rejected = s.invalid.get(stateKey);
+  const id = 'f-name';
+  return el('div', { class: `row${name !== before ? ' changed' : ''}` },
+    el('label', { for: id }, 'Name'),
+    el('div', { class: 'control' },
+      el('input', {
+        id, type: 'text', maxlength: NAME_MAX, spellcheck: 'false', autocomplete: 'off', disabled: s.readOnly || builtIn, value: rejected ?? name, 'data-shown': rejected ?? name,
+        class: 'wide', 'aria-describedby': `${id}-hint`, 'aria-invalid': rejected !== undefined ? 'true' : undefined,
+        onchange: (e: Event) => {
+          const text = (e.target as HTMLInputElement).value;
+          try {
+            // Going back to the old name restores its exact bytes, including a lost first letter.
+            if (text === before) restoreBytes(s, recordOffset(slot) + NAME_OFFSET, NAME_END - NAME_OFFSET);
+            else if (text !== name) setName(bak, slot, text);
+            s.invalid.delete(stateKey);
+          } catch { s.invalid.set(stateKey, text); }
+          refreshKeepingFocus(id);
+        },
+      }),
+      el('p', { id: `${id}-hint`, class: rejected !== undefined ? 'hint bad' : 'hint' },
+        rejected !== undefined ? `Enter 1 to ${NAME_MAX} plain characters, without accents or symbols outside ASCII.`
+          : builtIn ? 'Built-in memories keep their name.'
+            : guessed ? 'The file does not hold the first letter of this name. "L" is a guess.' : `Up to ${NAME_MAX} characters`),
+      name !== before && el('p', { class: 'was' }, `Was ${before}.`)));
+}
+
+function editor(s: Session): HTMLElement {
+  const { slot } = s;
+  const tabFields = FIELDS.filter((f) => f.tab === s.tab);
+  const sections = [...new Set(tabFields.map((f) => f.section ?? ''))];
+  const warn = cautions(s.bak, slot);
+  const dirty = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
+  const selectTab = (t: Tab) => { s.tab = t; render(); byId(`tab-${t}`).focus(); };
+  return el('section', { class: 'editor', 'aria-label': 'Memory settings' },
+    el('div', { class: 'title' },
+      el('h1', {}, getDisplayName(s.bak, slot).name || '(no name)'),
+      el('div', { class: 'title-actions' },
+      !s.readOnly && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
+      !s.readOnly && slot >= s.original.recordCount && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
+      dirty && !s.readOnly && el('button', { type: 'button', id: 'undo-memory', onclick: () => {
+        restoreBytes(s, recordOffset(slot), RECORD_SIZE);
+        for (const k of [...s.invalid.keys()]) if (k.startsWith(`${slot}:`)) s.invalid.delete(k);
+        render();
+      } }, 'Undo changes to this memory')),
+    ),
+    warn.length > 0 && el('ul', { class: 'cautions' }, ...warn.map((w) => el('li', {}, w))),
+    el('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Settings' }, ...TABS.map((t, i) => el('button', {
+      type: 'button', role: 'tab', id: `tab-${t}`, 'aria-selected': String(t === s.tab), 'aria-controls': 'panel', tabindex: t === s.tab ? '0' : '-1',
+      onclick: () => selectTab(t),
+      onkeydown: (e: KeyboardEvent) => {
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (step) { e.preventDefault(); selectTab(TABS[(i + step + TABS.length) % TABS.length]!); }
+      },
+    }, t))),
+    el('div', { id: 'panel', role: 'tabpanel', 'aria-labelledby': `tab-${s.tab}` },
+      ...sections.map((sec) => el('fieldset', {},
+        el('legend', { class: sec ? undefined : 'visually-hidden' }, sec || s.tab),
+        s.tab === 'Setup' && !sec && nameRow(s),
+        ...tabFields.filter((f) => (f.section ?? '') === sec).map((f) => fieldRow(s, f))))));
+}
+
+// ---------- adding and removing memories ----------
+function newMemoryDialog(s: Session, from: number): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const records = listRecords(s.bak);
+  const suggest = (slot: number) => {
+    const r = records[slot]!;
+    return (r.builtIn ? `New ${r.name}` : `${r.name} copy`).slice(0, NAME_MAX);
+  };
+  const option = (slot: number) => el('option', { value: slot }, `${records[slot]!.name} (${batteryName(s, slot)})`);
+  const group = (label: string, builtIn: boolean) => {
+    const slots = s.bak.order.filter((x) => records[x]!.builtIn === builtIn);
+    return slots.length > 0 && el('optgroup', { label }, ...slots.map(option));
+  };
+  const name = el('input', { type: 'text', id: 'new-name', maxlength: NAME_MAX, spellcheck: 'false', autocomplete: 'off', value: suggest(from) });
+  let typed = false;
+  name.addEventListener('input', () => { typed = true; });
+  const source = el('select', { id: 'new-source', onchange: () => { if (!typed) name.value = suggest(Number(source.value)); } },
+    group('Default templates (built-in)', true), group('Your memories', false));
+  source.value = String(from);
+  const problem = el('p', { class: 'hint bad', role: 'alert' });
+  dialog.replaceChildren(el('form', { class: 'new-memory', onsubmit: (e: Event) => {
+    e.preventDefault();
+    const src = Number(source.value);
+    try {
+      const slot = addMemory(s.bak, src, name.value);
+      addMemory(s.baseline, src, name.value);
+      s.baseline.bytes.set(s.bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), recordOffset(slot));
+      s.slot = slot;
+      s.tab = 'Setup';
+      dialog.close();
+      render();
+      document.querySelector<HTMLElement>('.selected .pick')?.focus();
+    } catch {
+      problem.textContent = `Enter 1 to ${NAME_MAX} plain characters, without accents or symbols outside ASCII.`;
+    }
+  } },
+    el('h2', { id: 'dialog-title' }, 'New memory'),
+    el('label', { for: 'new-source' }, 'Start from'), source,
+    el('p', { class: 'hint' }, 'All settings are copied. Built-in templates hold what your charger has stored in them.'),
+    el('label', { for: 'new-name' }, 'Name'), name, problem,
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), el('button', { type: 'submit', class: 'primary' }, 'Add memory'))));
+  dialog.showModal();
+  name.select();
+}
+
+function removeMemory(s: Session, slot: number): void {
+  if (!confirm(`Remove the new memory "${getDisplayName(s.bak, slot).name}"?`)) return;
+  removeAddedMemory(s.bak, s.original, slot);
+  removeAddedMemory(s.baseline, s.original, slot);
+  // Later new memories moved down by one, so their pending invalid values move with them.
+  s.invalid = new Map([...s.invalid].flatMap(([key, text]) => {
+    const [at, field] = key.split(':') as [string, string];
+    const n = Number(at);
+    return n === slot ? [] : [[`${n > slot ? n - 1 : n}:${field}`, text] as [string, string]];
+  }));
+  s.slot = s.bak.order[0]!;
+  render();
+}
+
+// ---------- JSON export and import ----------
+function message(title: string, text: string): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  dialog.replaceChildren(el('h2', { id: 'dialog-title' }, title), el('p', {}, text),
+    el('div', { class: 'buttons' }, el('button', { type: 'button', class: 'primary', onclick: () => dialog.close() }, 'OK')));
+  dialog.showModal();
+}
+
+/** The values as they are on screen now, including unsaved edits. Does not count as saving the .bak. */
+function exportDialog(s: Session): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const raw = el('input', { type: 'checkbox', id: 'export-raw' });
+  dialog.replaceChildren(el('form', { onsubmit: (e: Event) => {
+    e.preventDefault();
+    dialog.close();
+    saveFile(exportJson(s.bak, { appVersion: __APP_VERSION__, raw: raw.checked }), 'application/json', `${baseName(s)}.json`);
+  } },
+    el('h2', { id: 'dialog-title' }, 'Export JSON'),
+    el('p', {}, 'All memories with their settings, the charger model and the editor version.'),
+    el('label', { class: 'ack' }, raw, ' Include raw record bytes (hex)'),
+    el('p', { class: 'hint' }, 'For reference and troubleshooting. Import ignores them.'),
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), el('button', { type: 'submit', class: 'primary' }, 'Export'))));
+  dialog.showModal();
+}
+
+/** Applies an export to the open file, all of it or nothing, then shows every change for review. */
+async function importJson(s: Session, file: File): Promise<void> {
+  let draft: Bak;
+  let count = 0;
+  try {
+    if (file.size > 1_000_000) throw new Error('This file is too large to be an export of this editor.');
+    const text = await file.text();
+    if (session !== s) return; // the file was closed meanwhile
+    draft = parseBak(s.bak.bytes); // copied after reading, so no edit made meanwhile is lost
+    count = applyJson(draft, text).length;
+  } catch (e) {
+    message('JSON not imported', `${(e as Error).message}. Nothing was changed.`);
+    return;
+  }
+  if (!count) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
+  s.bak = draft;
+  s.invalid.clear();
+  render();
+  reviewDialog(s);
+}
+
+// ---------- review and download ----------
+function reviewDialog(s: Session): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const changes = listChanges(s.original, s.bak, s.baseline);
+  const close = () => dialog.close();
+  if (s.invalid.size) {
+    const slots = [...new Set([...s.invalid.keys()].map((k) => Number(k.split(':')[0])))];
+    dialog.replaceChildren(el('h2', { id: 'dialog-title' }, 'Some values need fixing'),
+      el('p', {}, `Correct the values marked in red first: ${slots.map((x) => getDisplayName(s.bak, x).name).join(', ')}.`),
+      el('div', { class: 'buttons' }, el('button', { type: 'button', class: 'primary', onclick: () => { close(); s.slot = slots[0]!; const k = [...s.invalid.keys()][0]!.split(':')[1]!; s.tab = FIELD_BY_KEY.get(k)?.tab ?? 'Setup'; render(); byId(`f-${k}`).focus(); } }, 'Show me')));
+    dialog.showModal();
+    return;
+  }
+  const slots = [...new Set(changes.map((c) => c.slot).filter((x): x is number => x !== null))];
+  const added = s.bak.recordCount > s.original.recordCount;
+  const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
+  const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
+  const save = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
+  dialog.replaceChildren(
+    el('h2', { id: 'dialog-title' }, changes.length === 1 ? '1 change' : `${changes.length} changes`),
+    el('div', { class: 'scroll' }, el('table', {},
+      el('thead', {}, el('tr', {}, ...['Memory', 'Setting', 'Before', 'After'].map((h) => el('th', { scope: 'col' }, h)))),
+      el('tbody', {}, ...changes.map((c) => el('tr', {}, ...[c.memory, c.label, c.from, c.to].map((t) => el('td', {}, t))))))),
+    ...(warn.length || added ? [el('ul', { class: 'cautions' },
+      added && el('li', {}, 'Adding memories has not been tested on a charger yet. After restoring, check the whole memory list.'),
+      ...warn.map((w) => el('li', {}, w)))] : []),
+    el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: close }, 'Keep editing'), save));
+  dialog.showModal();
+}
+
+const baseName = (s: Session) => s.fileName.replace(/\.bak$/i, '');
+
+function saveFile(data: BlobPart, type: string, name: string): void {
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function download(s: Session): boolean {
+  const stray = unexpectedChanges(s.original, s.bak);
+  if (stray.length || layoutProblems(parseBak(s.bak.bytes)).length) {
+    byId('dialog').append(el('p', { class: 'hint bad', role: 'alert' }, 'The file was not saved: a safety check found a change outside the known settings. Please report this problem.'));
+    return false;
+  }
+  saveFile(Uint8Array.from(s.bak.bytes), 'application/octet-stream', `${baseName(s)}-edited.bak`);
+  s.saved = Uint8Array.from(s.bak.bytes);
+  render();
+  return true;
+}
+
+// ---------- render ----------
+// Leaving a field stores its value while the mouse button is still down on the next control. Re-rendering
+// then would remove that control before the click or drag reaches it, so the refresh waits for the release.
+let pointerDown = false;
+let refresh: (() => void) | null = null;
+const runRefresh = () => setTimeout(() => { if (!pointerDown) refresh?.(); }, 0);
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+document.addEventListener('pointerup', () => { pointerDown = false; runRefresh(); }, true);
+document.addEventListener('pointercancel', () => { if (dragged === null) { pointerDown = false; runRefresh(); } }, true);
+document.addEventListener('dragend', () => { pointerDown = false; runRefresh(); }, true);
+document.addEventListener('drop', () => { pointerDown = false; runRefresh(); }, true);
+
+/** Re-render after an edit, once Tab or a click has moved the focus, then put the focus back. */
+function refreshKeepingFocus(fallbackId: string): void {
+  refresh = () => {
+    const active = document.activeElement as HTMLElement | null;
+    const id = active && active !== document.body ? active.id : fallbackId;
+    render();
+    if (id) document.getElementById(id)?.focus();
+  };
+  runRefresh();
+}
+
+function render(): void {
+  refresh = null; // this render covers it
+  const s = session;
+  const app = byId('app');
+  const scroll = document.querySelector('.memories')?.scrollTop ?? 0;
+  byId('actions').hidden = !s;
+  byId('filename').textContent = s ? s.fileName : '';
+  const device = byId('device');
+  device.hidden = !s;
+  if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
+    const known = isKnownCharger(s.bak);
+    device.textContent = known ? 'DX8' : 'Unrecognized charger';
+    device.className = known ? 'badge' : 'badge unknown';
+    device.title = known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+    // Every charger but the one this file is from. None can be chosen until its file format is worked out.
+    byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'), el('optgroup', { label: 'Not available yet' },
+      ...['DX6', 'DX8', 'DX12'].filter((m) => !(known && m === 'DX8')).map((m) => el('option', { value: m, disabled: true }, m))));
+  }
+  if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
+  app.className = 'workspace';
+  app.replaceChildren(memoryList(s), editor(s));
+  document.querySelector('.memories')!.scrollTop = scroll;
+  const tabs = document.querySelector<HTMLElement>('.tabs')!;
+  const tab = byId(`tab-${s.tab}`);
+  tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; // keep it visible on phones
+  updateReviewButton(s);
+}
+
+function updateReviewButton(s: Session): void {
+  (byId('import-json') as HTMLButtonElement).disabled = s.readOnly;
+  const n = listChanges(s.original, s.bak, s.baseline).length;
+  const button = byId('review') as HTMLButtonElement;
+  button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0 && !hasDraft());
+  button.textContent = n ? `Review and save (${n})` : 'Review and save';
+}
+
+
+byId('close').addEventListener('click', closeFile);
+const jsonInput = byId('json-file') as HTMLInputElement;
+byId('import-json').addEventListener('click', () => jsonInput.click());
+jsonInput.addEventListener('change', () => {
+  const f = jsonInput.files?.[0];
+  jsonInput.value = ''; // so the same file can be chosen again
+  if (f && session) void importJson(session, f);
+});
+byId('export-json').addEventListener('click', () => { if (session) exportDialog(session); });
+byId('review').addEventListener('click', () => {
+  if (!session) return;
+  if (session.invalid.size || listChanges(session.original, session.bak, session.baseline).length) reviewDialog(session);
+  else render(); // the typed text turned out to be the value already there
+});
+// Typing makes the button clickable at once; the click itself stores the value first.
+byId('app').addEventListener('input', () => { if (session) updateReviewButton(session); });
+byId('version').textContent = `Version ${__APP_VERSION__}`;
+document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('dropping'); } });
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+document.addEventListener('drop', (e) => {
+  document.body.classList.remove('dropping');
+  const f = e.dataTransfer?.files[0];
+  if (!f) return;
+  e.preventDefault();
+  if (!/\.json$/i.test(f.name)) void openFile(f);
+  else if (session && !session.readOnly) void importJson(session, f);
+  else notice('Open a .bak file first, then import the JSON into it.');
+});
+window.addEventListener('beforeunload', (e) => { if (hasUnsaved()) e.preventDefault(); });
+render();

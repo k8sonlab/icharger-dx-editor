@@ -2,8 +2,11 @@
 // CLI wrapper. All file access lives here; src/core stays browser-safe.
 //
 //   node src/cli.ts show   <in.bak>
-//   node src/cli.ts export <in.bak> <out.csv>
-//   node src/cli.ts import <in.bak> <edits.csv> <out.bak> [--force]
+//   node src/cli.ts export <in.bak> <out.json|out.csv> [--raw]
+//   node src/cli.ts import <in.bak> <edits.json|edits.csv> <out.bak> [--force]
+//   node src/cli.ts set    <in.bak> <out.bak> <slot> key=value [key=value ...] [--force]
+//   node src/cli.ts move   <in.bak> <out.bak> <slot> <position> [--force]
+//   node src/cli.ts copy   <in.bak> <out.bak> <slot> <name> [--force]
 //   node src/cli.ts diff   <a.bak> <b.bak>
 //
 // Safety: never writes over the input file; refuses to overwrite any existing output
@@ -11,15 +14,18 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describeOffset, diffBytes, listRecords, parseBak, getField } from './core/bak.ts';
-import { FIELDS } from './core/fields.ts';
+import { addMemory, describeOffset, diffBytes, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
+import { FIELDS, FIELD_BY_KEY, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
+import { applyJson, exportJson } from './core/json.ts';
 
 function load(path: string) {
   const bak = parseBak(new Uint8Array(readFileSync(path)));
   for (const w of bak.warnings) console.warn(`warning: ${w}`);
   return bak;
 }
+
+const isJson = (path: string) => /\.json$/i.test(path);
 
 function safeWrite(path: string, data: string | Uint8Array, inputs: string[], force: boolean): void {
   const abs = resolve(path);
@@ -30,7 +36,8 @@ function safeWrite(path: string, data: string | Uint8Array, inputs: string[], fo
 
 function main(argv: string[]): void {
   const force = argv.includes('--force');
-  const args = argv.filter((a) => a !== '--force');
+  const raw = argv.includes('--raw');
+  const args = argv.filter((a) => a !== '--force' && a !== '--raw');
   const [cmd, ...rest] = args;
 
   switch (cmd) {
@@ -46,7 +53,9 @@ function main(argv: string[]): void {
     case 'export': {
       const [inp, out] = rest;
       if (!inp || !out) usage();
-      safeWrite(out, exportCsv(load(inp)), [inp], force);
+      const bak = load(inp);
+      const appVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+      safeWrite(out, isJson(out) ? exportJson(bak, { appVersion, raw }) : exportCsv(bak), [inp], force);
       console.log(`wrote ${out}`);
       break;
     }
@@ -54,11 +63,61 @@ function main(argv: string[]): void {
       const [inp, csv, out] = rest;
       if (!inp || !csv || !out) usage();
       const bak = load(inp);
-      const changes = applyCsv(bak, readFileSync(csv, 'utf8'));
+      const changes = (isJson(csv) ? applyJson : applyCsv)(bak, readFileSync(csv, 'utf8'));
       for (const c of changes) console.log(`slot ${c.slot} ${c.column}: ${c.from} -> ${c.to}`);
       console.log(`${changes.length} change(s)`);
       safeWrite(out, bak.bytes, [inp, csv], force);
       console.log(`wrote ${out}. Check values on the charger before using a battery.`);
+      break;
+    }
+    case 'set': {
+      const [inp, out, slotText, ...pairs] = rest;
+      if (!inp || !out || slotText === undefined || pairs.length === 0) usage();
+      const slot = Number(slotText);
+      const bak = load(inp);
+      for (const pair of pairs) {
+        const eq = pair.indexOf('=');
+        if (eq < 1) throw new Error(`Expected key=value, got "${pair}"`);
+        const key = pair.slice(0, eq);
+        const text = pair.slice(eq + 1);
+        if (key === 'name') {
+          const have = getDisplayName(bak, slot).name;
+          if (text === have) continue; // rewriting the name area would clear bytes after the name
+          setName(bak, slot, text);
+          console.log(`slot ${slot} name: ${have} -> ${text}`);
+          continue;
+        }
+        const def = FIELD_BY_KEY.get(key);
+        if (!def) throw new Error(`Unknown field "${key}". Fields: name, ${FIELDS.map((f) => f.key).join(', ')}`);
+        const value = parseFieldInput(def, text);
+        if (Number.isNaN(value)) throw new Error(`${key}: "${text}" is not understood`);
+        const have = getField(bak, slot, def);
+        setField(bak, slot, key, value);
+        console.log(`slot ${slot} ${key}: ${have.toFixed(def.decimals)} -> ${getField(bak, slot, def).toFixed(def.decimals)}`);
+      }
+      safeWrite(out, bak.bytes, [inp], force);
+      console.log(`wrote ${out}. Check values on the charger before using a battery.`);
+      break;
+    }
+    case 'move': {
+      const [inp, out, slotText, posText] = rest;
+      if (!inp || !out || slotText === undefined || posText === undefined) usage();
+      const bak = load(inp);
+      const before = [...bak.order];
+      moveInOrder(bak, Number(slotText), Number(posText));
+      console.log(`display order: [${before.join(', ')}] -> [${bak.order.join(', ')}]`);
+      safeWrite(out, bak.bytes, [inp], force);
+      console.log(`wrote ${out}. Only the order table changed.`);
+      break;
+    }
+    case 'copy': {
+      const [inp, out, slotText, name] = rest;
+      if (!inp || !out || slotText === undefined || name === undefined) usage();
+      const bak = load(inp);
+      const slot = addMemory(bak, Number(slotText), name);
+      console.log(`added memory ${slot} "${name}" as a copy of memory ${slotText}`);
+      safeWrite(out, bak.bytes, [inp], force);
+      console.log(`wrote ${out}. Check the memory list on the charger before using a battery.`);
       break;
     }
     case 'diff': {
@@ -81,7 +140,7 @@ function main(argv: string[]): void {
 }
 
 function usage(): never {
-  console.error('usage: show <in.bak> | export <in.bak> <out.csv> | import <in.bak> <edits.csv> <out.bak> [--force] | diff <a.bak> <b.bak>');
+  console.error('usage: show <in.bak> | export <in.bak> <out.json|out.csv> [--raw] | import <in.bak> <edits.json|edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | diff <a.bak> <b.bak>');
   process.exit(2);
 }
 

@@ -1,7 +1,8 @@
+import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { diffBytes, getField, getName, listRecords, parseBak, setField, setName } from '../src/core/bak.ts';
+import { diffBytes, getField, getName, listRecords, parseBak, setField, setName, addMemory, moveInOrder } from '../src/core/bak.ts';
 import { FIELD_BY_KEY } from '../src/core/fields.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { syntheticBak } from './helpers.ts';
@@ -60,7 +61,11 @@ test('range checks and read-only fields are enforced', () => {
   assert.throws(() => setField(bak, 0, 'charge_current_A', 50), /outside allowed range/);
   assert.throws(() => setField(bak, 0, 'full_charge_mV', 9000), /outside allowed range/);
   assert.throws(() => setField(bak, 0, 'charge_end_pct', 60), /outside allowed range/);
-  assert.throws(() => setField(bak, 0, 'discharge_end_pct', 20), /read-only/);
+  setField(bak, 0, 'discharge_end_pct', 30);
+  assert.equal(bak.bytes[0x1200 + 0x68], 30); // 30 % saved 1E at +0x68
+  assert.throws(() => setField(bak, 0, 'discharge_end_pct', 101), /outside allowed range/);
+  setField(bak, 0, 'keep_charging_flag', 1);
+  assert.equal(bak.bytes[0x1200 + 0x4f], 1);
   assert.throws(() => setField(bak, 5, 'capacity_mAh', 1), /out of range/);
   assert.throws(() => setField(bak, 0, 'nope', 1), /Unknown field/);
 });
@@ -80,7 +85,36 @@ test('verified settings from the 3S / 8S / options diffs', () => {
   assert.equal(getField(bak, 0, FIELD_BY_KEY.get('log_interval_s')!), 1.5);
 
   assert.equal(getField(bak, 0, FIELD_BY_KEY.get('balance_start_V')!), 0.2);
-  assert.throws(() => setField(bak, 0, 'balance_start_V', 0.1), /read-only/);
+  setField(bak, 0, 'balance_start_V', 0.5);
+  assert.equal(bak.bytes[0x1200 + 0x48], 5); // CV-0.5 V saved 05 at +0x48
+  setField(bak, 0, 'balance_start_V', 1.1);
+  assert.equal(bak.bytes[0x1200 + 0x48], 11); // Always saved 0B
+  assert.throws(() => setField(bak, 0, 'balance_start_V', 1.2), /outside allowed range/);
+});
+
+test('offsets confirmed by single-change diffs of a real DX8 backup', () => {
+  const bak = parseBak(syntheticBak());
+  const get = (k: string) => getField(bak, 0, FIELD_BY_KEY.get(k)!);
+  assert.equal(get('charge_mode'), 1); // Normal; Slow 0, Fast 2, User 3
+  setField(bak, 0, 'charge_mode', 2);
+  assert.equal(bak.bytes[0x1200 + 0x47], 2); // Fast
+  assert.throws(() => setField(bak, 0, 'charge_mode', 4), /outside allowed range/);
+  setField(bak, 0, 'charge_safety_timer_min', 60);
+  assert.equal(bak.bytes[0x1200 + 0x8d], 60);
+  assert.throws(() => setField(bak, 0, 'charge_cut_temp_C', 90), /outside allowed range/);
+  setField(bak, 0, 'charge_cut_temp_C', 60);
+  assert.equal(bak.bytes[0x1200 + 0x91] | (bak.bytes[0x1200 + 0x92] << 8), 600);
+  setField(bak, 0, 'cycle_count', 7);
+  assert.equal(bak.bytes[0x1200 + 0x88], 7);
+  setField(bak, 0, 'balance_charge_end_raw', 2);
+  assert.equal(bak.bytes[0x1200 + 0x2d], 2); // OR
+  assert.throws(() => setField(bak, 0, 'balance_charge_end_raw', 4), /outside allowed range/);
+  setField(bak, 0, 'regen_voltage_limit_V', 36.5);
+  assert.equal(bak.bytes[0x1200 + 0x9a] | (bak.bytes[0x1200 + 0x9b] << 8), 36500);
+  assert.throws(() => setField(bak, 0, 'regen_current_limit_A', 31), /outside allowed range/);
+  setField(bak, 0, 'regen_mode', 2);
+  assert.equal(bak.bytes[0x1200 + 0x6a], 2);
+  assert.equal(FIELD_BY_KEY.get('charge_safety_timer_min')!.offset, 0x8d);
 });
 
 test('LiPo voltage slots are only editable on LiPo memories', () => {
@@ -93,16 +127,20 @@ test('LiPo voltage slots are only editable on LiPo memories', () => {
   assert.throws(() => setField(bak, 0, 'battery_type', 1), /read-only/);
 });
 
-test('name editing keeps the missing-first-byte quirk', () => {
+test('renaming works like the charger', () => {
   const bak = parseBak(syntheticBak());
-  setName(bak, 1, 'iPo_new');
-  assert.equal(getName(bak, 1), 'iPo_new');
+  // Lost first letter: the byte stays 0x00 and the other letters keep their place.
+  setName(bak, 1, 'LiPo_new');
   assert.equal(bak.bytes[0x1300 + 2], 0);
-  setName(bak, 1, 'x'.repeat(28)); // starts at +0x03, so 28 is the limit
-  assert.throws(() => setName(bak, 1, 'x'.repeat(29)), /longer/);
+  assert.equal(getName(bak, 1), 'iPo_new');
+  // Any other name is stored in full from +0x02, like the charger's own "Test" memory.
+  setName(bak, 1, 'Pack');
+  assert.equal(bak.bytes[0x1300 + 2], 0x50);
+  assert.equal(getName(bak, 1), 'Pack');
   setName(bak, 0, 'y'.repeat(29));
   assert.throws(() => setName(bak, 0, 'y'.repeat(30)), /longer/);
   assert.throws(() => setName(bak, 1, 'bad\u00e9'), /ASCII/);
+  assert.throws(() => setName(bak, 1, ''), /empty/);
 });
 
 test('guessed first letter is display-only', () => {
@@ -115,7 +153,7 @@ test('guessed first letter is display-only', () => {
   const renamed = parseBak(orig);
   assert.equal(applyCsv(renamed, csv.replace('LiPo_test', 'LiPo_new')).length, 1);
   assert.equal(listRecords(renamed)[1]!.name, 'LiPo_new');
-  assert.equal(renamed.bytes[0x1300 + 3], 0x4c); // an edited name keeps its real 'L'
+  assert.equal(renamed.bytes[0x1300 + 3], 0x69); // letters are not shifted
 });
 
 test('csv import applies edits and rejects bad values', () => {
@@ -136,4 +174,67 @@ test('real backup: csv round trip is byte-identical', { skip: !existsSync(real) 
   assert.equal(applyCsv(bak, exportCsv(parseBak(orig))).length, 0);
   same(bak.bytes, orig);
   assert.ok(bak.recordCount >= 1);
+});
+
+test('moveInOrder changes only the order table', async () => {
+  const { moveInOrder } = await import('../src/core/bak.ts');
+  const bak = parseBak(syntheticBak());
+  const before = Uint8Array.from(bak.bytes);
+  moveInOrder(bak, 2, 0); // order [1,0,2] -> [2,1,0]
+  assert.deepEqual(bak.order, [2, 1, 0]);
+  const changed = Array.from(bak.bytes, (v, i) => (v !== before[i] ? i : -1)).filter((i) => i >= 0);
+  assert.ok(changed.every((i) => i >= 0xa00 && i < 0xa00 + 2 + 3));
+  assert.throws(() => moveInOrder(bak, 5, 0), /out of range/);
+});
+
+test('parseFieldInput accepts names', async () => {
+  const { parseFieldInput } = await import('../src/core/fields.ts');
+  assert.equal(parseFieldInput(FIELD_BY_KEY.get('charge_mode')!, 'Fast'), 2);
+  assert.equal(parseFieldInput(FIELD_BY_KEY.get('balance_start_V')!, 'always'), 1.1);
+  assert.equal(parseFieldInput(FIELD_BY_KEY.get('cells')!, '4'), 4);
+  assert.ok(Number.isNaN(parseFieldInput(FIELD_BY_KEY.get('cells')!, 'x')));
+});
+
+test('User-mode balance settings sit at +0x4B..+0x4E', () => {
+  const bak = parseBak(syntheticBak());
+  setField(bak, 0, 'balance_diff_mV', 3);
+  setField(bak, 0, 'balance_over_charge_mV', 4);
+  setField(bak, 0, 'balance_set_point_mV', 8);
+  setField(bak, 0, 'balance_done_delay_min', 7);
+  assert.deepEqual(Array.from(bak.bytes.subarray(0x1200 + 0x4b, 0x1200 + 0x4f)), [3, 4, 8, 7]);
+  assert.throws(() => setField(bak, 0, 'balance_diff_mV', 11), /outside allowed range/);
+  assert.throws(() => setField(bak, 0, 'balance_done_delay_min', 21), /outside allowed range/);
+});
+
+test('CSV from a spreadsheet: semicolons, decimal commas and a byte order mark', () => {
+  const bak = parseBak(syntheticBak());
+  const changes = applyCsv(bak, '\uFEFFslot;charge_current_A\n1;5,5\n');
+  assert.deepEqual(changes.map((c) => c.to), ['5.50']);
+  assert.throws(() => applyCsv(bak, 'slot,charge_current_A\n1,99\n'), /Row 2: .*outside allowed range/);
+});
+
+test('a damaged order table is never rewritten', () => {
+  const bytes = syntheticBak();
+  bytes[0x0a03] = bytes[0x0a02]!; // the same memory listed twice
+  const bak = parseBak(bytes);
+  assert.throws(() => moveInOrder(bak, 2, 0), /order table is damaged/);
+  assert.throws(() => addMemory(bak, 0, 'Copy'), /order table is damaged/);
+  assert.deepEqual(bak.bytes, bytes);
+});
+
+test('JSON export carries versions and imports back without changing a byte', () => {
+  const bak = parseBak(syntheticBak());
+  const plain = JSON.parse(exportJson(bak, { appVersion: '9.9.9' }));
+  assert.deepEqual([plain.format, plain.formatVersion, plain.model, plain.appVersion], ['icharger-dx-memories', 1, 'DX8', '9.9.9']);
+  assert.equal(plain.memories[0].raw, undefined);
+  const text = exportJson(bak, { appVersion: '9.9.9', raw: true });
+  assert.equal(JSON.parse(text).memories[0].raw.length, 512);
+  assert.deepEqual(applyJson(bak, text), []);
+  assert.deepEqual(bak.bytes, syntheticBak());
+  const edit = (change: object) => JSON.stringify({ ...plain, ...change });
+  assert.throws(() => applyJson(bak, edit({ formatVersion: 2 })), /newer editor/);
+  assert.throws(() => applyJson(bak, edit({ model: 'DX12' })), /does not match/);
+  assert.throws(() => applyJson(bak, edit({ memories: [{ slot: 1, settings: { charge_current_A: 99 } }] })), /outside allowed range/);
+  assert.throws(() => applyJson(bak, edit({ memories: [{ slot: 1, settings: { nope: 1 } }] })), /unknown setting/);
+  assert.deepEqual(applyJson(bak, edit({ memories: [{ slot: 1, settings: { charge_current_A: 5.5 } }] })).map((c) => c.to), ['5.50']);
 });

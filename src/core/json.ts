@@ -1,0 +1,73 @@
+// JSON export / import. Pure string in, string out (no fs).
+//
+// As with CSV, import only applies values that DIFFER from the file, so an unedited export produces a
+// byte-identical .bak. The optional `raw` record bytes are for reference and are never written back.
+// Raise FORMAT_VERSION when the layout changes in a way older code would read wrongly, and keep
+// reading the older versions here.
+
+import { FIELDS, FIELD_BY_KEY, parseFieldInput } from './fields.ts';
+import { getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
+import { isKnownCharger } from './review.ts';
+import type { Change } from './csv.ts';
+
+export const FORMAT = 'icharger-dx-memories';
+export const FORMAT_VERSION = 1;
+
+export function exportJson(bak: Bak, options: { appVersion: string; raw?: boolean }): string {
+  const records = listRecords(bak);
+  const memories = bak.order.filter((slot) => records[slot]).map((slot) => ({
+    slot,
+    builtIn: records[slot]!.builtIn,
+    name: records[slot]!.name,
+    settings: Object.fromEntries(FIELDS.map((f) => [f.key, Number(getField(bak, slot, f).toFixed(f.decimals))])),
+    ...(options.raw && {
+      raw: Array.from(bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), (b) => b.toString(16).padStart(2, '0')).join(''),
+    }),
+  }));
+  const model = isKnownCharger(bak) ? 'DX8' : 'unknown';
+  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, model, appVersion: options.appVersion, memories }, null, 2) + '\n';
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Applies an export onto `bak` (mutates it). Throws on the first problem, so apply to a copy to get all or nothing. */
+export function applyJson(bak: Bak, text: string): Change[] {
+  let data: unknown;
+  try { data = JSON.parse(text.replace(/^\uFEFF/, '')); }
+  catch { throw new Error('This is not a JSON file'); }
+  if (!isObject(data) || data['format'] !== FORMAT || !Array.isArray(data['memories'])) throw new Error('This is not a memory export from this editor');
+  if (data['formatVersion'] !== FORMAT_VERSION) throw new Error(`Format version ${String(data['formatVersion'])} is not supported; it may come from a newer editor`);
+  if (data['model'] !== 'DX8' || !isKnownCharger(bak)) throw new Error(`Exported for "${String(data['model'])}", which does not match the open DX8 backup`);
+  const changes: Change[] = [];
+  const seen = new Set<number>();
+  for (const m of data['memories']) {
+    const slot = isObject(m) ? m['slot'] : undefined;
+    if (!isObject(m) || typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount || seen.has(slot)) {
+      throw new Error(`Invalid or repeated slot "${String(slot)}"`);
+    }
+    seen.add(slot);
+    const name = m['name'];
+    if (name !== undefined) {
+      const have = getDisplayName(bak, slot).name;
+      if (typeof name !== 'string') throw new Error(`Slot ${slot}: name must be text`);
+      if (name !== have) {
+        setName(bak, slot, name);
+        changes.push({ slot, column: 'name', from: have, to: name });
+      }
+    }
+    const settings = m['settings'] ?? {};
+    if (!isObject(settings)) throw new Error(`Slot ${slot}: settings must be an object`);
+    for (const [key, value] of Object.entries(settings)) {
+      const f = FIELD_BY_KEY.get(key);
+      if (!f) throw new Error(`Slot ${slot}: unknown setting "${key}"`);
+      const want = typeof value === 'number' ? value : typeof value === 'string' ? parseFieldInput(f, value) : NaN;
+      if (Number.isNaN(want)) throw new Error(`Slot ${slot}, ${key}: "${String(value)}" is not a number`);
+      const have = getField(bak, slot, f);
+      if (Math.abs(want - have) <= 1e-9 || want === Number(have.toFixed(f.decimals))) continue;
+      try { setField(bak, slot, key, want); }
+      catch (e) { throw new Error(`Slot ${slot}: ${(e as Error).message}`); }
+      changes.push({ slot, column: key, from: have.toFixed(f.decimals), to: want.toFixed(f.decimals) });
+    }
+  }
+  return changes;
+}

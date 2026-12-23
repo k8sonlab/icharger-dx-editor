@@ -1,0 +1,135 @@
+// Checks around an edit: is this really a DX8 file, what changed, and is anything risky.
+// Browser-safe, no Node-only APIs.
+
+import {
+  FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
+  diffBytes, getDisplayName, getField, recordOffset, type Bak,
+} from './bak.ts';
+import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, formatValue } from './fields.ts';
+
+// First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which
+// of them identify the model and which the firmware, so a mismatch means "do not edit".
+const KNOWN_HEADER = [0xe6, 0x75, 0x55, 0x04, 0xe8, 0x03, 0, 0, 0x83, 0x04, 0, 0, 0x84, 0x04, 0, 0];
+
+/** Structural problems. Any entry means the layout is not the one this tool understands. */
+export function layoutProblems(bak: Bak): string[] {
+  const out: string[] = [];
+  if (bak.bytes.length !== FILE_SIZE) out.push(`The file is ${bak.bytes.length} bytes, a DX8 backup is ${FILE_SIZE}.`);
+  if (bak.recordCount === 0) out.push('The file holds no memories.');
+  if ([...bak.order].sort((a, b) => a - b).some((v, i) => v !== i)) out.push('The list order table is damaged or has another layout.');
+  for (let s = 0; s < bak.recordCount; s++) {
+    const o = RECORDS_OFFSET + s * RECORD_SIZE;
+    const marker = bak.bytes[o]! | (bak.bytes[o + 1]! << 8);
+    if (marker !== 0 && marker !== USER_MARKER) { out.push(`Memory ${s} does not start with a known marker.`); break; }
+    if (bak.bytes[o + BATTERY_TYPE_OFFSET]! >= BATTERY_TYPES.length) { out.push(`Memory ${s} has an unknown battery type.`); break; }
+  }
+  return out;
+}
+
+/** False when the header differs from the only charger this tool was verified against. */
+export function isKnownCharger(bak: Bak): boolean {
+  return KNOWN_HEADER.every((v, i) => bak.bytes[i] === v);
+}
+
+export interface ReviewChange { slot: number | null; memory: string; label: string; from: string; to: string }
+
+/** The fewest memories that must move to turn one order into the other; the rest only shifted along. */
+function movedSlots(before: number[], after: number[]): number[] {
+  // Longest run of memories that kept their relative order (longest increasing subsequence).
+  const from = after.map((s) => before.indexOf(s));
+  const best: number[][] = [];
+  from.forEach((v, i) => {
+    let run: number[] = [];
+    for (let j = 0; j < i; j++) if (from[j]! < v && best[j]!.length > run.length) run = best[j]!;
+    best.push([...run, v]);
+  });
+  const kept = new Set(best.reduce((a, b) => (b.length > a.length ? b : a), []).map((i) => before[i]!));
+  return after.filter((s) => !kept.has(s));
+}
+
+/** The settings to check first on a new memory. */
+function summary(bak: Bak, slot: number): string {
+  const show = (key: string) => formatValue(FIELD_BY_KEY.get(key)!, getField(bak, slot, FIELD_BY_KEY.get(key)!));
+  const volts = getField(bak, slot, FIELD_BY_KEY.get('battery_type')!) === 0 ? `, ${show('full_charge_mV')} per cell` : '';
+  return `${show('battery_type')}, cells ${show('cells')}${volts}, charge ${show('charge_current_A')}, discharge ${show('discharge_current_A')}`;
+}
+
+/** Every edit between two versions of the same backup, in words. */
+export function listChanges(before: Bak, after: Bak, created: Bak = after): ReviewChange[] {
+  const out: ReviewChange[] = [];
+  const pos = (i: number) => `Position ${String(i).padStart(2, '0')}`;
+  const kept = after.order.filter((s) => s < before.recordCount); // memories that were already there
+  for (const slot of after.order) {
+    if (slot >= before.recordCount) {
+      out.push({ slot, memory: getDisplayName(after, slot).name, label: 'New memory', from: 'Not there', to: `${pos(after.order.indexOf(slot))}: ${summary(after, slot)}` });
+    }
+    // A new memory is compared with how it was when added (`created`), so later edits to it are listed too.
+    const was = slot < before.recordCount ? before : created;
+    const memory = getDisplayName(after, slot).name;
+    const oldName = getDisplayName(was, slot).name;
+    if (oldName !== memory) out.push({ slot, memory, label: 'Name', from: oldName, to: memory });
+    for (const f of FIELDS) {
+      const a = getField(was, slot, f);
+      const b = getField(after, slot, f);
+      if (a !== b) {
+        const label = f.section ? `${f.tab}, ${f.section}: ${f.label}` : `${f.tab}: ${f.label}`;
+        out.push({ slot, memory, label, from: formatValue(f, a), to: formatValue(f, b) });
+      }
+    }
+  }
+  // One move is one line. After several, name every memory whose position changed, so none is left out.
+  const moved = movedSlots(before.order, kept);
+  const shown = moved.length > 1 ? kept.filter((s, i) => before.order[i] !== s) : moved;
+  for (const slot of shown) {
+    out.push({
+      slot: null, memory: getDisplayName(after, slot).name, label: 'Place in list',
+      from: pos(before.order.indexOf(slot)), to: pos(after.order.indexOf(slot)),
+    });
+  }
+  return out;
+}
+
+/** Offsets that changed although no known setting lives there. Must be empty before a file is saved. */
+export function unexpectedChanges(before: Bak, after: Bak): number[] {
+  const fieldAt = (r: number) => FIELDS.some((f) => r >= f.offset && r < f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1));
+  const known = (r: number) => (r >= NAME_OFFSET && r < NAME_END) || fieldAt(r);
+  const added = after.recordCount - before.recordCount;
+  const out: number[] = [];
+  // A new memory must be a user memory whose unknown bytes are those of one memory that was already there.
+  for (let slot = before.recordCount; slot < after.recordCount; slot++) {
+    const at = recordOffset(slot);
+    const odd = (source: number) => {
+      const from = recordOffset(source);
+      const bad: number[] = [];
+      for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if (!known(r) && after.bytes[at + r] !== before.bytes[from + r]) bad.push(at + r);
+      return bad;
+    };
+    let best = odd(0);
+    for (let s = 1; s < before.recordCount && best.length; s++) { const o = odd(s); if (o.length < best.length) best = o; }
+    if ((after.bytes[at]! | (after.bytes[at + 1]! << 8)) !== USER_MARKER) out.push(at);
+    out.push(...best);
+  }
+  for (const { offset } of diffBytes(before.bytes, after.bytes)) {
+    if (offset === ORDER_OFFSET && added >= 0 && after.bytes[offset] === after.recordCount) continue;
+    if (offset >= ORDER_OFFSET + 2 && offset < ORDER_OFFSET + 2 + after.recordCount) continue;
+    const rel = offset - RECORDS_OFFSET;
+    if (rel >= 0 && rel < after.recordCount * RECORD_SIZE) {
+      if (rel >= before.recordCount * RECORD_SIZE || known(rel % RECORD_SIZE)) continue;
+    }
+    out.push(offset);
+  }
+  return out;
+}
+
+/** Plain-language cautions about settings that are allowed but deserve a second look. */
+export function cautions(bak: Bak, slot: number): string[] {
+  const v = (key: string) => getField(bak, slot, FIELD_BY_KEY.get(key)!);
+  const out: string[] = [];
+  if (v('battery_type') === 0 && v('full_charge_mV') > 4200) out.push('Charge voltage is above 4.20 V, the normal limit for LiPo.');
+  if (v('not_balance') === 1 && v('cells') !== 1) out.push('Balancing is off. The charger will not even out the cells of a multi-cell pack.');
+  if (v('charge_mode') === 3 && v('balance_over_charge_mV') > 0) out.push('Balance over charge is above 0, so cells can go past the set charge voltage.');
+  const mAh = v('capacity_mAh');
+  if (mAh > 0 && v('charge_current_A') * 1000 > mAh * 3) out.push(`Charge current is above 3C for a ${mAh} mAh battery.`);
+  if (v('charge_cut_temp_C') > 60) out.push('Charge cut temperature is above 60 °C.');
+  return out;
+}

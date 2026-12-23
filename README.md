@@ -1,43 +1,83 @@
-# dx8-bak-tool
+# Junsi iCharger DX Series Editor
 
-Unofficial tool to inspect, export to CSV, edit and re-import battery memories from an
-iCharger DX8 `.bak` backup. Not affiliated with Junsi. The file format is reverse-engineered
-from a single backup, so treat it as experimental and keep your original backups.
+> **Work in progress, experimental.** Built on DX8 firmware 1.19. Always confirm your changes on the
+> charger before you connect a battery, and
+> [report back](https://github.com/k8sonlab/icharger-dx-editor/issues) what worked and what did not.
 
-## Requirements
-Node.js >= 22.18. No runtime dependencies. (`npm install` is only needed for `npm run typecheck`.)
+Unofficial web editor and command line tool for the battery memories in an iCharger DX8 `.bak`
+backup. Not affiliated with Junsi. The file format was reverse-engineered from one charger, so keep
+your original backups and treat this as experimental.
 
-## Usage
+**Currently supported: DX8.** DX12 and DX6 are planned; each needs a backup from that charger to work from.
+
+**After restoring an edited file, check battery type, cells, voltages and currents on the charger's
+screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.
+
+## Web editor
+Online at <https://dx-editor.k8sonlab.eu> once published (not live yet).
+
+Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, add new ones from
+a built-in template or an existing memory, review every
+change, and download a new file. "Export JSON" saves all memories with the
+charger model, editor version and a format version (raw record bytes optional), and "Import JSON"
+applies your edits to the open `.bak`, with the same range checks and review. Everything runs in the browser: the file is never uploaded, and the
+page's security policy blocks it from sending data. Files with an unknown header open view-only.
+
 ```
-node src/cli.ts show   private/DX8_SAVE1.bak
-node src/cli.ts export private/DX8_SAVE1.bak memories.csv
-# edit memories.csv in a spreadsheet or editor
-node src/cli.ts import private/DX8_SAVE1.bak memories.csv private/edited.bak
-node src/cli.ts diff   private/DX8_SAVE1.bak private/edited.bak
+npm install
+npm run dev      # local development
+npm run build    # static site in dist/, can be served from any web host
 ```
-- Import never writes over its inputs and refuses to overwrite an existing file without `--force`.
-- Only cells you actually changed are applied; every other byte is copied through untouched.
-- Values are range-checked. Low-confidence fields are read-only.
-- After restoring an edited file on the charger, check currents, voltages and cell count on its screen before connecting a battery.
 
-## Reference
-Setting names and ranges come from the DX8 English manual 1.0.2 (`icharger dx8 en manual.pdf`). What is mapped and what is still unknown: `docs/unknowns.md`.
+### GitHub Pages
+In Settings > Pages set the source to "GitHub Actions", then run the workflow "Publish to GitHub Pages".
+To publish from a branch other than `main`, first allow it in Settings > Environments > github-pages.
 
-## Tests
+## Releases
+```
+git tag v0.1.0 && git push origin v0.1.0
+```
+The release workflow runs all checks, then creates a GitHub release with the static site as a zip.
+Tags with a suffix, such as `v0.2.0-rc.1`, become pre-releases.
+
+To release a test branch, open Actions > Release > "Run workflow" and pick the branch. That publishes
+a pre-release such as `v0.1.0-test-1a2b3c4` (the short commit). GitHub shows the button only once the
+workflow is on `main`.
+
+## Command line
+Needs Node.js >= 22.18 and no installed packages.
+```
+node src/cli.ts show   private/orig.bak
+node src/cli.ts set    private/orig.bak private/edited.bak 13 charge_current_A=8.8 charge_mode=fast name=MyPack
+node src/cli.ts move   private/orig.bak private/moved.bak 13 0     # show memory 13 first in the list
+node src/cli.ts copy   private/orig.bak private/added.bak 0 MyNewPack   # new memory from memory 0
+node src/cli.ts export private/orig.bak memories.json          # or .csv; --raw adds the record bytes to JSON
+node src/cli.ts import private/orig.bak memories.json private/edited.bak
+node src/cli.ts diff   private/orig.bak private/edited.bak
+```
+- Output always goes to a new file. An existing one is only replaced with `--force`.
+- Only cells you changed are applied; every other byte is copied through untouched.
+- Values are range-checked. Choices accept their name or number. Field keys: `docs/fields.csv`.
+
+## Adding a setting
+Add one entry to `src/core/fields.ts`. The CLI, JSON, CSV and web form pick it up. Then run
+`npm run docs:fields` and add a test. What is known and unknown: `docs/format.md`, `docs/unknowns.md`.
+
+## Development
 ```
 npm test
+npm run typecheck
 ```
-Uses synthetic data. To also run the real-file round-trip test, put your backup at
-`private/DX8_SAVE1.bak` (the folder is git-ignored; never commit real backups).
+Tests use synthetic data. To also run the real-file round trip, put a backup at `private/DX8_SAVE1.bak`
+(git-ignored; never commit real backups).
 
-## Layout
 ```
-src/core/   parser, field table, CSV logic (no fs, reusable in a browser GUI)
-src/cli.ts  command line wrapper
-docs/       format.md (what is known), fields.csv (field map with confidence)
-tests/
+src/core/   parser, field table, JSON, CSV, review checks (no Node APIs, shared by CLI and web)
+src/cli.ts  command line
+web/        web editor (plain TypeScript, built with Vite)
+docs/       file format notes and field map
 ```
-See `CLAUDE.md` for the project brief and next steps.
 
 ## License
-Choose one before publishing (MIT is common).
+Copyright (C) 2026 V. Aretakis. Licensed under the GNU Affero General Public License, version 3 only
+(AGPL-3.0-only), see `LICENSE`. The charger manual in this repository belongs to Junsi and is not covered.

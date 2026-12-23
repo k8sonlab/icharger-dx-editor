@@ -5,7 +5,7 @@
 // so an unedited CSV produces a byte-identical .bak. raw_hex is informational and is
 // never written back; every byte not covered by a field or the name is left untouched.
 
-import { FIELDS } from './fields.ts';
+import { FIELDS, parseFieldInput } from './fields.ts';
 import { getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 
 function quote(v: string): string {
@@ -32,7 +32,11 @@ export function exportCsv(bak: Bak): string {
   return lines.join('\n') + '\n';
 }
 
-export function parseCsv(text: string): string[][] {
+export function parseCsv(input: string): string[][] {
+  // Spreadsheets may add a byte order mark, and in many countries save with ";" between the cells.
+  const text = input.replace(/^\uFEFF/, '');
+  const head = text.split(/[\r\n]/, 1)[0]!;
+  const sep = head.includes(';') && !head.includes(',') ? ';' : ',';
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
@@ -44,7 +48,7 @@ export function parseCsv(text: string): string[][] {
         if (text[i + 1] === '"') { cell += '"'; i++; } else inQuotes = false;
       } else cell += c;
     } else if (c === '"') inQuotes = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === sep) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && text[i + 1] === '\n') i++;
       row.push(cell); cell = '';
@@ -86,11 +90,12 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
     for (const f of FIELDS) {
       const idx = col(f.key);
       if (idx < 0 || row[idx] === undefined || row[idx] === '') continue;
-      const want = Number(row[idx]);
+      const want = parseFieldInput(f, row[idx]!);
       const have = getField(bak, slot, f);
       if (Number.isNaN(want)) throw new Error(`Row ${n + 2}, ${f.key}: "${row[idx]}" is not a number`);
       if (Math.abs(want - have) > 1e-9) {
-        setField(bak, slot, f.key, want);
+        try { setField(bak, slot, f.key, want); }
+        catch (e) { throw new Error(`Row ${n + 2}: ${(e as Error).message}`); }
         changes.push({ slot, column: f.key, from: have.toFixed(f.decimals), to: want.toFixed(f.decimals) });
       }
     }
