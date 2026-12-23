@@ -41,7 +41,7 @@ test('a Duo backup can be edited, and only its own export goes back in', () => {
   const same = parseBak(syntheticDuoBak());
   assert.deepEqual(applyJson(same, exportJson(same, { appVersion: 't' })), []);
   assert.deepEqual(same.bytes, syntheticDuoBak());
-  applyJson(same, json);
+  applyJson(same, exportJson(bak, { appVersion: 't' }));
   assert.equal(getField(same, 0, FIELD_BY_KEY.get('charge_current_A')!), 40);
   assert.deepEqual(same.bytes, bak.bytes);
 });
