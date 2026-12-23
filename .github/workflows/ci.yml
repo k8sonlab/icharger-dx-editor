@@ -34,7 +34,7 @@ jobs:
         run: |
           docker run -d --name web -p 8080:8080 --read-only --tmpfs /tmp --cap-drop ALL dx8-editor:ci
           curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz
-          curl -fsS http://localhost:8080/ | grep -q "iCharger DX8/12 Editor"
+          curl -fsS http://localhost:8080/ | grep -q "Junsi iCharger DX Series Editor"
 
   chart:
     runs-on: ubuntu-latest
