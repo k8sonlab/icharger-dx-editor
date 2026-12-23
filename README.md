@@ -1,11 +1,12 @@
 # Junsi iCharger Backup Editor
 
-> **Work in progress, experimental.** Built on DX8 firmware 1.19. Always confirm your changes on the
-> charger before you connect a battery, and
+> **Experimental.** No file made by this tool has been confirmed on a charger yet. It is worked out
+> from backups of the DX8 (firmware 1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19). Keep your
+> original backup, check every value on the charger before you connect a battery, and
 > [report back](https://github.com/k8sonlab/icharger-dx-editor/issues) what worked and what did not.
 
 Unofficial web editor and command line tool for the battery memories in an iCharger DX8 `.bak`
-backup. Not affiliated with Junsi. The file format was reverse-engineered from one charger, so keep
+backup. Not affiliated with Junsi. The file formats were reverse-engineered from a few backups, so keep
 your original backups and treat this as experimental.
 
 **Supported:** DX8.
