@@ -5,7 +5,7 @@ import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
   batteryType, diffBytes, formatChoice, getDisplayName, getField, recordOffset, type Bak,
 } from './bak.ts';
-import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, appliesTo, fieldFor, formatValue, type FieldDef } from './fields.ts';
+import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, VOLTAGES, appliesTo, fieldFor, formatValue, type BatteryType, type FieldDef } from './fields.ts';
 
 // First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which
 // of them identify the model and which the firmware, so a mismatch means "do not edit".
@@ -141,13 +141,17 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
   return out;
 }
 
+const WARN_ABOVE_DEFAULT: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO'];
+
 /** Plain-language cautions about settings that are allowed but deserve a second look. */
 export function cautions(bak: Bak, slot: number): string[] {
   const type = batteryType(bak, slot);
   // A setting the battery type does not have reads as 0, so it raises nothing.
   const v = (key: string) => (appliesTo(FIELD_BY_KEY.get(key)!, type) ? getField(bak, slot, FIELD_BY_KEY.get(key)!) : 0);
   const out: string[] = [];
-  if (type === 'LiPo' && v('full_charge_mV') > 4200) out.push('Charge voltage is above 4.20 V, the normal limit for LiPo.');
+  // The manual's default for each lithium type is also the value above which the charger warns.
+  const normal = WARN_ABOVE_DEFAULT.includes(type as BatteryType) ? VOLTAGES.charge[type as BatteryType]!.def : undefined;
+  if (normal !== undefined && v('full_charge_mV') > normal) out.push(`Charge voltage is above ${(normal / 1000).toFixed(2)} V, the normal limit for ${type}.`);
   if (v('not_balance') === 1 && v('cells') !== 1) out.push('Balancing is off. The charger will not even out the cells of a multi-cell pack.');
   if (v('not_balance') === 0 && v('charge_mode') === 3 && v('balance_over_charge_mV') > 0) out.push('Balance over charge is above 0, so cells can go past the set charge voltage.');
   if (type === 'LiIo' || type === 'LiFe' || type === 'LiHV' || type === 'LTO') out.push(`Where ${type} voltages are stored is not yet confirmed on a charger. Check them there.`);

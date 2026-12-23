@@ -73,7 +73,8 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
   const changes: Change[] = [];
 
   // Exports from before format 2 put the LiPo voltage under every battery type.
-  const oldExport = col('raw_hex') >= 0 && col('format_version') < 0;
+  const unversioned = col('format_version') < 0;
+  const oldExport = unversioned && col('raw_hex') >= 0;
 
   for (const [n, row] of rows.slice(1).entries()) {
     const slot = Number(row[col('slot')]);
@@ -99,6 +100,10 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
       const have = getField(bak, slot, f);
       if (Number.isNaN(want)) throw new Error(`Row ${n + 2}, ${f.key}: "${row[idx]}" is not a number`);
       if (Math.abs(want - have) > 1e-9) {
+        // Without the version column the value may be a LiPo one, left over from an old export with raw_hex removed.
+        if (unversioned && f.offsets && batteryType(bak, slot) !== 'LiPo') {
+          throw new Error(`Row ${n + 2}, ${f.key}: add a format_version column holding 2 to change the voltages of a ${batteryType(bak, slot)} memory`);
+        }
         try { setField(bak, slot, f.key, want); }
         catch (e) { throw new Error(`Row ${n + 2}: ${(e as Error).message}`); }
         changes.push({ slot, column: f.key, from: have.toFixed(f.decimals), to: want.toFixed(f.decimals) });

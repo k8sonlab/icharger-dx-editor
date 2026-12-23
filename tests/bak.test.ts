@@ -1,4 +1,4 @@
-import { unexpectedChanges } from '../src/core/review.ts';
+import { cautions, unexpectedChanges } from '../src/core/review.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -140,8 +140,10 @@ test('old exports do not put the LiPo voltage into other battery types', () => {
   const old = JSON.stringify({ format: 'icharger-dx-memories', formatVersion: 1, model: 'DX8', memories: [{ slot: 2, settings: { full_charge_mV: 3700 } }] });
   assert.deepEqual(applyJson(bak, old), []);
   assert.deepEqual(applyCsv(bak, 'slot,full_charge_mV,raw_hex\n2,3700,00\n'), []);
+  assert.throws(() => applyCsv(bak, 'slot,full_charge_mV\n2,3700\n'), /format_version/); // old export without raw_hex
   assert.deepEqual(bak.bytes, before);
-  assert.equal(applyCsv(bak, 'slot,full_charge_mV\n2,3700\n').length, 1);
+  assert.equal(applyCsv(bak, 'slot,full_charge_mV,format_version\n2,3700,2\n').length, 1);
+  assert.match(cautions(bak, 2).join(' '), /above 3\.60 V, the normal limit for LiFe/);
 });
 
 test('renaming works like the charger', () => {
