@@ -28,13 +28,42 @@ Live values, by register offset: 4 current (10 mA, signed), 5 input and 6 output
 0x8000 means "no value". Read on a DX8 without a battery only; the scale of the current is not confirmed yet.
 
 ## Safety
-- The only register written is 0x8001, the memory selection. It is put back afterwards. There is no general write
-  function on purpose.
+- Reading writes only 0x8001, the memory selection. It is put back afterwards.
+- `mayWrite()` lists every register and value that can be written: the memory selection, the 96 registers of the
+  selected memory, the 33 of the memory list, the order lock, and orders 4 and 5. Starting a channel and the charger
+  setup are not in it.
+- Writing needs a model and firmware listed in `WRITABLE`.
 - A pull is refused unless both channels are ready and without current.
 - After a missing answer the connection is dropped, so that a late reply is never taken for another one.
 - The serial number is not kept and not saved.
 - A new model is added to `MODELS` only after reading a real one.
 
+## Writing a memory
+Order of work in `writeMemory()`: both channels ready; select the memory; read it and stop unless it is what was pulled;
+write 0x8C00 in blocks of at most 28 registers; 0x55AA to 0x8003 (unlock); order 5 to 0x8004 (save); 0 to 0x8003 (lock);
+visit another memory, select this one again, read it and compare all 192 bytes; put the selection back.
+
+The sequence comes from Junsi's document. Tried on one DX8 (firmware 1.19, 2026-12-23): one capacity was changed, read back
+and restored. The other memories, the list and the setup stayed the same.
+
+## Adding a memory
+`addMemory()` selects the first free slot, stores the memory there (order 5) and checks it. Only then does it write
+the list at 0x8800, in blocks of 28 and 5 registers, store it with order 4 and read it back. If the charger holds any
+other list than the old or the new one, the old list is put back at once. 
+
+## Deleting a memory
+Seen on the DX8 when a memory was deleted with its own menu (2026-12-23): the count went down, the entries after the
+deleted one moved up and the last entry became 0xFF. No other memory changed its slot, and the deleted one's bytes stayed
+where they were. So the slots in the list can have gaps. `deleteMemory()` writes the same list.
+
+Tried on the same DX8: a memory was added in the free slot, and another was deleted, put back and deleted again. A separate
+read showed the expected list, with all other memories and the setup unchanged. Restoring a `.bak` with a gap has not been tried.
+
+Tried on one DX8 (firmware 1.19, 2026-12-23): a copy was added as memory 22. A separate read showed it in the list, with
+the other 21 memories and the setup unchanged.
+
 ## To check
+- A changed value (not only a name) as shown on the charger's screen, and changing one from the browser. The tries above ran
+  the same code from Node.js; from the browser, a memory was deleted on a real DX8.
 - Selected input source: register 0x8417 (23) should match 0x22E in a `.bak`. Change it once to confirm.
 - DX12: its device ID and block sizes.

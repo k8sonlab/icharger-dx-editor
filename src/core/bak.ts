@@ -28,8 +28,8 @@ export interface MemoryRecord {
 
 export interface Bak {
   bytes: Uint8Array; // private copy; mutated only through the setters below
-  recordCount: number;
-  order: number[]; // display order, as stored in the order table
+  recordCount: number; // memories in the list
+  order: number[]; // their slots in display order. Deleting a memory on the charger leaves its slot out, so there can be gaps
   warnings: string[];
   charger: Charger;
 }
@@ -47,19 +47,23 @@ export function parseBak(input: Uint8Array): Bak {
     throw new Error('Record area runs past end of file');
   }
   const order = Array.from(bytes.subarray(ORDER_OFFSET + 2, ORDER_OFFSET + 2 + recordCount));
-  const sorted = [...order].sort((a, b) => a - b);
-  if (sorted.some((v, i) => v !== i)) warnings.push('Order table is not a permutation of 0..count-1');
+  if (!validOrder(order)) warnings.push('Order table names a memory twice, or one that cannot exist');
   return { bytes, recordCount, order, warnings, charger: detectCharger(bytes) };
 }
+
+/** Every slot once, and none beyond what the charger holds. */
+export function validOrder(order: readonly number[]): boolean {
+  return new Set(order).size === order.length && order.every((s) => s < MAX_MEMORIES);
+}
+
+export const hasMemory = (bak: Bak, slot: number): boolean => bak.order.includes(slot);
 
 export function recordOffset(slot: number): number {
   return RECORDS_OFFSET + slot * RECORD_SIZE;
 }
 
 function assertSlot(bak: Bak, slot: number): void {
-  if (!Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount) {
-    throw new Error(`Slot ${slot} out of range (0..${bak.recordCount - 1})`);
-  }
+  if (!hasMemory(bak, slot) || slot >= MAX_MEMORIES) throw new Error(`Slot ${slot} out of range: there is no memory in it`);
 }
 
 /** Every writer calls this: a view-only file is never changed. */
@@ -122,9 +126,12 @@ export function setName(bak: Bak, slot: number, name: string): void {
   for (let i = keepLost ? 1 : 0; i < name.length; i++) bak.bytes[start + i] = name.charCodeAt(i);
 }
 
+export const isBuiltIn = (bak: Bak, slot: number): boolean => (bak.bytes[recordOffset(slot)]! | (bak.bytes[recordOffset(slot) + 1]! << 8)) !== USER_MARKER;
+
+/** The memories by slot. With gaps, a memory's place in this array is not its slot. */
 export function listRecords(bak: Bak): MemoryRecord[] {
   const out: MemoryRecord[] = [];
-  for (let slot = 0; slot < bak.recordCount; slot++) {
+  for (const slot of [...new Set(bak.order)].filter((s) => s < MAX_MEMORIES).sort((a, b) => a - b)) {
     const offset = recordOffset(slot);
     const marker = bak.bytes[offset]! | (bak.bytes[offset + 1]! << 8);
     const { name, guessed } = getDisplayName(bak, slot);
@@ -279,8 +286,7 @@ export function formatChoice(bak: Bak, slot: number, def: FieldDef): string {
 
 /** A damaged order table is shown as it is, but never rewritten. */
 function assertOrder(bak: Bak): void {
-  const listed = new Set(bak.order.filter((s) => s < bak.recordCount));
-  if (bak.order.length !== bak.recordCount || listed.size !== bak.recordCount) {
+  if (bak.order.length !== bak.recordCount || !validOrder(bak.order)) {
     throw new Error('The order table is damaged, so memories cannot be moved or added');
   }
 }
@@ -288,8 +294,8 @@ function assertOrder(bak: Bak): void {
 /** Moves the memory in physical `slot` to display position `pos` (0 = first). Only the order table changes. */
 export function moveInOrder(bak: Bak, slot: number, pos: number): void {
   assertEditable(bak);
-  assertSlot(bak, slot);
   assertOrder(bak);
+  assertSlot(bak, slot);
   if (!Number.isInteger(pos) || pos < 0 || pos >= bak.recordCount) {
     throw new Error(`Position ${pos} out of range (0..${bak.recordCount - 1})`);
   }
@@ -300,15 +306,16 @@ export function moveInOrder(bak: Bak, slot: number, pos: number): void {
 }
 
 /**
- * Adds a user memory as a copy of the one in `source`, the way the charger does it: the record goes after the
- * last one, the count goes up, it is listed right after its source and its run counter starts at 0.
- * Returns the new slot.
+ * Adds a user memory as a copy of the one in `source`, the way the charger does it: the record goes in the first free
+ * slot, the count goes up, it is listed right after its source and its run counter starts at 0. Slots in `avoid`
+ * are not taken. Returns the new slot.
  */
-export function addMemory(bak: Bak, source: number, name: string): number {
+export function addMemory(bak: Bak, source: number, name: string, avoid: readonly number[] = []): number {
   assertEditable(bak);
-  assertSlot(bak, source);
   assertOrder(bak);
-  const slot = bak.recordCount;
+  assertSlot(bak, source);
+  let slot = 0;
+  while (hasMemory(bak, slot) || avoid.includes(slot)) slot++;
   if (slot >= MAX_MEMORIES) throw new Error(`The charger holds at most ${MAX_MEMORIES} memories`);
   const to = recordOffset(slot);
   const record = bak.bytes.slice(recordOffset(source), recordOffset(source) + RECORD_SIZE);
@@ -317,30 +324,62 @@ export function addMemory(bak: Bak, source: number, name: string): number {
   record.fill(0, NAME_OFFSET, NAME_END);
   const counter = FIELD_BY_KEY.get('run_counter')!.offset;
   record.fill(0, counter, counter + 2);
-  const draft: Bak = { ...bak, bytes: Uint8Array.from(bak.bytes), recordCount: slot + 1 };
+  const draft: Bak = { ...bak, bytes: Uint8Array.from(bak.bytes), order: [...bak.order, slot], recordCount: bak.recordCount + 1 };
   draft.bytes.set(record, to);
   setName(draft, slot, name); // throws before anything in `bak` changes
-  bak.bytes.set(draft.bytes.subarray(to, to + RECORD_SIZE), to);
-  bak.recordCount = slot + 1;
-  bak.bytes[ORDER_OFFSET] = bak.recordCount;
-  bak.order = [...bak.order];
-  bak.order.splice(bak.order.indexOf(source) + 1, 0, slot);
-  bak.order.forEach((s, i) => { bak.bytes[ORDER_OFFSET + 2 + i] = s; });
+  insertMemory(bak, slot, draft.bytes.subarray(to, to + RECORD_SIZE), bak.order.indexOf(source) + 1);
   return slot;
 }
 
-/** Takes back a memory added with addMemory. Bytes freed by it return to what `original` holds. */
-export function removeAddedMemory(bak: Bak, original: Bak, slot: number): void {
+function setOrder(bak: Bak, order: number[]): void {
+  bak.order = order;
+  bak.recordCount = order.length;
+  bak.bytes[ORDER_OFFSET] = order.length;
+  order.forEach((s, i) => { bak.bytes[ORDER_OFFSET + 2 + i] = s; });
+}
+
+/** Puts a record in a free slot and lists it at display position `pos`. */
+export function insertMemory(bak: Bak, slot: number, record: Uint8Array, pos: number): void {
+  assertEditable(bak);
+  assertOrder(bak);
+  if (hasMemory(bak, slot) || slot >= MAX_MEMORIES || bak.recordCount >= MAX_MEMORIES) throw new Error(`Slot ${slot} is not free`);
+  bak.bytes.set(record, recordOffset(slot));
+  setOrder(bak, [...bak.order.slice(0, pos), slot, ...bak.order.slice(pos)]);
+}
+
+/**
+ * Takes a user memory off the list the way a DX8 does: the entries after it move up, the freed entry becomes 0xFF, and
+ * every other memory keeps its slot. The record itself stays, as it does on the charger.
+ */
+export function deleteMemory(bak: Bak, slot: number): void {
+  assertEditable(bak);
   assertSlot(bak, slot);
-  if (slot < original.recordCount) throw new Error('Only a memory added since the file was opened can be removed');
+  assertOrder(bak);
+  if (isBuiltIn(bak, slot)) throw new Error('Built-in memories cannot be deleted');
+  setOrder(bak, bak.order.filter((s) => s !== slot));
+  bak.bytes[ORDER_OFFSET + 2 + bak.recordCount] = 0xff;
+}
+
+/**
+ * Takes back a memory added with addMemory. Memories added after it move to the slot of the one before, so that no gap
+ * is left; the result says where each went. Freed bytes return to what `original` holds.
+ */
+export function removeAddedMemory(bak: Bak, original: Bak, slot: number): Map<number, number> {
+  assertSlot(bak, slot);
+  if (hasMemory(original, slot)) throw new Error('Only a memory added since the file was opened can be removed');
+  const later = bak.order.filter((s) => s > slot && !hasMemory(original, s)).sort((a, b) => a - b);
+  const moved = new Map<number, number>();
+  let free = slot;
+  for (const s of later) {
+    bak.bytes.copyWithin(recordOffset(free), recordOffset(s), recordOffset(s + 1));
+    moved.set(s, free);
+    free = s;
+  }
+  bak.bytes.set(original.bytes.subarray(recordOffset(free), recordOffset(free + 1)), recordOffset(free));
   const last = bak.recordCount - 1;
-  bak.bytes.copyWithin(recordOffset(slot), recordOffset(slot + 1), recordOffset(last + 1));
-  bak.bytes.set(original.bytes.subarray(recordOffset(last), recordOffset(last + 1)), recordOffset(last));
-  bak.order = bak.order.filter((s) => s !== slot).map((s) => (s > slot ? s - 1 : s));
-  bak.order.forEach((s, i) => { bak.bytes[ORDER_OFFSET + 2 + i] = s; });
+  setOrder(bak, bak.order.filter((s) => s !== slot).map((s) => moved.get(s) ?? s));
   bak.bytes[ORDER_OFFSET + 2 + last] = original.bytes[ORDER_OFFSET + 2 + last]!;
-  bak.recordCount = last;
-  bak.bytes[ORDER_OFFSET] = last;
+  return moved;
 }
 
 export interface ByteDiff { offset: number; a: number; b: number }
@@ -357,7 +396,7 @@ export function diffBytes(a: Uint8Array, b: Uint8Array): ByteDiff[] {
 }
 
 /** Human-readable location of an absolute offset, using the field table where it matches. */
-export function describeOffset(offset: number, recordCount = MAX_MEMORIES, charger?: Charger): string {
+export function describeOffset(offset: number, listed: number | readonly number[] = MAX_MEMORIES, charger?: Charger): string {
   if (offset < 0x50) return 'header (0x00-0x4F)';
   if (offset < 0x200) return 'header padding';
   if (offset < 0x2b4) {
@@ -371,7 +410,7 @@ export function describeOffset(offset: number, recordCount = MAX_MEMORIES, charg
   if (offset >= RECORDS_OFFSET && offset < RECORDS_OFFSET + MAX_MEMORIES * RECORD_SIZE) {
     const slot = Math.floor((offset - RECORDS_OFFSET) / RECORD_SIZE);
     const rel = (offset - RECORDS_OFFSET) % RECORD_SIZE;
-    const tag = slot < recordCount ? '' : ' (beyond record count)';
+    const tag = (typeof listed === 'number' ? slot < listed : listed.includes(slot)) ? '' : ' (not in the list)';
     if (rel < 2) return `record ${slot}${tag}: marker`;
     if (rel < NAME_END) return `record ${slot}${tag}: name area (+0x${rel.toString(16)})`;
     const f = FIELDS.filter((d) => Object.values(d.offsets ?? { LiPo: d.offset }).some((o) => rel >= o && rel < o + (d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1)));
