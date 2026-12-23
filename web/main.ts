@@ -467,6 +467,14 @@ function render(): void {
   const scroll = document.querySelector('.memories')?.scrollTop ?? 0;
   byId('actions').hidden = !s;
   byId('filename').textContent = s ? s.fileName : '';
+  const device = byId('device');
+  device.hidden = !s;
+  if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
+    const known = isKnownCharger(s.bak);
+    device.textContent = known ? 'DX8' : 'Unrecognized charger';
+    device.className = known ? 'badge' : 'badge unknown';
+    device.title = known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+  }
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';
   app.replaceChildren(memoryList(s), editor(s));
