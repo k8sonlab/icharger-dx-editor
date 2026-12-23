@@ -358,6 +358,10 @@ function render(): void {
   button.textContent = n ? `Review and save (${n})` : 'Review and save';
 }
 
+const convertMenu = byId('convert') as HTMLDetailsElement;
+document.addEventListener('click', (e) => { if (!convertMenu.contains(e.target as Node)) convertMenu.open = false; });
+convertMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { convertMenu.open = false; convertMenu.querySelector('summary')!.focus(); } });
+
 byId('close').addEventListener('click', closeFile);
 byId('review').addEventListener('click', () => { if (session) reviewDialog(session); });
 byId('version').textContent = `Version ${__APP_VERSION__}`;

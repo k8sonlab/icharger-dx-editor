@@ -12,9 +12,20 @@
 <body>
 <header class="top">
   <div class="brand"><strong>DX8 Memory Editor</strong> <span id="filename"></span></div>
-  <div class="actions" id="actions" hidden>
-    <button type="button" id="close">Close file</button>
-    <button type="button" id="review" class="primary">Review and save</button>
+  <div class="actions">
+    <!-- Placeholder: converting needs a mapped DX12 file. See "Next steps" in CLAUDE.md. -->
+    <details class="menu" id="convert">
+      <summary class="button">Convert</summary>
+      <div class="menu-items">
+        <button type="button" disabled aria-describedby="convert-note">DX8 to DX12</button>
+        <button type="button" disabled aria-describedby="convert-note">DX12 to DX8</button>
+        <p class="hint" id="convert-note">Not available yet. The DX12 file format has not been worked out.</p>
+      </div>
+    </details>
+    <div class="actions" id="actions" hidden>
+      <button type="button" id="close">Close file</button>
+      <button type="button" id="review" class="primary">Review and save</button>
+    </div>
   </div>
 </header>
 <p class="notice" id="notice" role="alert" hidden></p>
