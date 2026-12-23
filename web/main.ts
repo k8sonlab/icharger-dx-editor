@@ -7,7 +7,6 @@ import {
 } from '../src/core/fields.ts';
 import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
-import { CHARGERS } from '../src/core/chargers.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
@@ -105,7 +104,7 @@ function startScreen(): HTMLElement {
     el('h1', {}, 'Edit your battery memories'),
     el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
     el('ul', { class: 'chargers', 'aria-label': 'Chargers' },
-      ...CHARGERS.map((c) => el('li', { class: c.viewOnly ? undefined : 'ready' }, el('strong', {}, c.name), c.viewOnly ? ' view only' : ' supported')),
+      el('li', { class: 'ready' }, el('strong', {}, 'DX8'), ' supported'),
       el('li', {}, el('strong', {}, 'DX6'), ' planned'),
       el('li', {}, el('strong', {}, 'DX12'), ' planned')),
     el('div', { class: 'drop' },
