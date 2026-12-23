@@ -45,10 +45,19 @@ main { flex: 1; min-height: 0; }
 footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1.5rem; padding: .9rem 1.25rem; background: var(--panel); border-top: 1px solid var(--line); color: var(--soft); font-size: .85rem; }
 footer strong { color: var(--ink); }
 footer a { color: var(--accent); }
-.brand .beta { margin-left: .5rem; padding: .05rem .55rem; border: 0; border-radius: 999px; background: var(--changed-bg); color: var(--changed); font-size: .8rem; font-weight: 600; }
-.brand .beta:hover, .brand .beta:focus-visible { text-decoration: underline; }
-.beta-info { position: fixed; inset: 3.5rem auto auto 1.25rem; margin: 0; width: min(22rem, calc(100vw - 2.5rem)); padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); font-size: .9rem; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
-.beta-info:popover-open { display: grid; gap: .5rem; }
+.brand .beta { margin-left: .5rem; padding: .05rem .6rem; border: 1px solid var(--accent); border-radius: 999px; background: var(--pick); color: var(--ink); font-size: .8rem; font-weight: 600; }
+.brand .beta span { margin: 0 0 0 .15rem; color: var(--accent); }
+.beta-info { position: fixed; inset: 3.5rem auto auto 1.25rem; margin: 0; width: min(26rem, calc(100vw - 2.5rem)); max-height: calc(100dvh - 5rem); overflow-y: auto; padding: 1.1rem 1.2rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); font-size: .9rem; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+.beta-info:popover-open { display: grid; gap: .6rem; }
+.beta-info h2 { margin: 0; font-size: 1.1rem; }
+.beta-info h3 { margin: .3rem 0 -.2rem; font-size: .85rem; font-weight: 600; color: var(--soft); }
+.beta-info ul { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.beta-info li { position: relative; padding-left: 1.4rem; }
+.beta-info li::before { content: "\25CB" / ""; position: absolute; left: 0; color: var(--soft); }
+.beta-info .tried li::before { content: "\2713" / ""; color: var(--accent); font-weight: 700; }
+.beta-info p { margin: 0; }
+.beta-info .care { padding: .55rem .7rem; border-radius: 6px; background: var(--changed-bg); color: var(--changed); font-weight: 600; }
+.beta-info .from { color: var(--soft); font-size: .85rem; }
 .beta-info a { color: var(--accent); font-weight: 600; }
 
 .start { width: 100%; max-width: 52rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
