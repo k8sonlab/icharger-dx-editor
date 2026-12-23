@@ -8,7 +8,9 @@ Unofficial web editor and command line tool for the battery memories in an iChar
 backup. Not affiliated with Junsi. The file format was reverse-engineered from one charger, so keep
 your original backups and treat this as experimental.
 
-**Currently supported: DX8.** DX12 and DX6 are planned; each needs a backup from that charger to work from.
+**Supported:** DX8.
+
+**Planned:** DX6, DX12, S6, S8, 406 Duo, 4010 Duo, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
 
 **After restoring an edited file, check battery type, cells, voltages and currents on the charger's
 screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.
