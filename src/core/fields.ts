@@ -342,6 +342,18 @@ export const FIELDS: readonly FieldDef[] = [
     notes: 'Manual: 0.05-30 A, default 1 A. Diff: 1 A (100) -> 30 A (3000), 10 mA units.',
   },
   {
+    key: 'extra_discharge', tab: 'Discharge', section: 'Advanced', label: 'Extra discharge',
+    offset: 0x42, kind: 'u8', bit: 0, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: BALANCED, confidence: 'high', writable: true,
+    notes: 'Bit 0. Confirmed by restoring a file with each combination of the two switches and reading them on a DX8.',
+  },
+  {
+    key: 'discharge_balance', tab: 'Discharge', section: 'Advanced', label: 'Balance while discharging',
+    offset: 0x42, kind: 'u8', bit: 1, scale: 1, decimals: 0, min: 0, max: 1, options: ON_OFF,
+    types: BALANCED, confidence: 'high', writable: true,
+    notes: 'Bit 1. Confirmed by restoring a file with each combination of the two switches and reading them on a DX8.',
+  },
+  {
     key: 'discharge_cut_temp_C', tab: 'Discharge', section: 'Safety', label: 'Cut temperature',
     offset: 0x97, kind: 'u16', scale: 0.1, decimals: 1, min: 20, max: 80, unit: '°C',
     types: PROGRAMS,

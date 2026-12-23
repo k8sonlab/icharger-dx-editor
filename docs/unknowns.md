@@ -10,7 +10,6 @@ See `docs/fields.csv` (generated from `src/core/fields.ts`), with the evidence f
 ## Not mapped yet
 | Setting | Hint | Test |
 |---|---|---|
-| Discharge: Balance Enable, Extra Discharge Enable | both in +0x42 from one combined diff: probably bit 1 and bit 0 | toggle each on its own |
 | Regenerative: Channel Join | +0x99, changed together with other settings; shown read-only | change it on its own |
 | Channel Mode, auto save, log save to SD | unknown | toggle each |
 | Balance Only program settings | unknown | change one |
