@@ -68,9 +68,12 @@ async function openFile(file: File): Promise<void> {
       fileName: file.name, original, bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
       slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
     };
+    if (bak.charger.untried && !bak.charger.viewOnly) {
+      notice(`Editing ${bak.charger.name} files has not been tried on a charger yet. Keep your original backup, and check every value on the charger after restoring.`);
+    }
     if (session.readOnly) {
       notice(bak.charger.viewOnly
-        ? `View only: ${bak.charger.name} backups can be read, but editing stays off until a restored file has been checked on that charger.`
+        ? `View only: this ${bak.charger.name} backup is from a firmware this tool has not seen, so editing is switched off.`
         : 'View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
     }
   } catch (e) {
@@ -116,7 +119,7 @@ function startScreen(): HTMLElement {
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
       el('li', {}, 'Keep the original backup. This page never changes it.'),
-      el('li', {}, 'The file format was worked out from one DX8, without documentation from the maker.'),
+      el('li', {}, 'The file formats were worked out from a few backups, without documentation from the maker.'),
       el('li', {}, 'After restoring, check the battery type, cells, voltages and currents on the charger before you connect a battery. Wrong values can cause a fire.')));
 }
 
@@ -527,7 +530,8 @@ function reviewDialog(s: Session): void {
     el('div', { class: 'scroll' }, el('table', {},
       el('thead', {}, el('tr', {}, ...['Memory', 'Setting', 'Before', 'After'].map((h) => el('th', { scope: 'col' }, h)))),
       el('tbody', {}, ...changes.map((c) => el('tr', {}, ...[c.memory, c.label, c.from, c.to].map((t) => el('td', {}, t))))))),
-    ...(warn.length || added ? [el('ul', { class: 'cautions' },
+    ...(warn.length || added || s.bak.charger.untried ? [el('ul', { class: 'cautions' },
+      s.bak.charger.untried && el('li', {}, `No edited ${s.bak.charger.name} file has been restored on a charger yet.`),
       added && el('li', {}, 'Adding memories has not been tested on a charger yet. After restoring, check the whole memory list.'),
       ...warn.map((w) => el('li', {}, w)))] : []),
     el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
@@ -592,11 +596,11 @@ function render(): void {
   device.hidden = !s;
   if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
     const known = isKnownCharger(s.bak);
-    const named = s.bak.charger.viewOnly; // the file says which model it is
+    const named = s.bak.charger.match.model !== undefined; // the file says which model it is
     device.textContent = known || named ? s.bak.charger.name : 'Unrecognized charger';
     device.className = known || named ? 'badge' : 'badge unknown';
-    device.title = named ? 'Named in the file. It opens view only' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
-    // A view-only file can be copied into a DX8 backup. Other directions need the target to be editable.
+    device.title = named ? 'Named in the file' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+    // Duo memories can be copied into a DX8 backup. No other direction is offered yet.
     const into = named ? ['DX8'] : [];
     const later = ['DX6', 'DX8', 'DX12'].filter((m) => !into.includes(m) && !(known && m === 'DX8'));
     byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'),

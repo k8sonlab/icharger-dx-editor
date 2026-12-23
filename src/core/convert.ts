@@ -28,6 +28,7 @@ function templateFor(target: Bak, type: string): number | undefined {
 function assertPair(source: Bak, target: Bak): void {
   if (source.charger.id === target.charger.id) throw new Error(`Both files are ${target.charger.name} backups`);
   if (!isKnownCharger(target)) throw new Error(`Converting needs a backup from a charger this tool can edit, such as the DX8, to add the memories to`);
+  if (target.charger.untried) throw new Error(`Converting into a ${target.charger.name} is not available yet`);
   const bad = [...layoutProblems(source), ...layoutProblems(target)];
   if (bad.length) throw new Error(bad.join(' '));
 }

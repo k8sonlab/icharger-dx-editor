@@ -23,9 +23,10 @@ export function layoutProblems(bak: Bak): string[] {
   return out;
 }
 
-/** False when the header differs from the only charger this tool was verified against. */
+/** False when this file must not be edited: another charger, or a firmware this tool has not seen. */
 export function isKnownCharger(bak: Bak): boolean {
-  return !bak.charger.viewOnly && headerMatches(bak.charger, bak.bytes);
+  // A charger that names itself in the file needs no header to be recognised.
+  return !bak.charger.viewOnly && (bak.charger.match.model !== undefined || headerMatches(bak.charger, bak.bytes));
 }
 
 export interface ReviewChange { slot: number | null; memory: string; label: string; from: string; to: string }
