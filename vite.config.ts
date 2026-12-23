@@ -12,7 +12,7 @@ function appVersion(): string {
     const branch = process.env['GITHUB_REF_NAME'] || git('rev-parse', '--abbrev-ref', 'HEAD');
     return branch === 'main' ? version : `${version}-test-${git('rev-parse', '--short=7', 'HEAD')}`;
   } catch {
-    return version; // no git here, for example inside the container build
+    return version; // no git here, for example in a downloaded source zip
   }
 }
 

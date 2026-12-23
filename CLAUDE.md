@@ -2,7 +2,7 @@
 
 Unofficial, reverse-engineered tool for the Junsi iCharger DX8 backup file (`.bak`):
 inspect, export battery memories to CSV, edit, re-import into a NEW `.bak`, and diff two backups.
-A browser editor in `web/` uses the same core. Dockerfile, Helm chart (`charts/dx8-editor`) and release workflows are included.
+A browser editor in `web/` uses the same core. It is published to GitHub Pages; CI and release workflows are included. No container or Helm chart (removed on purpose).
 
 ## Ground rules
 - `src/core/` must stay free of Node-only APIs (no `fs`, no `process`) so the GUI can reuse it unchanged. File access belongs in `src/cli.ts`.

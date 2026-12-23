@@ -26,19 +26,6 @@ npm run dev      # local development
 npm run build    # static site in dist/, can be served from any web host
 ```
 
-### Docker
-```
-docker build -t dx8-editor .
-docker run --rm -p 8080:8080 dx8-editor     # http://localhost:8080
-```
-
-### Kubernetes (Helm)
-```
-helm install dx8 charts/dx8-editor                                                  # from this repo
-helm install dx8 oci://ghcr.io/k8sonlab/charts/dx8-editor --version 0.1.0            # from a release
-```
-Set `ingress.enabled=true` and `ingress.hosts` to expose it. All settings: `charts/dx8-editor/values.yaml`.
-
 ### GitHub Pages
 In Settings > Pages set the source to "GitHub Actions", then run the workflow "Publish to GitHub Pages".
 To publish from a branch other than `main`, first allow it in Settings > Environments > github-pages.
@@ -47,13 +34,11 @@ To publish from a branch other than `main`, first allow it in Settings > Environ
 ```
 git tag v0.1.0 && git push origin v0.1.0
 ```
-The release workflow runs all checks, then publishes the container image (amd64 and arm64) and Helm
-chart to ghcr.io and creates a GitHub release with the static site as a zip. Tags with a suffix, such
-as `v0.2.0-rc.1`, become pre-releases. New ghcr.io packages start private: make them public in the
-package settings if others should pull them.
+The release workflow runs all checks, then creates a GitHub release with the static site as a zip.
+Tags with a suffix, such as `v0.2.0-rc.1`, become pre-releases.
 
 To release a test branch, open Actions > Release > "Run workflow" and pick the branch. That publishes
-a pre-release such as `v0.1.0-test-1a2b3c4` (the short commit) and leaves `latest` alone. GitHub shows the button only once the
+a pre-release such as `v0.1.0-test-1a2b3c4` (the short commit). GitHub shows the button only once the
 workflow is on `main`.
 
 ## Command line
@@ -86,8 +71,6 @@ Tests use synthetic data. To also run the real-file round trip, put a backup at 
 src/core/   parser, field table, CSV, review checks (no Node APIs, shared by CLI and web)
 src/cli.ts  command line
 web/        web editor (plain TypeScript, built with Vite)
-charts/     Helm chart
-deploy/     nginx configuration for the container
 docs/       file format notes and field map
 ```
 
