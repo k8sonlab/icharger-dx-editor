@@ -5,11 +5,12 @@ import {
   BATTERY_TYPES, VOLTAGES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
   type BatteryType, type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, changeType, retypeProblem, batteryType, listRecords, moveInOrder, parseBak, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { convert, planConversion } from '../src/core/convert.ts';
 import { formatSystem, getSystem, systemProblem, systemSize, type SystemField } from '../src/core/system.ts';
 import { CHARGERS, type Charger } from '../src/core/chargers.ts';
+import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
@@ -30,6 +31,7 @@ interface Session {
   usb?: UsbSnapshot; // read from a charger or a USB backup, so there is no .bak to save
   live?: boolean; // the live values are shown
   source?: number; // the input source shown in the charger setup, 1 to 4
+  fromDefaults?: boolean; // started from the bundled defaults, not from the person's own backup
   invalid: Map<string, string>; // "slot:key" or "setup:key" -> rejected text, kept so the person can correct it
   saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
 }
@@ -219,6 +221,22 @@ const hasDraft = () => {
 };
 const hasUnsaved = () => session !== null && (hasDraft() || session.invalid.size > 0 || !sameBytes(session.bak.bytes, session.saved));
 
+const DEFAULTS_NOTICE = 'This is a try-out with DX8 defaults, so it cannot be saved as a .bak. To make a file for your charger, open a backup from it.';
+
+/** Opens the bundled DX8 defaults, to try the editor without a backup at hand. */
+function openDefaults(): void {
+  openRequest++;
+  const bytes = dx8Defaults();
+  const bak = parseBak(bytes);
+  disconnect();
+  session = {
+    fileName: 'DX8-defaults.bak', original: parseBak(bytes), bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
+    slot: bak.order[0]!, tab: 'Setup', fromDefaults: true, invalid: new Map(), saved: Uint8Array.from(bytes),
+  };
+  notice(DEFAULTS_NOTICE);
+  render();
+}
+
 // ---------- start screen ----------
 const SUPPORTED = ['DX8'];
 const EXPERIMENTAL = ['406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
@@ -242,7 +260,9 @@ function startScreen(): HTMLElement {
     el('div', { class: 'drop' },
       input,
       el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
-      el('p', {}, 'or drop it anywhere on this page')),
+      el('p', {}, 'or drop it anywhere on this page'),
+      el('button', { type: 'button', onclick: openDefaults }, 'Try it with DX8 defaults'),
+      el('p', { class: 'hint' }, 'No backup at hand? Look around with a blank DX8.')),
     el('div', { class: 'drop' },
       el('button', { type: 'button', id: 'connect', class: 'primary', disabled: !usbSupported, onclick: (e: Event) => {
         const button = e.currentTarget as HTMLButtonElement;
@@ -295,13 +315,50 @@ const rangeText = (f: FieldDef): string => {
   return f.zeroMeans ? `${range}, or 0 for ${f.zeroMeans}` : range;
 };
 
+/** The file as this memory's current type would read it, which is what a setting's "Was" and Undo go by. */
+function asOpened(s: Session): Bak {
+  const at = recordOffset(s.slot) + FIELD_BY_KEY.get('battery_type')!.offset;
+  if (s.baseline.bytes[at] === s.bak.bytes[at]) return s.baseline;
+  const bytes = Uint8Array.from(s.baseline.bytes);
+  bytes[at] = s.bak.bytes[at]!;
+  return { ...s.baseline, bytes };
+}
+
+function retype(s: Session, type: BatteryType): void {
+  changeType(s.bak, s.slot, type, s.baseline);
+  // Rejected entries were typed against the other type's ranges.
+  for (const k of [...s.invalid.keys()]) if (k.startsWith(`${s.slot}:`) && k !== `${s.slot}:name`) s.invalid.delete(k);
+  refreshKeepingFocus('f-battery_type');
+}
+
+function typeRow(s: Session, def: FieldDef): HTMLElement {
+  const { slot, bak } = s;
+  const type = batteryType(bak, slot);
+  const before = batteryType(s.baseline, slot);
+  const id = `f-${def.key}`;
+  const types = bak.charger.retype!;
+  const select = el('select', { id, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => retype(s, (e.target as HTMLSelectElement).value as BatteryType) },
+    ...types.map((t) => el('option', { value: t }, t)));
+  select.value = type;
+  return el('div', { class: `row${type !== before ? ' changed' : ''}` },
+    el('label', { for: id }, def.label),
+    el('div', { class: 'control' }, select,
+      el('p', { id: `${id}-hint`, class: 'hint' }, type === before
+        ? 'Changing it keeps your other settings and sets the cell voltages to the new type\u2019s defaults.'
+        : 'The cell voltages are now this type\u2019s defaults. Check the cell count and currents for this battery.'),
+      type !== before && el('p', { class: 'was' }, `Was ${before}. `,
+        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': 'Undo change to Battery type', onclick: () => retype(s, before as BatteryType) }, 'Undo'))));
+}
+
 function fieldRow(s: Session, def: FieldDef): HTMLElement {
+  if (def.key === 'battery_type' && !s.readOnly && !retypeProblem(s.bak, s.slot)) return typeRow(s, def);
   const { slot, bak } = s;
   const f = fieldFor(def, batteryType(bak, slot), bak.charger);
   const id = `f-${f.key}`;
   const stateKey = `${slot}:${f.key}`;
   const value = getChoice(bak, slot, f);
-  const before = getChoice(s.baseline, slot, f);
+  const opened = asOpened(s);
+  const before = getChoice(opened, slot, f);
   const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
   const rejected = s.invalid.get(stateKey);
   const otherChemistry = f.unmapped === true;
@@ -372,14 +429,16 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
       unit && el('span', { class: 'unit' }, unit));
   }
   // Compared as stored: an import can change what sits behind "Not Balance" without changing what is shown.
-  const changed = [f, merged].some((d) => !!d && getField(bak, slot, d) !== getField(s.baseline, slot, d));
+  const changed = [f, merged].some((d) => !!d && getField(bak, slot, d) !== getField(opened, slot, d));
+  // After a change of type, what the file held may be something the new type does not take.
+  const undoable = opened === s.baseline || !valueProblem(f, getField(opened, slot, f));
   return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
     el('label', { for: id }, f.label),
     el('div', { class: 'control' }, control,
       value === 0 && f.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, f.zeroMeans),
       el('p', { id: `${id}-hint`, class: problem ? 'hint bad' : 'hint' }, problem || hint),
-      changed && el('p', { class: 'was' }, `Was ${formatChoice(s.baseline, slot, f)}. `,
-        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
+      changed && el('p', { class: 'was' }, `Was ${formatChoice(opened, slot, f)}. `,
+        undoable && el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
           s.invalid.delete(stateKey);
           restoreField();
           refreshKeepingFocus(id);
@@ -419,7 +478,7 @@ function nameRow(s: Session): HTMLElement {
       el('p', { id: `${id}-hint`, class: rejected !== undefined ? 'hint bad' : 'hint' },
         rejected !== undefined ? `Enter 1 to ${NAME_MAX} plain characters, without accents or symbols outside ASCII.`
           : builtIn ? 'Built-in memories keep their name.'
-            : guessed ? 'The file does not hold the first letter of this name. "L" is a guess.' : `Up to ${NAME_MAX} characters`),
+            : guessed ? `The file does not hold the first letter of this name. "${name[0]}" is a guess.` : `Up to ${NAME_MAX} characters`),
       name !== before && el('p', { class: 'was' }, `Was ${before}.`)));
 }
 
@@ -550,12 +609,13 @@ function editor(s: Session): HTMLElement {
   const { slot } = s;
   const type = batteryType(s.bak, slot);
   const shown = FIELDS.filter((f) => appliesTo(f, type, s.bak.charger) && !FIELDS.some((o) => o.extraChoice?.key === f.key));
-  const tabs = TABS.filter((t) => shown.some((f) => f.tab === t));
+  const tabOf = (f: FieldDef) => fieldFor(f, type, s.bak.charger).tab;
+  const tabs = TABS.filter((t) => shown.some((f) => tabOf(f) === t));
   if (!tabs.includes(s.tab)) s.tab = 'Setup'; // the memory picked has no such menu
-  const tabFields = shown.filter((f) => f.tab === s.tab);
+  const tabFields = shown.filter((f) => tabOf(f) === s.tab);
   const sections = [...new Set(tabFields.map((f) => f.section ?? ''))];
   // Their charger menus have settings whose place in the file is still unknown.
-  const unmapped = ['Pb', 'Power'].includes(type) || (s.bak.charger.id !== 'DX8' && ['NiMH', 'NiCd'].includes(type));
+  const unmapped = type === 'Pb' || (s.bak.charger.id !== 'DX8' && ['NiMH', 'NiCd'].includes(type));
   const warn = cautions(s.bak, slot);
   const dirty = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
   const selectTab = (t: Tab) => { s.tab = t; render(); byId(`tab-${t}`).focus(); };
@@ -794,7 +854,7 @@ function reviewDialog(s: Session): void {
         s.setup = at === 'setup';
         const input = s.setup && /^input(\d)_/.exec(k);
         if (input) s.source = Number(input[1]);
-        if (!s.setup) { s.slot = Number(at); s.tab = FIELD_BY_KEY.get(k)?.tab ?? 'Setup'; }
+        if (!s.setup) { s.slot = Number(at); const f = FIELD_BY_KEY.get(k); s.tab = f ? fieldFor(f, batteryType(s.bak, s.slot), s.bak.charger).tab : 'Setup'; }
         render();
         byId(`${s.setup ? 's' : 'f'}-${k}`).focus();
       } }, 'Show me')));
@@ -802,9 +862,11 @@ function reviewDialog(s: Session): void {
     return;
   }
   const slots = [...new Set(changes.map((c) => c.slot).filter((x): x is number => x !== null))];
+  const retyped = slots.some((x) => x < s.original.recordCount ? batteryType(s.original, x) !== batteryType(s.bak, x) : batteryType(s.baseline, x) !== batteryType(s.bak, x));
   const added = s.bak.recordCount > s.original.recordCount;
   const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
   if (changes.some((c) => c.memory === 'Charger setup' && c.slot === null)) warn.unshift('Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
+  if (retyped) warn.unshift('A file with a changed battery type has not been tried on a charger yet. After restoring, check that memory\u2019s type, cells, voltages and currents on the charger.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
   const save = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
   dialog.replaceChildren(
@@ -833,6 +895,7 @@ function saveFile(data: BlobPart, type: string, name: string): void {
 }
 
 function download(s: Session): boolean {
+  if (s.fromDefaults) return false;
   const stray = unexpectedChanges(s.original, s.bak);
   if (stray.length || layoutProblems(parseBak(s.bak.bytes)).length) {
     byId('dialog').append(el('p', { class: 'hint bad', role: 'alert' }, 'The file was not saved: a safety check found a change outside the known settings. Please report this problem.'));
@@ -911,7 +974,7 @@ function updateReviewButton(s: Session): void {
   button.hidden = !!s.usb;
   byId('convert').hidden = !!s.usb;
   byId('save-usb').hidden = !s.usb;
-  button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0 && !hasDraft());
+  button.disabled = s.readOnly || s.fromDefaults === true || (n === 0 && s.invalid.size === 0 && !hasDraft());
   button.textContent = n ? `Review and save (${n})` : 'Review and save';
 }
 

@@ -3,7 +3,7 @@ import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { diffBytes, getField, getName, listRecords, parseBak, setField, setName, addMemory, moveInOrder, recordOffset } from '../src/core/bak.ts';
+import { diffBytes, getField, getName, getDisplayName, listRecords, parseBak, setField, setName, addMemory, moveInOrder, recordOffset } from '../src/core/bak.ts';
 import { FIELD_BY_KEY } from '../src/core/fields.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { syntheticBak } from './helpers.ts';
@@ -176,6 +176,39 @@ test('the save review says NiMH and NiCd discharge to a pack voltage', () => {
     setField(bak, 2, 'discharge_cutoff_mV', 7300);
     assert.deepEqual(listChanges(parseBak(bytes), bak).map((c) => c.label), ['Discharge: Discharge pack voltage']);
   }
+});
+
+test('a Power memory keeps its output and three switches', () => {
+  const bytes = syntheticBak();
+  const at = 0x1200 + 0x200;
+  bytes[at + 0x3d] = 9;
+  bytes[at + 0xbd] = 0;
+  const bak = parseBak(Uint8Array.from(bytes));
+  setField(bak, 2, 'power_voltage_mV', 36200);
+  setField(bak, 2, 'power_current_A', 2.4);
+  setField(bak, 2, 'power_lock', 1);
+  setField(bak, 2, 'power_live_update', 1);
+  assert.deepEqual([...bak.bytes.slice(at + 0xb9, at + 0xbe)], [0x68, 0x8d, 0xf0, 0, 5]);
+  assert.throws(() => setField(bak, 2, 'power_current_A', 0.5), /outside allowed range/);
+  assert.throws(() => setField(bak, 0, 'power_voltage_mV', 5000), /not a setting of LiPo/);
+  assert.deepEqual(unexpectedChanges(parseBak(bytes), bak), []);
+  assert.ok(listChanges(parseBak(bytes), bak).every((c) => c.label.startsWith('Power: ')));
+});
+
+test('a copied Power memory shows its lost first letter as P', () => {
+  const bytes = syntheticBak();
+  const at = 0x1200 + 0x200;
+  bytes.fill(0, at + 2, at + 0x20);
+  bytes.set(new TextEncoder().encode('ower_12V'), at + 3);
+  const bak = parseBak(bytes);
+  assert.deepEqual(getDisplayName(bak, 2), { name: 'Power_12V', guessed: true });
+  // An export from before the guess holds the stored spelling: importing it unchanged writes nothing.
+  assert.deepEqual(applyCsv(bak, 'slot,name,format_version\n2,ower_12V,3\n'), []);
+  const old = { format: 'icharger-dx-memories', formatVersion: 3, model: 'DX8', memories: [{ slot: 2, name: 'ower_12V' }] };
+  assert.deepEqual(applyJson(bak, JSON.stringify(old)), []);
+  assert.deepEqual(bak.bytes, bytes);
+  setName(bak, 2, 'Power_5V');
+  assert.equal(bak.bytes[at + 2], 0);
 });
 
 test('old exports do not put the LiPo voltage into other battery types', () => {

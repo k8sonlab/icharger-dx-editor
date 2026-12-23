@@ -16,8 +16,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { convert, planConversion } from './core/convert.ts';
-import { addMemory, describeOffset, diffBytes, batteryType, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
-import { FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './core/fields.ts';
+import { addMemory, changeType, describeOffset, diffBytes, batteryType, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
+import { BATTERY_TYPES, FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
 import { applyJson, exportJson } from './core/json.ts';
 
@@ -79,6 +79,7 @@ function main(argv: string[]): void {
       if (!inp || !out || slotText === undefined || pairs.length === 0) usage();
       const slot = Number(slotText);
       const bak = load(inp);
+      const opened = parseBak(bak.bytes); // what a change of type returns to
       for (const pair of pairs) {
         const eq = pair.indexOf('=');
         if (eq < 1) throw new Error(`Expected key=value, got "${pair}"`);
@@ -89,6 +90,14 @@ function main(argv: string[]): void {
           if (text === have) continue; // rewriting the name area would clear bytes after the name
           setName(bak, slot, text);
           console.log(`slot ${slot} name: ${have} -> ${text}`);
+          continue;
+        }
+        if (key === 'battery_type') {
+          const type = BATTERY_TYPES.find((t) => t.toLowerCase() === text.trim().toLowerCase());
+          if (!type) throw new Error(`battery_type: "${text}" is not one of ${BATTERY_TYPES.join(', ')}`);
+          const have = batteryType(bak, slot);
+          changeType(bak, slot, type, opened);
+          console.log(`slot ${slot} battery_type: ${have} -> ${type}`);
           continue;
         }
         const def = FIELD_BY_KEY.get(key);

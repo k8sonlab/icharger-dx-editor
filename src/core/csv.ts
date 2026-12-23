@@ -6,7 +6,7 @@
 // never written back; every byte not covered by a field or the name is left untouched.
 
 import { FIELDS, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
-import { batteryType, getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
+import { batteryType, getDisplayName, isSameName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 
 function quote(v: string): string {
   return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
@@ -88,7 +88,7 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
     if (nameIdx >= 0) {
       const want = row[nameIdx] ?? '';
       const have = getDisplayName(bak, slot).name;
-      if (want !== have) {
+      if (!isSameName(bak, slot, want)) {
         setName(bak, slot, want);
         changes.push({ slot, column: 'name', from: have, to: want });
       }
