@@ -1,14 +1,20 @@
-# Releases are made from the Actions tab: "Release" > "Run workflow".
+# Merging a pull request into main releases by its title:
+#   fix: ...   a fix release    (0.1.0 -> 0.1.1)
+#   feat: ...  a minor release  (0.1.1 -> 0.2.0)
+# Anything else (docs:, chore:, no prefix) releases nothing. You can also release by hand: "Release" >
+# "Run workflow" on main, and pick fix or minor.
 #
-# On main, pick "fix" (0.1.0 -> 0.1.1) or "minor" (0.1.1 -> 0.2.0). The workflow runs all checks, tags
-# that commit of main, publishes a GitHub release with the web page as a zip, and puts the same build on
-# GitHub Pages. The first release counts from the version in package.json; after that the tags count.
+# A release runs all checks, tags that commit of main, publishes a GitHub release with the web page as a
+# zip, and puts the same build on GitHub Pages. It includes everything on main at that commit. The first
+# release counts from the version in package.json; after that the tags count.
 #
-# On any other branch it makes a test release: <next version>-test-<short commit>, marked as a
-# pre-release, and the public page stays as it is.
+# Run by hand on any other branch, it makes a test release: <next version>-test-<short commit>, marked
+# as a pre-release, and the public page stays as it is.
 name: Release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       bump:
@@ -20,16 +26,47 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release # one at a time, so two runs cannot pick the same version
-
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      bump: ${{ steps.plan.outputs.bump }}
+    steps:
+      - name: Decide what to release
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            bump=$BUMP
+          else
+            # The pull request's title, because a squash merge can take the commit's title instead.
+            title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].title // ""')
+            case "$(sed -E 's/^([a-z]+)(\([^)]*\))?!?:.*/\1:/' <<< "$title")" in
+              fix:) bump=fix ;;
+              feat:) bump=minor ;;
+              *) bump= ;;
+            esac
+          fi
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          echo "Kind of release: ${bump:-none}" >> "$GITHUB_STEP_SUMMARY"
+
   checks:
+    needs: plan
+    if: needs.plan.outputs.bump != ''
     uses: ./.github/workflows/ci.yml
 
   release:
-    needs: checks
+    needs: [plan, checks]
     runs-on: ubuntu-latest
+    # One at a time, so two runs cannot pick the same version. Set here and not for the whole workflow,
+    # so that a merge that releases nothing cannot cancel a release that is waiting.
+    concurrency:
+      group: release
     permissions:
       contents: write # create the tag and the release
     steps:
@@ -39,7 +76,7 @@ jobs:
       - name: Work out the version
         id: v
         env:
-          BUMP: ${{ inputs.bump }}
+          BUMP: ${{ needs.plan.outputs.bump }}
         run: |
           last=$(git tag -l 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
           # With no release tag yet, count from the version in package.json.
@@ -92,6 +129,8 @@ jobs:
     needs: release
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
     permissions:
       pages: write
       id-token: write

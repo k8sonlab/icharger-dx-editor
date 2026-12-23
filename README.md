@@ -30,12 +30,16 @@ npm run build    # static site in dist/, can be served from any web host
 ```
 
 ## Releases
-Open Actions > Release > "Run workflow", keep the branch on `main` and pick the kind of release:
+Merging a pull request into `main` releases according to its title:
 
-| Kind  | Example        |
-|-------|----------------|
-| fix   | 0.1.0 -> 0.1.1 |
-| minor | 0.1.1 -> 0.2.0 |
+| Title starts with | Release | Example        |
+|-------------------|---------|----------------|
+| `fix:`            | fix     | 0.1.0 -> 0.1.1 |
+| `feat:`           | minor   | 0.1.1 -> 0.2.0 |
+| anything else     | none    |                |
+
+A release includes everything on `main`, also earlier merges that released nothing. To release without
+a merge, open Actions > Release > "Run workflow", keep the branch on `main` and pick `fix` or `minor`.
 
 The workflow runs all checks, tags that commit of `main`, creates a GitHub release with the static
 site as a zip, and publishes the same build to GitHub Pages. The first release counts from the version in
