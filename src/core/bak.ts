@@ -1,7 +1,8 @@
 // Core parser/editor for DX8 .bak files. No Node-only APIs here (no fs),
 // so this module can be reused unchanged in a browser GUI.
 
-import { BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef, formatValue } from './fields.ts';
+import { BATTERY_TYPE_OFFSET, EXTRA_CHOICE, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef, formatValue } from './fields.ts';
+export { EXTRA_CHOICE };
 
 export const FILE_SIZE = 0x5a00;
 export const ORDER_OFFSET = 0x0a00;
@@ -151,9 +152,6 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   const raw = Math.round(value / def.scale);
   writeRaw(bak.bytes, recordOffset(slot) + def.offset, def.kind, raw);
 }
-
-/** The value of `extraChoice` in a merged list. */
-export const EXTRA_CHOICE = -1;
 
 /** What the charger's list shows: the field's own value, or EXTRA_CHOICE while the merged on/off field is on. */
 export function getChoice(bak: Bak, slot: number, def: FieldDef): number {

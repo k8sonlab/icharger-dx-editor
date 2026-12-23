@@ -7,7 +7,7 @@ offset,size,key,kind,scale,min,max,confidence,writable,notes
 0x3e,1,cells,u8,1,0,8,high,true,"Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S."
 0x41,1,not_balance,u8,1,0,1,high,true,"Diff: User -> Not Balance changed only +0x41 0 -> 1 and left the charge mode byte alone. Also 1 in the memories named Unbal."
 0x47,1,charge_mode,u8,1,0,3,high,true,"Diffs: Normal 1, Slow 0, Fast 2, User 3. Not Balance leaves this byte at User and sets flag +0x41 = 1 (not exposed)."
-0x48,1,balance_start_V,u8,0.1,0,1.1,high,true,"Diffs: CV-0.1 V = 1, CV-0.2 V = 2, CV-0.5 V = 5, Always = 11 (0x0B), shown as 1.1. Values 0-1.1 are range-checked."
+0x48,1,balance_start_V,u8,0.1,0,1.1,high,true,"Manual: used by every balance mode, not by Not Balance. Diffs: CV-0.1 V = 1, CV-0.2 V = 2, CV-0.5 V = 5, Always = 11 (0x0B), shown as 1.1. Values 0-1.1 are range-checked."
 0x4b,1,balance_diff_mV,u8,1,1,10,high,true,"Manual: 1-10 mV, default 5. Diff: 5 -> 3. Only used in User charge mode."
 0x4c,1,balance_over_charge_mV,u8,1,0,50,high,true,"Manual: 0-50 mV, default 0. Diff: 0 -> 4. The manual warns to keep 0 unless you understand it."
 0x4d,1,balance_set_point_mV,u8,1,1,50,high,true,"Manual: 1-50 mV, default 5. Diff: 5 -> 8."

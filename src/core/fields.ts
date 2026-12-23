@@ -30,7 +30,7 @@ export interface FieldDef {
   display?: { unit: string; factor: number; decimals: number }; // friendlier unit for the web editor
   zeroMeans?: string; // 0 is also allowed and means this (for example 'Off')
   options?: readonly FieldOption[]; // a choice instead of a free number
-  activeWhen?: { key: string; value: number }; // the charger only uses it while another field has this value
+  activeWhen?: { key: string; value?: number; not?: number }; // the charger only uses it while another field has (or has not) this value
   // An on/off field the charger shows as one more choice in this list, not as a setting of its own.
   // Choosing it sets that field to 1 and stores `store` here, which is what the charger was seen to do.
   extraChoice?: { key: string; label: string; store: number };
@@ -41,6 +41,15 @@ export interface FieldDef {
 }
 
 // Battery type byte at +0x3D. Confirmed: built-in slots 0..9 hold 0..9 in this order.
+/** The value of `extraChoice` in a merged list. */
+export const EXTRA_CHOICE = -1;
+
+/** Whether a field is in use, given the choice its `activeWhen` field shows. */
+export function isActive(def: FieldDef, parentValue: number): boolean {
+  const w = def.activeWhen;
+  return !w || (w.not === undefined ? parentValue === w.value : parentValue !== w.not);
+}
+
 export const BATTERY_TYPE_OFFSET = 0x3d;
 export const BATTERY_TYPES = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO', 'NiMH', 'NiCd', 'NiZn', 'Pb', 'Power'] as const;
 
@@ -118,10 +127,10 @@ export const FIELDS: readonly FieldDef[] = [
     notes: 'Menu order: 1 OFF/ON (Current off, Balance on), 2 ON/OFF (Current on, Balance off), 3 OR, 4 AND. Diffs: OFF/ON (default) 0, OR 2, AND 3; ON/OFF = 1 by elimination (the menu has only four options). Check the screen after restoring.',
   },
   {
-    key: 'balance_start_V', tab: 'Charge', label: 'Start balancing at',
-    offset: 0x48, kind: 'u8', scale: 0.1, decimals: 1, min: 0, max: 1.1, options: BALANCE_START,
+    key: 'balance_start_V', tab: 'Charge', section: 'User balance', label: 'Start balancing at',
+    offset: 0x48, kind: 'u8', scale: 0.1, decimals: 1, min: 0, max: 1.1, options: BALANCE_START, activeWhen: { key: 'charge_mode', not: EXTRA_CHOICE },
     confidence: 'high', writable: true,
-    notes: 'Diffs: CV-0.1 V = 1, CV-0.2 V = 2, CV-0.5 V = 5, Always = 11 (0x0B), shown as 1.1. Values 0-1.1 are range-checked.',
+    notes: 'Manual: used by every balance mode, not by Not Balance. Diffs: CV-0.1 V = 1, CV-0.2 V = 2, CV-0.5 V = 5, Always = 11 (0x0B), shown as 1.1. Values 0-1.1 are range-checked.',
   },
   {
     key: 'balance_diff_mV', tab: 'Charge', section: 'User balance', label: 'Balance diff',

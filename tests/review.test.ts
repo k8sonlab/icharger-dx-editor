@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addMemory, removeAddedMemory, getChoice, setChoice, formatChoice, EXTRA_CHOICE, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
-import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, parseFieldInput } from '../src/core/fields.ts';
+import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, isActive, parseFieldInput } from '../src/core/fields.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 import { syntheticBak } from './helpers.ts';
 
@@ -172,4 +172,12 @@ test('charge mode and balancing are one list, as on the charger', () => {
   setField(before, 0, 'not_balance', 1);
   setField(after, 0, 'not_balance', 1);
   assert.deepEqual(lines(), ['Charge: Charge mode|Not Balance (stored as Normal Balance)|Not Balance (stored as Fast Balance)']);
+});
+
+test('balance start is used by every balance mode, the other balance settings only by User', () => {
+  const start = FIELD_BY_KEY.get('balance_start_V')!;
+  const diff = FIELD_BY_KEY.get('balance_diff_mV')!;
+  assert.equal(start.section, diff.section);
+  assert.deepEqual([EXTRA_CHOICE, 0, 1, 2, 3].map((m) => isActive(start, m)), [false, true, true, true, true]);
+  assert.deepEqual([EXTRA_CHOICE, 0, 1, 2, 3].map((m) => isActive(diff, m)), [false, false, false, false, true]);
 });
