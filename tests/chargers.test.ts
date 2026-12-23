@@ -98,7 +98,7 @@ test('a Duo export leaves out voltages whose place on the Duos is not known', ()
   for (const b of [source, target.bytes]) b[RECORDS_OFFSET + 0x3d] = 3; // NiMH
   source[RECORDS_OFFSET + 0x78] ^= 1;
   const other = parseBak(source);
-  assert.equal(JSON.parse(exportJson(other, { appVersion: 't' })).memories[0].settings.discharge_cutoff_mV, undefined);
+  assert.equal(JSON.parse(exportJson(other, { appVersion: 't' })).memories.find((m: { slot: number }) => m.slot === 0).settings.discharge_cutoff_mV, undefined);
   assert.deepEqual(applyJson(target, exportJson(other, { appVersion: 't' })), []);
   assert.deepEqual(applyCsv(target, exportCsv(other)), []);
 });
