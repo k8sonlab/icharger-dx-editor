@@ -129,9 +129,10 @@ export const FIELDS: readonly FieldDef[] = [
     key: 'cells', tab: 'Setup', label: 'Cells',
     offset: 0x3e, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 8, options: named(['Auto', '1S', '2S', '3S', '4S', '5S', '6S', '7S', '8S']),
     types: ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO', 'NiZn', 'Pb'],
-    typeRules: { Pb: { min: 2, max: 15, options: Array.from({ length: 14 }, (_, n) => ({ value: n + 2, label: `${n + 2}S` })) } },
+    // 2 V per cell. A built-in Pb memory holds 0, which the charger shows as 6S.
+    typeRules: { Pb: { min: 0, max: 15, options: [{ value: 0, label: '12 V (6S, default)' }, ...Array.from({ length: 15 }, (_, n) => ({ value: n + 1, label: `${2 * (n + 1)} V (${n + 1}S)`, alias: `${n + 1}S` }))] } },
     confidence: 'high', writable: true,
-    notes: 'Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S; Pb 2-15S.',
+    notes: 'Confirmed by diffs: 3S saved 3, 8S saved 8, Auto saved 0. Manual: Auto (default) or 1-8S. Pb: the DX8 offers 1-15S and shows a stored 0 as 6S (seen on its screen).',
   },
   {
     key: 'capacity_mAh', tab: 'Setup', label: 'Capacity',

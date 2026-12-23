@@ -209,13 +209,15 @@ test('each battery type has only the settings and limits of its charger menus', 
   assert.deepEqual(keys('Power'), ['battery_type', 'log_interval_s', 'run_counter']);
 
   const cells = FIELD_BY_KEY.get('cells')!;
-  assert.equal(formatValue(fieldFor(cells, 'Pb'), 15), '15S');
+  assert.equal(formatValue(fieldFor(cells, 'Pb'), 15), '30 V (15S)');
+  assert.equal(formatValue(fieldFor(cells, 'Pb'), 0), '12 V (6S, default)');
   const bak = parseBak(syntheticBak());
   const type = recordOffset(0) + FIELD_BY_KEY.get('battery_type')!.offset;
   assert.throws(() => setField(bak, 0, 'cells', 12), /outside allowed range/);
   bak.bytes[type] = 8; // Pb
   setField(bak, 0, 'cells', 12);
-  assert.throws(() => setField(bak, 0, 'cells', 0), /outside allowed range/);
+  setField(bak, 0, 'cells', 0); // the built-in memory's default
+  assert.throws(() => setField(bak, 0, 'cells', 16), /outside allowed range/);
   bak.bytes[type] = 5; // NiMH
   assert.throws(() => setField(bak, 0, 'charge_mode', 1), /not a setting of NiMH/);
 });
