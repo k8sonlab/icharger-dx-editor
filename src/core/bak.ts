@@ -88,20 +88,22 @@ export function getName(bak: Bak, slot: number): string {
 // and the real letter is not stored anywhere (e.g. "LiPo_1.2Ah" is saved as "iPo_1.2Ah").
 // For display only, names that then start with the tail of a lithium type get the missing 'L' back.
 // This never changes file bytes: setName() and the CSV import only write names the user edited.
-const LOST_L_TAILS = ['iPo', 'iIo', 'iFe', 'iHV'];
+const LOST_LETTERS = [['iPo', 'L'], ['iIo', 'L'], ['iFe', 'L'], ['iHV', 'L'], ['ower', 'P']] as const;
+const lostLetter = (stored: string) => LOST_LETTERS.find(([tail]) => stored.startsWith(tail))?.[1];
 
 export function getDisplayName(bak: Bak, slot: number): { name: string; guessed: boolean } {
   const stored = getName(bak, slot);
   const lost = bak.bytes[recordOffset(slot) + 2] === 0;
-  if (lost && LOST_L_TAILS.some((t) => stored.startsWith(t))) return { name: 'L' + stored, guessed: true };
+  const letter = lost && lostLetter(stored);
+  if (letter) return { name: letter + stored, guessed: true };
   return { name: stored, guessed: false };
 }
 
 export const NAME_MAX = NAME_LIMIT - NAME_OFFSET;
 
 /**
- * Renames a memory. If the first letter was lost (0x00) and only shown as a guessed 'L', a new name that
- * still starts with 'L' keeps that byte as it is, which is what the charger does when renaming such a
+ * Renames a memory. If the first letter was lost (0x00) and only shown as a guess, a new name that
+ * still starts with that letter keeps that byte as it is, which is what the charger does when renaming such a
  * memory. Any other name is written in full from the start of the name area.
  */
 export function setName(bak: Bak, slot: number, name: string): void {
@@ -110,7 +112,7 @@ export function setName(bak: Bak, slot: number, name: string): void {
   if (!/^[\x20-\x7e]+$/.test(name)) throw new Error('Name must be printable ASCII and not empty');
   if (name.length > NAME_MAX) throw new Error(`Name longer than ${NAME_MAX} characters`);
   const start = recordOffset(slot) + NAME_OFFSET;
-  const keepLost = getDisplayName(bak, slot).guessed && LOST_L_TAILS.some((t) => name.startsWith('L' + t));
+  const keepLost = getDisplayName(bak, slot).guessed && name[0] === lostLetter(name.slice(1));
   bak.bytes.fill(0, start, recordOffset(slot) + NAME_END);
   for (let i = keepLost ? 1 : 0; i < name.length; i++) bak.bytes[start + i] = name.charCodeAt(i);
 }

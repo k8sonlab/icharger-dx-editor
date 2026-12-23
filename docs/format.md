@@ -55,6 +55,7 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - +0x50 / +0x52 / +0x54 u16 charge mV per cell for LiPo / LiIo / LiFe; +0x56 / +0x58 / +0x5A storage mV; +0x5C / +0x5E / +0x60 discharge mV. LiHV is at +0xA6 (charge), +0xA8 (storage), +0xAA (discharge) and LTO at +0xAC, +0xAE, +0xB0. The LiPo slots are confirmed by diffs. The others were confirmed by restoring a file with unusual values on a DX8 and reading them on its screen (2026-12-23). The built-in LTO memory holds a storage voltage of 2.40 V, where the manual says 2.50.
 - +0x7A / +0x7C u16 Pb charge / discharge mV per cell; +0xA1 / +0xA3 u16 NiZn charge / discharge mV per cell; +0x78 u16 NiMH and NiCd discharge mV for the whole pack [high, one diff each on a DX8].
 - NiMH and NiCd charge: +0x43 mode (0 Normal, 1 Reflex; seen on NiMH), +0x6C delta V sensitivity (mV), +0x6E delta V delay (min), +0x70 trickle on, +0x72 u16 trickle current (10 mA), +0x74 u16 trickle timeout (min), +0x76 allow 0 V charging [high, diffs on a DX8]. Not checked on the Duos.
+- Power memories: +0xB9 u16 output voltage (mV), +0xBB u16 output current (10 mA), +0xBD bit 0 lock, bit 1 auto start, bit 2 live update; +0x91 cut temperature and +0x8D safety timer as for charging [high, diffs on a DX8].
 - +0x62 u16 charge current, 10 mA units; +0x64 u16 discharge current, 10 mA units.
 - +0x66 u16 charge end current % (manual 1-50, default 10) [high, diffs].
 - +0x68 u16 discharge end current % (manual 1-100, default 50; built-in LiIo..Power hold 50) [high, diff: 50 -> 30].

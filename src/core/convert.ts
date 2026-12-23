@@ -70,7 +70,7 @@ function copyMemory(source: Bak, target: Bak, from: number): Candidate {
       continue;
     }
     if (valueProblem(own, value) && !used) found.notes.push(`${own.label} ${shown} is not in use and is not copied`);
-    else if (valueProblem(own, value)) found.problems.push(`${def.tab}: ${own.label} ${shown} is outside what the ${target.charger.name} takes`);
+    else if (valueProblem(own, value)) found.problems.push(`${own.tab}: ${own.label} ${shown} is outside what the ${target.charger.name} takes`);
     else setField(target, to, def.key, value);
   }
   if (['NiMH', 'NiCd', 'Pb'].includes(type)) found.notes.push(`Other ${type} settings are the ${target.charger.name} template's`);
