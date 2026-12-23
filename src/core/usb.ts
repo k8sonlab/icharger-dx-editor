@@ -2,7 +2,7 @@
 // Frame layout and addresses come from Junsi's "iCharger MODBUS Protocol (V2.1)"; see docs/usb.md.
 //
 // Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory(),
-// addMemory(), deleteMemory() and writeSystem() change what is stored. Every write goes through mayWrite(), which
+// addMemory(), deleteMemory(), writeOrder() and writeSystem() change what is stored. Every write goes through mayWrite(), which
 // knows no other addresses.
 
 import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, validOrder, type Bak } from './bak.ts';
@@ -422,6 +422,21 @@ export class UsbCharger {
       } finally {
         if (!this.failed) await this.selectMemory(selected === slot ? other : selected!).catch(() => {});
       }
+    });
+  }
+
+  /**
+   * Changes the order of the list. `before` is the list the charger should hold now, `after` the same memories in
+   * another order. No memory is selected or written.
+   */
+  writeOrder(before: Uint8Array, after: Uint8Array): Promise<void> {
+    return this.alone(async () => {
+      const [old, next] = [Uint8Array.from(before), Uint8Array.from(after)]; // the caller may go on editing
+      const sorted = (list: Uint8Array) => String(listed(list).sort((a, b) => a - b));
+      if (sorted(old) !== sorted(next) || !same(listWith(old, listed(next)), next)) throw new Error('The new list changes more than the order');
+      await this.assertWritable();
+      await this.assertList(old);
+      await this.saveBlock(ORDER, SAVE_LIST, old, next, 'list');
     });
   }
 
