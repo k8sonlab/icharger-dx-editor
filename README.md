@@ -38,7 +38,7 @@ Open Actions > Release > "Run workflow", keep the branch on `main` and pick the 
 | minor | 0.1.1 -> 0.2.0 |
 
 The workflow runs all checks, tags that commit of `main`, creates a GitHub release with the static
-site as a zip, and publishes the same build to GitHub Pages. The first release takes the version in
+site as a zip, and publishes the same build to GitHub Pages. The first release counts from the version in
 `package.json`; after that the version follows the latest release tag, so no file needs editing.
 Pushing a tag by hand releases nothing.
 

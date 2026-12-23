@@ -2,7 +2,7 @@
 #
 # On main, pick "fix" (0.1.0 -> 0.1.1) or "minor" (0.1.1 -> 0.2.0). The workflow runs all checks, tags
 # that commit of main, publishes a GitHub release with the web page as a zip, and puts the same build on
-# GitHub Pages. The first release takes the version in package.json; after that the tags count.
+# GitHub Pages. The first release counts from the version in package.json; after that the tags count.
 #
 # On any other branch it makes a test release: <next version>-test-<short commit>, marked as a
 # pre-release, and the public page stays as it is.
@@ -42,16 +42,14 @@ jobs:
           BUMP: ${{ inputs.bump }}
         run: |
           last=$(git tag -l 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
-          if [ -z "$last" ]; then
-            version=$(jq -r .version package.json)
-          else
-            IFS=. read -r major minor fix <<< "${last#v}"
-            case "$BUMP" in
-              fix) version="$major.$minor.$((fix + 1))" ;;
-              minor) version="$major.$((minor + 1)).0" ;;
-              *) echo "::error::Unknown kind of release: $BUMP"; exit 1 ;;
-            esac
-          fi
+          # With no release tag yet, count from the version in package.json.
+          from=${last:-v$(jq -r .version package.json)}
+          IFS=. read -r major minor fix <<< "${from#v}"
+          case "$BUMP" in
+            fix) version="$major.$minor.$((fix + 1))" ;;
+            minor) version="$major.$((minor + 1)).0" ;;
+            *) echo "::error::Unknown kind of release: $BUMP"; exit 1 ;;
+          esac
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$GITHUB_SHA" ]; then
               echo "::error::This commit of main is already released as $last."
