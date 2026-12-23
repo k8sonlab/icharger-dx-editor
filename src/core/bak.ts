@@ -1,7 +1,7 @@
 // Core parser/editor for DX8 .bak files. No Node-only APIs here (no fs),
 // so this module can be reused unchanged in a browser GUI.
 
-import { BATTERY_TYPE_OFFSET, EXTRA_CHOICE, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef, formatValue } from './fields.ts';
+import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, EXTRA_CHOICE, appliesTo, fieldFor, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef, formatValue } from './fields.ts';
 export { EXTRA_CHOICE };
 
 export const FILE_SIZE = 0x5a00;
@@ -139,12 +139,20 @@ export function getField(bak: Bak, slot: number, def: FieldDef): number {
   return Math.round(raw * def.scale * 1e6) / 1e6;
 }
 
+export function batteryType(bak: Bak, slot: number): string {
+  assertSlot(bak, slot);
+  const t = bak.bytes[recordOffset(slot) + BATTERY_TYPE_OFFSET]!;
+  return BATTERY_TYPES[t] ?? `Type ${t}`;
+}
+
 export function setField(bak: Bak, slot: number, key: string, value: number): void {
   assertSlot(bak, slot);
   const def = FIELD_BY_KEY.get(key);
   if (!def) throw new Error(`Unknown field "${key}"`);
   if (!def.writable) throw new Error(`Field "${key}" is read-only (confidence: ${def.confidence})`);
-  const problem = valueProblem(def, value);
+  const type = batteryType(bak, slot);
+  if (!appliesTo(def, type)) throw new Error(`Field "${key}" is not a setting of ${type} memories`);
+  const problem = valueProblem(fieldFor(def, type), value);
   if (problem) throw new Error(`Field "${key}": ${problem}`);
   if (def.lipoOnly && bak.bytes[recordOffset(slot) + BATTERY_TYPE_OFFSET] !== 0) {
     throw new Error(`Field "${key}" holds the LiPo value; slot ${slot} is not a LiPo memory`);
@@ -167,7 +175,7 @@ export function setChoice(bak: Bak, slot: number, def: FieldDef, value: number):
 
 export function formatChoice(bak: Bak, slot: number, def: FieldDef): string {
   const value = getChoice(bak, slot, def);
-  return value === EXTRA_CHOICE && def.extraChoice ? def.extraChoice.label : formatValue(def, value);
+  return value === EXTRA_CHOICE && def.extraChoice ? def.extraChoice.label : formatValue(fieldFor(def, batteryType(bak, slot)), value);
 }
 
 /** A damaged order table is shown as it is, but never rewritten. */

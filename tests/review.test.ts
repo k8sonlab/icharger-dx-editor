@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addMemory, removeAddedMemory, getChoice, setChoice, formatChoice, EXTRA_CHOICE, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
-import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, isActive, parseFieldInput } from '../src/core/fields.ts';
+import { applyJson, exportJson } from '../src/core/json.ts';
+import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, isActive, appliesTo, fieldFor, parseFieldInput } from '../src/core/fields.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 import { syntheticBak } from './helpers.ts';
 
@@ -182,8 +183,45 @@ test('balance start is used by every balance mode, the other balance settings on
   assert.deepEqual([EXTRA_CHOICE, 0, 1, 2, 3].map((m) => isActive(diff, m)), [false, false, false, false, true]);
 });
 
+test('each battery type has only the settings and limits of its charger menus', () => {
+  const keys = (type: string) => FIELDS.filter((f) => appliesTo(f, type)).map((f) => f.key);
+  for (const type of ['LiIo', 'LiFe', 'LiHV', 'LTO']) assert.deepEqual(keys(type), keys('LiPo'));
+  assert.deepEqual(keys('LiPo'), FIELDS.map((f) => f.key));
+  assert.ok(keys('NiZn').includes('charge_mode') && !keys('NiZn').includes('storage_mV'));
+  for (const type of ['NiMH', 'NiCd']) {
+    for (const k of ['cells', 'charge_mode', 'not_balance', 'charge_end_pct', 'storage_mV']) assert.ok(!keys(type).includes(k), `${type} ${k}`);
+  }
+  assert.ok(keys('Pb').includes('restore_time_min') && !keys('Pb').includes('keep_charging_flag'));
+  assert.deepEqual(keys('Power'), ['battery_type', 'log_interval_s', 'run_counter']);
+
+  const cells = FIELD_BY_KEY.get('cells')!;
+  assert.equal(formatValue(fieldFor(cells, 'Pb'), 15), '15S');
+  const bak = parseBak(syntheticBak());
+  const type = recordOffset(0) + FIELD_BY_KEY.get('battery_type')!.offset;
+  assert.throws(() => setField(bak, 0, 'cells', 12), /outside allowed range/);
+  bak.bytes[type] = 8; // Pb
+  setField(bak, 0, 'cells', 12);
+  assert.throws(() => setField(bak, 0, 'cells', 0), /outside allowed range/);
+  bak.bytes[type] = 5; // NiMH
+  assert.throws(() => setField(bak, 0, 'charge_mode', 1), /not a setting of NiMH/);
+});
+
 test('the earlier Stop when names are still accepted as input', () => {
   const stop = FIELD_BY_KEY.get('balance_charge_end_raw')!;
   const old = ['Cells balanced', 'End current reached', 'Either one (OR)', 'Both (AND)'];
   assert.deepEqual(old.map((name) => parseFieldInput(stop, name)), [0, 1, 2, 3]);
+});
+
+test('CSV and JSON import accept the cell names of the memory\'s battery type', () => {
+  const bytes = syntheticBak();
+  bytes[recordOffset(0) + FIELD_BY_KEY.get('battery_type')!.offset] = 8; // Pb
+  const cells = FIELD_BY_KEY.get('cells')!;
+  const viaCsv = parseBak(bytes);
+  applyCsv(viaCsv, 'slot,cells\n0,12S\n');
+  assert.equal(getField(viaCsv, 0, cells), 12);
+  const viaJson = parseBak(bytes);
+  const data = JSON.parse(exportJson(viaJson, { appVersion: 'test' }));
+  data.memories.find((m: { slot: number }) => m.slot === 0).settings.cells = '15S';
+  applyJson(viaJson, JSON.stringify(data));
+  assert.equal(getField(viaJson, 0, cells), 15);
 });
