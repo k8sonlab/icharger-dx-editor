@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIELD_BY_KEY, fieldFor, formatValue } from '../src/core/fields.ts';
-import { RECORDS_OFFSET, recordOffset, addMemory, batteryType, getField, moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
+import { RECORDS_OFFSET, recordOffset, addMemory, batteryType, getField, moveInOrder, parseBak, setField, setName, setSystem } from '../src/core/bak.ts';
 import { CHARGERS, detectCharger } from '../src/core/chargers.ts';
 import { isKnownCharger, layoutProblems, unexpectedChanges } from '../src/core/review.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
-import { syntheticBak, syntheticDuoBak } from './helpers.ts';
+import { syntheticBak, syntheticDuoBak, syntheticDx12Bak, syntheticSetupBak } from './helpers.ts';
 
 test('the charger is told apart by the name in the file', () => {
   assert.equal(detectCharger(syntheticBak()).id, 'DX8');
@@ -73,7 +73,7 @@ test('a charger profile changes limits, also for one battery type only', () => {
 });
 
 test('each Duo has its own limits', () => {
-  const [, small, big] = CHARGERS;
+  const [small, big] = ['406DUO', '4010DUO'].map((id) => CHARGERS.find((c) => c.id === id)!);
   const cells = FIELD_BY_KEY.get('cells')!;
   const current = FIELD_BY_KEY.get('charge_current_A')!;
   assert.equal(fieldFor(cells, 'LiPo', small).max, 6);
@@ -101,4 +101,31 @@ test('a Duo export leaves out voltages whose place on the Duos is not known', ()
   assert.equal(JSON.parse(exportJson(other, { appVersion: 't' })).memories.find((m: { slot: number }) => m.slot === 0).settings.discharge_cutoff_mV, undefined);
   assert.deepEqual(applyJson(target, exportJson(other, { appVersion: 't' })), []);
   assert.deepEqual(applyCsv(target, exportCsv(other)), []);
+});
+
+test('a DX12 is told by its header and takes 12 cells', () => {
+  const bak = parseBak(syntheticDx12Bak());
+  assert.equal(bak.charger.id, 'DX12');
+  assert.equal(isKnownCharger(bak), true);
+  setField(bak, 0, 'cells', 12);
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticDx12Bak()), bak), []);
+  assert.throws(() => setField(bak, 0, 'cells', 13));
+  assert.throws(() => setField(parseBak(syntheticBak()), 0, 'cells', 12));
+});
+
+test('a DX12 with another header version is never written as a DX12', () => {
+  const bytes = syntheticDx12Bak();
+  bytes[2] = 0x56;
+  assert.equal(isKnownCharger(parseBak(bytes)), false);
+});
+
+test('the DX12 charger setup has its own power limits', () => {
+  const bytes = syntheticSetupBak();
+  bytes.set([0x0e, 0x76], 0);
+  const bak = parseBak(bytes);
+  setSystem(bak, 'ch1_charge_power_W', 1200);
+  setSystem(bak, 'ch1_discharge_power_W', 50);
+  assert.throws(() => setSystem(bak, 'ch1_charge_power_W', 1201));
+  assert.throws(() => setSystem(parseBak(syntheticSetupBak()), 'ch1_discharge_power_W', 50));
+  assert.deepEqual(unexpectedChanges(parseBak(bytes), bak), []);
 });

@@ -82,6 +82,24 @@ export const DX8_SYSTEM: readonly SystemField[] = [
   f('Language', 'language', 'Language', 0x228, 0, 1, { options: ['English', 'German', 'Chinese 1', 'Chinese 2'].map((label, value) => ({ value, label })) }),
 ];
 
+// The DX12 keeps the same settings in the same places; its ranges differ where the DX12 manual (V1.0.3) does:
+// input 11 to 53 V, 65 A, 1700 W, and 1200 W charge and 50 W discharge per channel. One backup holds exactly
+// these as its limits, which is what supports the positions.
+const DX12_RANGES: Record<string, [number, number]> = Object.fromEntries([
+  ...[1, 2, 3, 4].flatMap((n): [string, [number, number]][] => [
+    [`input${n}_low_voltage_V`, [11, 53]], [`input${n}_regen_voltage_V`, [11, 53]],
+    [`input${n}_charge_power_W`, [5, 1700]], [`input${n}_regen_power_W`, [5, 1700]],
+  ]),
+  ...[1, 2].flatMap((n): [string, [number, number]][] => [
+    [`ch${n}_charge_power_W`, [5, 1200]], [`ch${n}_discharge_power_W`, [5, 50]],
+  ]),
+]);
+
+export const DX12_SYSTEM: readonly SystemField[] = DX8_SYSTEM.map((d) => {
+  const range = DX12_RANGES[d.key];
+  return range ? { ...d, min: range[0], max: range[1] } : d;
+});
+
 export const systemSize = (def: SystemField): number => (def.kind === 'u32' ? 4 : 2);
 
 export function getSystem(bytes: Uint8Array, def: SystemField): number {

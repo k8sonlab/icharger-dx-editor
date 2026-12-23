@@ -1,8 +1,8 @@
 // One profile per charger, as data: supporting another model, or a firmware that differs, should be a new
 // entry here and not new code. Browser-safe, no Node-only APIs.
 
-import { DX8_SYSTEM, type SystemField } from './system.ts';
-import { BATTERY_TYPES, type BatteryType, type ChargerFields, type FieldOption } from './fields.ts';
+import { DX12_SYSTEM, DX8_SYSTEM, type SystemField } from './system.ts';
+import { BATTERY_TYPES, FIELD_BY_KEY, type BatteryType, type ChargerFields, type FieldOption } from './fields.ts';
 
 export interface Charger {
   id: string; // as written in exports
@@ -36,6 +36,18 @@ function cells(most: number): { max: number; options: FieldOption[] } {
   return { max: most, options: Array.from({ length: most + 1 }, (_, n) => ({ value: n, label: n ? `${n}S` : 'Auto' })) };
 }
 
+// The DX12 writes its backups as the DX8 does: in one backup (firmware 1.19) the built-in memories are byte for
+// byte the DX8's defaults. Limits from the DX12 manual V1.0.3: 12S, 30 A per channel (the DX8 table's).
+const PB_CELLS = FIELD_BY_KEY.get('cells')!.typeRules!.Pb!.options!.filter((o) => o.value <= 12);
+export const DX12: Charger = {
+  ...DX8,
+  id: 'DX12', name: 'DX12',
+  match: { header: [0x0e, 0x76, 0x55, 0x04, 0xe8, 0x03] },
+  untried: true,
+  system: DX12_SYSTEM,
+  fields: { cells: { ...cells(12), types: { Pb: { min: 0, max: 12, options: PB_CELLS } } } },
+};
+
 // Limits from the makers' manuals: 406DUO V1.2.0 and 4010DUO V2.5. Where a manual has less than a backup of the
 // same model (LiHV, more cycle modes), the firmware is newer than the manual and the DX8 table stands.
 const DUO_FIELDS: ChargerFields = {
@@ -67,6 +79,7 @@ const DUO = {
 
 export const CHARGERS: readonly Charger[] = [
   DX8,
+  DX12,
   {
     id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, ...DUO,
     // One entry per accepted firmware, as written at 0x0E1A in its backups: 2.18, then 2.19.
@@ -93,12 +106,15 @@ function textAt(bytes: Uint8Array, at: number, length: number): string {
   return s;
 }
 
-/** The profile naming the model (and firmware) in the file; everything else is read with the DX8 layout. */
+/**
+ * The profile naming the model (and firmware) in the file, or else the one whose header it carries. Anything
+ * else is read with the DX8 layout.
+ */
 export function detectCharger(bytes: Uint8Array): Charger {
   const model = textAt(bytes, 0x0e0a, 16); // the Duo models write their name here
   const build = textAt(bytes, 0x0e1a, 24); // and here what looks like the firmware's build date
   const found = CHARGERS.find((c) => c.match.model === model && (!c.match.build || c.match.build === build));
-  if (!found) return DX8;
+  if (!found) return CHARGERS.find((c) => headerMatches(c, bytes)) ?? DX8;
   return found.builds && !found.builds.includes(build) ? { ...found, viewOnly: true } : found;
 }
 
