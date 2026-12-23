@@ -227,10 +227,10 @@ export const FIELDS: readonly FieldDef[] = [
     notes: 'Diffs: off 0, to input 1, to channel 2.',
   },
   {
-    key: 'regen_channel_join', tab: 'Discharge', section: 'Regenerative', label: 'Channel join',
+    key: 'regen_channel_join', tab: 'Discharge', section: 'Regenerative', label: 'Type of',
     offset: 0x99, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 1, options: named(['Resistance or bulbs', 'Charging battery']), activeWhen: { key: 'regen_mode', value: 2 },
     confidence: 'medium', writable: false,
-    notes: 'Changed 0 -> 1 in the same file as the limits; read-only until checked on its own.',
+    notes: 'Charger menu "Channel join". Changed 0 -> 1 when Battery was chosen, together with the limits, which the charger then greys out. Read-only until checked on its own.',
   },
   {
     key: 'regen_voltage_limit_V', tab: 'Discharge', section: 'Regenerative', label: 'Voltage limit',

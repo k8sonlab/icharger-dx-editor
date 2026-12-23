@@ -33,7 +33,7 @@ offset,size,key,kind,scale,min,max,confidence,writable,notes
 0x93,2,discharge_safety_timer_min,u16,1,1,9999,high,true,"Manual: 1-9999 min, default off. Diff: off -> 77 min changed +0x93."
 0x95,2,discharge_max_capacity_pct,u16,1,50,200,high,true,"Manual: 50-200 %, default 90 %. Confirmed by a diff: 90 -> 110."
 0x97,2,discharge_cut_temp_C,u16,0.1,20,80,high,true,"Manual: 20-80 C, default 45 C. Confirmed by a diff: 45 -> 55 C stored as 550."
-0x99,1,regen_channel_join,u8,1,0,1,medium,false,"Changed 0 -> 1 in the same file as the limits; read-only until checked on its own."
+0x99,1,regen_channel_join,u8,1,0,1,medium,false,"Charger menu ""Channel join"". Changed 0 -> 1 when Battery was chosen, together with the limits, which the charger then greys out. Read-only until checked on its own."
 0x9a,2,regen_voltage_limit_V,u16,0.001,2,36.5,high,true,"Manual: 2-36.5 V in 0.1 V steps, default 12 V. Diff: 12 V (12000 mV) -> 36.5 V (36500)."
 0x9c,2,regen_current_limit_A,u16,0.01,0.05,30,high,true,"Manual: 0.05-30 A, default 1 A. Diff: 1 A (100) -> 30 A (3000), 10 mA units."
 0x9e,1,accelerated_storage_flag,u8,1,0,1,medium,true,"Diff: on -> off changed +0x9E 1 -> 0."
