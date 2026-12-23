@@ -157,7 +157,7 @@ export const FIELDS: readonly FieldDef[] = [
     offset: 0x50, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('charge'), unit: 'mV', display: CELL_VOLTS,
     types: CONSTANT_VOLTAGE,
     confidence: 'high', writable: true, offsets: { LiPo: 0x50, LiIo: 0x52, LiFe: 0x54, LiHV: 0xa6, LTO: 0xac },
-    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
+    notes: 'One value per battery type. LiPo confirmed by diffs; LiIo, LiFe, LiHV and LTO confirmed by restoring a file with unusual values and reading them on a DX8.',
   },
   {
     key: 'charge_end_pct', tab: 'Charge', label: 'End current',
@@ -267,7 +267,7 @@ export const FIELDS: readonly FieldDef[] = [
     offset: 0x56, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('storage'), unit: 'mV', display: CELL_VOLTS,
     types: WITH_STORAGE,
     confidence: 'high', writable: true, offsets: { LiPo: 0x56, LiIo: 0x58, LiFe: 0x5a, LiHV: 0xa8, LTO: 0xae },
-    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
+    notes: 'One value per battery type. LiPo confirmed by diffs; LiIo, LiFe, LiHV and LTO confirmed by restoring a file with unusual values and reading them on a DX8.',
   },
   {
     key: 'storage_compensation_V', tab: 'Storage', label: 'Storage compensation',
@@ -295,7 +295,7 @@ export const FIELDS: readonly FieldDef[] = [
     offset: 0x5c, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('discharge'), unit: 'mV', display: CELL_VOLTS,
     types: PROGRAMS,
     confidence: 'high', writable: true, offsets: { LiPo: 0x5c, LiIo: 0x5e, LiFe: 0x60, LiHV: 0xaa, LTO: 0xb0 },
-    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
+    notes: 'One value per battery type. LiPo confirmed by diffs; LiIo, LiFe, LiHV and LTO confirmed by restoring a file with unusual values and reading them on a DX8.',
   },
   {
     key: 'discharge_end_pct', tab: 'Discharge', label: 'End current',

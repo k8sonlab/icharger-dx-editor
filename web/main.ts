@@ -200,7 +200,6 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
     hint = `${not === undefined ? 'Used only' : 'Not used'} when ${parent!.label.toLowerCase()} is ${name}.`;
   }
   else if (!f.writable) hint = 'Can be viewed but not changed here yet.';
-  else if (f.offsets && batteryType(bak, slot) !== 'LiPo') hint = `${rangeText(f)}. Not yet confirmed on a charger for ${batteryType(bak, slot)}: check it there.`;
   const problem = rejected === undefined ? '' : `Enter ${f.options ? 'one of the choices' : rangeText(f)}.`;
 
   const restore = (d: FieldDef) => restoreBytes(s, recordOffset(slot) + d.offset, d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1);
