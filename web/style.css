@@ -107,6 +107,9 @@ b.bad, .hint.bad { color: var(--bad); }
 #panel { display: grid; gap: 1.4rem; }
 fieldset { border: 0; padding: 0; min-width: 0; }
 legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
+.group { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; padding: 0 .5rem .5rem; }
+.group legend:not(.visually-hidden) { float: left; width: calc(100% + 1rem); margin: 0 -.5rem .5rem; padding: .6rem 1.1rem; background: var(--pick); border-bottom: 1px solid var(--line); font-size: 1.05rem; }
+.group legend + * { clear: both; }
 .row { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: .2rem 1rem; padding: .55rem .6rem; border-radius: 6px; }
 .row + .row { margin-top: .1rem; }
 .row > label { padding-top: .45rem; }
