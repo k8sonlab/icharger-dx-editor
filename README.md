@@ -63,11 +63,11 @@ In Chrome or Edge on a computer, "Connect a DX8 over USB" reads the memories, th
 values. Both channels must be ready, with the main screen showing. "Save USB backup" stores what was read; it opens
 again in the editor, but it is not a `.bak` and cannot be restored yet.
 
-On firmware 1.19 you can add memories, edit your own and use "Review and write", or delete one of your own. It offers a USB backup before the first
+On firmware 1.19 you can add memories, edit your own and use "Review and write", move memories in the list, or delete one of your own. It offers a USB backup before the first
 write, refuses while a channel is in use or when the memory was changed on the charger in the meantime, and reads every
 memory back to compare it. "Undo last write" puts the old version back while the page stays open. The charger setup is
-written the same way, for the settings the editor knows; only one change has been tried on a real DX8 so far. Built-in memories
-and the order of the list are view only over USB. How it works: `docs/usb.md`.
+written the same way, for the settings the editor knows; only one change has been tried on a real DX8 so far. Moving memories over USB
+has not been tried on a real charger yet. Built-in memories cannot be edited over USB. How it works: `docs/usb.md`.
 
 ## Command line
 Needs Node.js >= 22.18 and no installed packages.

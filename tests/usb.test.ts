@@ -575,3 +575,90 @@ test('USB: firmware as the charger shows it', () => {
   assert.equal(firmwareText(1109), '1.19');
   assert.equal(firmwareText(2108), '2.18');
 });
+
+/** The list of the synthetic charger, and the same memories in another order. */
+function move(fake: FakeCharger): { before: Uint8Array; after: Uint8Array; stored: () => Uint8Array } {
+  const stored = () => fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66);
+  return { before: stored(), after: listWith(stored(), [2, 1, 0]), stored };
+}
+
+test('USB move: only the list changes, and it can be undone', async () => {
+  const fake = new FakeCharger();
+  const whole = Uint8Array.from(fake.bak);
+  const { before, after } = move(fake);
+  const expected = Uint8Array.from(whole);
+  expected.set(after, ORDER_OFFSET);
+  const usb = new UsbCharger(fake);
+  await usb.writeOrder(before, after);
+  assert.deepEqual(fake.bak, expected);
+  assert.deepEqual(fake.writes.map(([a]) => a), [0x8800, 0x881c, 0x8003, 0x8004, 0x8003]);
+  assert.deepEqual(fake.writes[3], [0x8004, 4]);
+  assert.equal(fake.unlocked, false);
+  assert.deepEqual(snapshotToBak(await usb.pull()).order, [2, 1, 0]);
+  await usb.writeOrder(after, before);
+  assert.deepEqual(fake.bak, whole);
+});
+
+test('USB move: a list with a gap keeps its slots', async () => {
+  const fake = await withGap();
+  const before = fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66);
+  const usb = new UsbCharger(fake);
+  await usb.writeOrder(before, listWith(before, [2, 3, 0]));
+  assert.deepEqual(snapshotToBak(await usb.pull()).order, [2, 3, 0]);
+});
+
+test('USB move: refused before anything is written', async () => {
+  const refused = async (change: (f: FakeCharger, a: ReturnType<typeof move>) => void, message: RegExp) => {
+    const fake = new FakeCharger();
+    const a = move(fake);
+    change(fake, a);
+    const stored = Uint8Array.from(fake.bak);
+    await assert.rejects(new UsbCharger(fake).writeOrder(a.before, a.after), (e: Error) => message.test(e.message) && !(e instanceof WriteError));
+    assert.deepEqual(fake.bak, stored);
+    assert.deepEqual(fake.writes, []);
+  };
+  await refused((f) => { f.bak.set([0, 1], ORDER_OFFSET + 2); }, /list was changed/);
+  await refused((f) => f.input.set(0x137, 7), /Channel 1 is in use/);
+  await refused((f) => f.input.set(0x204, 100), /Channel 2 is in use/);
+  await refused((f) => f.input.set(7, 1110), /not supported/);
+  await refused((_, a) => { a.after = listWith(a.before, [2, 1]); }, /more than the order/);
+  await refused((_, a) => { a.after = listWith(a.before, [2, 1, 3]); }, /more than the order/);
+  await refused((_, a) => { a.after[60] = 1; }, /more than the order/);
+  await refused((_, a) => { a.after[3] = a.after[2]!; }, /damaged/);
+});
+
+test('USB move: an ignored order or a wrong result leaves the old list, or says that it may not', async () => {
+  for (const [onList, message, maybeChanged] of [
+    [['ignore'], /did not store the new list/, false],
+    [['damage'], /old list was put back/, false],
+    [['damage', 'ignore'], /another list/, true],
+  ] as const) {
+    const fake = new FakeCharger();
+    fake.onList = [...onList];
+    const { before, after, stored } = move(fake);
+    await assert.rejects(new UsbCharger(fake).writeOrder(before, after), (e: WriteError) => message.test(e.message) && e.maybeChanged === maybeChanged);
+    assert.equal(String(stored()) === String(before), !maybeChanged);
+    assert.equal(fake.unlocked, false);
+  }
+});
+
+test('USB move: a connection lost at every step says whether the list may have changed', async () => {
+  for (const onList of [[], ['damage']] as const) {
+    const whole = new FakeCharger();
+    whole.onList = [...onList];
+    const a = move(whole);
+    await new UsbCharger(whole).writeOrder(a.before, a.after).catch(() => {});
+    for (let n = 1; n <= whole.requests; n++) {
+      const fake = new FakeCharger();
+      fake.onList = [...onList];
+      fake.lostAt = n;
+      const { before, after, stored } = move(fake);
+      const usb = new UsbCharger(fake, 5);
+      await assert.rejects(usb.writeOrder(before, after), (e: Error) => {
+        if (String(stored()) !== String(before)) assert.ok(e instanceof WriteError && e.maybeChanged, `request ${n}`);
+        return /did not answer/.test(e.message) || (onList.length > 0 && /another list/.test(e.message));
+      });
+      assert.equal(usb.usable, false);
+    }
+  }
+});

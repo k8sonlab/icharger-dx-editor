@@ -64,6 +64,11 @@ they are still there after it is unpowered.
 the list at 0x8800, in blocks of 28 and 5 registers, store it with order 4 and read it back. If the charger holds any
 other list than the old or the new one, the old list is put back at once. 
 
+## Moving memories
+`writeOrder()` takes the same memories in another order: both channels ready; read 0x8800 and stop unless it is what was
+pulled; write it, store it with order 4 and compare all 66 bytes, as for `addMemory()`. No memory is selected or written.
+Not tried on a real charger yet.
+
 ## Deleting a memory
 Seen on the DX8 when a memory was deleted with its own menu (2026-12-23): the count went down, the entries after the
 deleted one moved up and the last entry became 0xFF. No other memory changed its slot, and the deleted one's bytes stayed
