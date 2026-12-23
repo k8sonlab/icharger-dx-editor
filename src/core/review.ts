@@ -3,9 +3,9 @@
 
 import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
-  diffBytes, getDisplayName, getField, recordOffset, type Bak,
+  diffBytes, formatChoice, getDisplayName, getField, recordOffset, type Bak,
 } from './bak.ts';
-import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, formatValue } from './fields.ts';
+import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, formatValue, type FieldDef } from './fields.ts';
 
 // First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which
 // of them identify the model and which the firmware, so a mismatch means "do not edit".
@@ -54,6 +54,8 @@ function summary(bak: Bak, slot: number): string {
   return `${show('battery_type')}, cells ${show('cells')}${volts}, charge ${show('charge_current_A')}, discharge ${show('discharge_current_A')}`;
 }
 
+const MERGED = new Set(FIELDS.flatMap((f) => (f.extraChoice ? [f.extraChoice.key] : [])));
+
 /** Every edit between two versions of the same backup, in words. */
 export function listChanges(before: Bak, after: Bak, created: Bak = after): ReviewChange[] {
   const out: ReviewChange[] = [];
@@ -68,13 +70,19 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
     const memory = getDisplayName(after, slot).name;
     const oldName = getDisplayName(was, slot).name;
     if (oldName !== memory) out.push({ slot, memory, label: 'Name', from: oldName, to: memory });
+    const differs = (f: FieldDef) => getField(was, slot, f) !== getField(after, slot, f);
     for (const f of FIELDS) {
-      const a = getField(was, slot, f);
-      const b = getField(after, slot, f);
-      if (a !== b) {
-        const label = f.section ? `${f.tab}, ${f.section}: ${f.label}` : `${f.tab}: ${f.label}`;
-        out.push({ slot, memory, label, from: formatValue(f, a), to: formatValue(f, b) });
+      if (MERGED.has(f.key)) continue; // listed with the field whose list it belongs to
+      const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
+      if (!differs(f) && !(merged && differs(merged))) continue;
+      const label = f.section ? `${f.tab}, ${f.section}: ${f.label}` : `${f.tab}: ${f.label}`;
+      let from = formatChoice(was, slot, f);
+      let to = formatChoice(after, slot, f);
+      if (from === to) { // only the value stored behind the extra choice changed, which an import can do
+        from += ` (stored as ${formatValue(f, getField(was, slot, f))})`;
+        to += ` (stored as ${formatValue(f, getField(after, slot, f))})`;
       }
+      out.push({ slot, memory, label, from, to });
     }
   }
   // One move is one line. After several, name every memory whose position changed, so none is left out.
@@ -127,7 +135,7 @@ export function cautions(bak: Bak, slot: number): string[] {
   const out: string[] = [];
   if (v('battery_type') === 0 && v('full_charge_mV') > 4200) out.push('Charge voltage is above 4.20 V, the normal limit for LiPo.');
   if (v('not_balance') === 1 && v('cells') !== 1) out.push('Balancing is off. The charger will not even out the cells of a multi-cell pack.');
-  if (v('charge_mode') === 3 && v('balance_over_charge_mV') > 0) out.push('Balance over charge is above 0, so cells can go past the set charge voltage.');
+  if (v('not_balance') === 0 && v('charge_mode') === 3 && v('balance_over_charge_mV') > 0) out.push('Balance over charge is above 0, so cells can go past the set charge voltage.');
   const mAh = v('capacity_mAh');
   if (mAh > 0 && v('charge_current_A') * 1000 > mAh * 3) out.push(`Charge current is above 3C for a ${mAh} mAh battery.`);
   if (v('charge_cut_temp_C') > 60) out.push('Charge cut temperature is above 60 °C.');
