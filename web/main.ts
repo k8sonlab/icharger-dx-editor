@@ -14,7 +14,8 @@ import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
-import { MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
+import { canClear, follow, stateText, type Seen } from '../src/core/live.ts';
+import { MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, canStop, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -53,7 +54,9 @@ interface MemoryWrite {
 let session: Session | null = null;
 let writing = false; // a memory is being written: no live values, and no leaving the page unasked
 
-interface Connection { usb: UsbCharger; close(): Promise<void> }
+/** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
+interface LiveChannel { seen: Seen | null; busy: 'stop' | 'clear' | null; problem: string }
+interface Connection { usb: UsbCharger; channels: LiveChannel[]; close(): Promise<void> }
 let connection: Connection | null = null; // the charger on the USB cable, while its session is open
 
 // ---------- small DOM helpers ----------
@@ -163,7 +166,7 @@ async function connectUsb(): Promise<void> {
     if (!link) return; // nothing was picked
     if (request !== openRequest) { await link.close(); return; }
     const usb = new UsbCharger(link);
-    mine = { usb, close: () => link.close() };
+    mine = { usb, channels: [1, 2].map(() => ({ seen: null, busy: null, problem: '' })), close: () => link.close() };
     connection = mine;
     const snapshot = await usb.pull((done, total) => { status.textContent = `Reading memory ${done} of ${total}\u2026`; });
     if (connection !== mine) return;
@@ -200,7 +203,7 @@ async function pollLive(mine: Connection): Promise<void> {
     if (session?.live && !document.hidden && !writing) {
       try {
         const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
-        if (connection === mine) document.getElementById('live')?.replaceChildren(...liveChannels(channels));
+        if (connection === mine) channels.forEach((c, i) => showChannel(mine, i, c));
       } catch (e) {
         if (connection !== mine) return;
         disconnect();
@@ -214,30 +217,86 @@ async function pollLive(mine: Connection): Promise<void> {
   }
 }
 
-function liveChannels(channels: ChannelStatus[]): HTMLElement[] {
-  return channels.map((c, i) => {
-    // Only "ready" is documented, so the rest is told from the direction of the current.
-    const state = c.run === 0 ? 'Ready' : c.currentA > 0 ? 'Charging' : c.currentA < 0 ? 'Discharging' : `Status ${c.run}`;
-    const item = (label: string, value: string) => [el('dt', {}, label), el('dd', {}, value)];
-    const cells = c.cellsMV;
-    return el('section', { class: 'channel', 'aria-labelledby': `live-${i + 1}` },
-      el('h2', { id: `live-${i + 1}` }, `CH-${i + 1} `, el('span', { class: 'badge' }, state)),
-      el('dl', { class: 'live' },
-        ...item('Voltage', `${c.outputV.toFixed(2)} V`), ...item('Current', `${c.currentA.toFixed(2)} A`),
-        ...item('Capacity', `${c.capacityMAh} mAh`), ...item('Input', `${c.inputV.toFixed(2)} V`),
-        ...item('Temperature', `${c.internalC.toFixed(1)} \u00B0C`),
-        ...(c.run !== 0 && c.error ? item('Error code', String(c.error)) : []),
-        ...cells.flatMap((mv, n) => item(`Cell ${n + 1}`, `${(mv / 1000).toFixed(3)} V`)),
-        ...(cells.length > 1 ? item('Cell difference', `${Math.max(...cells) - Math.min(...cells)} mV`) : [])),
-      cells.length === 0 && el('p', { class: 'hint' }, 'No cells connected.'));
-  });
+/** The part of the page for one channel. Its buttons stay in place: they are switched on and off, never replaced. */
+function channelView(index: number): HTMLElement {
+  const usb = session?.usb;
+  const n = index + 1;
+  return el('section', { class: 'channel', 'aria-labelledby': `live-${n}` },
+    el('h2', { id: `live-${n}` }, `CH-${n} `, el('span', { class: 'badge', id: `state-${n}` }, 'Reading\u2026')),
+    el('dl', { class: 'live', id: `values-${n}` }),
+    el('p', { class: 'hint', id: `no-cells-${n}`, hidden: true }, 'No cells connected.'),
+    usb && canStop(usb) && el('div', { class: 'orders' },
+      el('button', { type: 'button', id: `stop-${n}`, class: 'stop', disabled: true, 'aria-label': `Stop channel ${n}`, onclick: () => void order(index, 'stop') }, 'Stop'),
+      el('button', { type: 'button', id: `clear-${n}`, disabled: true, 'aria-label': `Clear the results of channel ${n}`, onclick: () => void order(index, 'clear') }, 'Clear results')),
+    el('p', { class: 'hint bad', id: `problem-${n}`, role: 'alert' }));
+}
+
+function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
+  const n = index + 1;
+  const own = mine.channels[index]!;
+  const now = Date.now();
+  own.seen = follow(own.seen, c, now);
+  if (own.seen.state !== 'running') own.problem = '';
+  if (!document.getElementById(`values-${n}`)) return;
+  const item = (label: string, value: string) => [el('dt', {}, label), el('dd', {}, value)];
+  const cells = c.cellsMV;
+  byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
+  byId(`values-${n}`).replaceChildren(
+    ...item('Voltage', `${c.outputV.toFixed(2)} V`), ...item('Current', `${c.currentA.toFixed(2)} A`),
+    ...item('Capacity', `${c.capacityMAh} mAh`), ...item('Input', `${c.inputV.toFixed(2)} V`),
+    ...item('Temperature', `${c.internalC.toFixed(1)} \u00B0C`),
+    ...(c.run !== 0 && c.error ? item('Error code', String(c.error)) : []),
+    ...cells.flatMap((mv, i) => item(`Cell ${i + 1}`, `${(mv / 1000).toFixed(3)} V`)),
+    ...(cells.length > 1 ? item('Cell difference', `${Math.max(...cells) - Math.min(...cells)} mV`) : []));
+  byId(`no-cells-${n}`).hidden = cells.length > 0;
+  byId(`problem-${n}`).textContent = own.problem;
+  const stop = document.getElementById(`stop-${n}`) as HTMLButtonElement | null;
+  if (!stop) return;
+  stop.disabled = own.busy !== null || (own.seen.state !== 'running' && own.seen.state !== 'starting');
+  (byId(`clear-${n}`) as HTMLButtonElement).disabled = own.busy !== null || !canClear(own.seen, now);
+}
+
+/** Stops a channel, without asking first, or clears the results of a stopped one. */
+async function order(index: number, what: 'stop' | 'clear'): Promise<void> {
+  const mine = connection;
+  const own = mine?.channels[index];
+  if (!mine || !own || own.busy) return;
+  const n = index + 1;
+  own.busy = what;
+  own.problem = '';
+  for (const id of [`stop-${n}`, `clear-${n}`]) (byId(id) as HTMLButtonElement).disabled = true;
+  if (what === 'stop') byId(`state-${n}`).textContent = 'Stopping\u2026';
+  let after: ChannelStatus | null = null;
+  try {
+    after = what === 'stop' ? await mine.usb.stopChannel(n, own.seen?.state === 'starting') : await mine.usb.clearChannel(n);
+    // A start that was stopped at once also ends in status 1.
+    if (what === 'stop') own.seen = { state: 'stopped', since: Date.now(), at: Date.now() };
+  } catch (e) {
+    const advice = what === 'stop' ? `CH-${n} may still be running. Stop it with the button on the charger. ` : '';
+    own.problem = `${advice}${(e as Error).message}.`;
+    if (!mine.usb.usable) {
+      if (connection === mine) disconnect();
+      if (session) lostCharger(session);
+      notice(own.problem);
+      render();
+      return;
+    }
+  } finally {
+    own.busy = null;
+  }
+  if (connection !== mine) return;
+  if (after) showChannel(mine, index, after);
+  else byId(`problem-${n}`).textContent = own.problem;
 }
 
 function liveView(): HTMLElement {
+  const usb = session?.usb;
   return el('section', { class: 'editor', 'aria-label': 'Live values' },
     el('div', { class: 'title' }, el('h1', {}, 'Live values')),
-    el('p', { class: 'hint' }, 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
-    el('div', { id: 'live', class: 'channels' }, el('p', { class: 'hint' }, 'Reading\u2026')));
+    el('p', { class: 'hint' }, usb && canStop(usb)
+      ? 'Read about once a second. Start on the charger. Stop works here only while this page is connected, so stay near the charger\u2019s own button and never leave a battery unattended.'
+      : 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
+    el('div', { id: 'live', class: 'channels' }, channelView(0), channelView(1)));
 }
 
 /** Text typed into the focused field that has not been stored yet; that happens when the field loses focus. */
@@ -911,7 +970,7 @@ function reviewDialog(s: Session): void {
     : 'Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
   const order = s.bak.order.filter((x) => hasMemory(s.original, x)); // without the new memories
   const moved = String(order) !== String(s.original.order);
-  if (s.usb && moved) warn.unshift('Moving memories over USB has not been tried on a charger yet. Afterwards, check the whole memory list.');
+  if (s.usb && moved) warn.unshift('After moving memories, check the whole memory list on the charger.');
   if (retyped) warn.unshift('A changed battery type has not been tried on a charger yet. Afterwards, check that memory\u2019s type, cells, voltages and currents on the charger.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
   const backup = backupOffer(s);

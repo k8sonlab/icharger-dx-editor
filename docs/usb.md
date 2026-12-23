@@ -35,12 +35,12 @@ found over USB, so a USB backup is not a complete `.bak`.
 
 Live values, by register offset: 4 current (10 mA, signed), 5 input and 6 output voltage (mV), 7-8 capacity (mAh),
 9 internal and 10 external temperature (0.1 C), 11-26 cell voltages (mV; 0x8000 for cells the model does not have, so a DX8 uses 8 and a DX12 12), 55 run status (0 = ready), 56 error.
-0x8000 means "no value". Read on a DX8 and a DX12 without a battery only, so the DX12's cells 9 to 12 have only been seen as 0; the scale of the current is not confirmed yet.
+0x8000 means "no value". Cell voltages have not been read from a pack with a balance lead yet; the current's scale was checked with a charge (see Stopping a channel).
 
 ## Safety
 - Reading writes only 0x8001, the memory selection. It is put back afterwards.
 - `mayWrite()` lists every register and value that can be written: the memory selection, the 96 registers of the
-  selected memory, the 33 of the memory list, the 90 of the charger setup, the order lock, and orders 3, 4 and 5.
+  selected memory, the 33 of the memory list, the 90 of the charger setup, the order lock, the channel selection, and orders 0 (stop), 3, 4 and 5.
   Starting a channel (order 1) is not in it.
 - Writing needs a firmware listed under `usb.write` in the charger's profile.
 - A pull is refused unless both channels are ready and without current.
@@ -77,7 +77,7 @@ other list than the old or the new one, the old list is put back at once.
 ## Moving memories
 `writeOrder()` takes the same memories in another order: both channels ready; read 0x8800 and stop unless it is what was
 pulled; write it, store it with order 4 and compare all 66 bytes, as for `addMemory()`. No memory is selected or written.
-Not tried on a real charger yet.
+Tried on one DX12 (firmware 1.19, 2026-12-23) from Node.js: a memory was moved and put back, with all memories and the setup unchanged.
 
 ## Deleting a memory
 Seen on the DX8 when a memory was deleted with its own menu (2026-12-23): the count went down, the entries after the
@@ -95,8 +95,29 @@ On one DX12 (firmware 1.19, 2026-12-23), with the same code from Node.js: a memo
 memory deleted; the key tone volume was changed by one step and put back. Each step was read back. A separate read
 afterwards showed the list, all ten memories and the setup exactly as before.
 
+## Stopping a channel
+From Junsi's document: 0x8002 selects the channel (0 = CH-1, 1 = CH-2), order 0 stops it. `stopChannel()` selects the channel,
+reads the selection back, unlocks, gives order 0, locks, waits until the current is 0 and puts the selection back.
+
+Run status, as seen on one DX12 (firmware 1.19, 2026-12-23) with a 1S LiPo on each channel:
+
+| Status | Meaning |
+|---|---|
+| 0 | ready |
+| 1 | a program is open but nothing runs: for a second or two after a start, and after a stop |
+| 7 | charging |
+| 13 | discharging |
+
+The first stop ends the current within a second, only on the selected channel, and leaves the results (status 1). A second
+stop clears them (status 0). So `stopChannel()` sends nothing to a channel that is stopped already, and `clearChannel()` is an
+order of its own. A run also raises the run counter of the memory, so that memory then differs from what was read before.
+What a charge that ends by itself reports has not been seen. The DX8 is not listed under `usb.stop` until it was tried there.
+The owner used both buttons on the page with the same DX12, and they worked.
+
+The current's scale fits: 9 mAh in 63 s at a reading of 0.49 to 0.50 A.
+
 ## To check
 - A changed value (not only a name) as shown on the charger's screen, and changing one from the browser. The tries above ran
   the same code from Node.js; from the browser, a memory was deleted on a real DX8.
 - Selected input source: register 0x8417 (23) should match 0x22E in a `.bak`. Change it once to confirm.
-- DX12: a written value as shown on its screen, writing from the browser, and live values with a battery.
+- DX12: a written value as shown on its screen, writing from the browser, cell voltages of a pack with a balance lead, and the current next to the charger's own screen.
