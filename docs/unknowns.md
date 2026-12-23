@@ -14,13 +14,13 @@ See `docs/fields.csv` (generated from `src/core/fields.ts`), with the evidence f
 | Regenerative: Channel Join | +0x99, changed together with other settings; shown read-only | change it on its own |
 | Channel Mode, auto save, log save to SD, show tick | unknown | toggle each |
 | Balance Only program settings | unknown | change one |
-| Cell voltages for LiIo, LiFe, LiHV, LTO, NiZn | other slots of the tables at +0x50, +0x56 and +0x5C, order not proven | change one per type |
+| Cell voltages for LiIo, LiFe, LiHV, LTO | editable, positions inferred from default values (see `format.md`), not confirmed | change each on the charger to an unusual value and send one backup |
+| Cell voltages for NiZn, Pb; discharge voltage for NiMH, NiCd | not located | change one per type |
 
 ## Not decoded at all
 - Global settings block 0x200..0x2B3 (180 bytes). Probably the charger-wide menu (input limits, buzzer, language, calibration).
 - Header 0x00..0x4F. Byte 0x1B went from 0 to 0x0F after charger-side changes.
 - Other battery types (NiMH/NiCd, NiZn, Pb, Power) use different menus (reflex charge, sensitivity, trickle, ...). Only the shared fields are mapped.
-- Voltage tables for LiIo, LiFe, LiHV, LTO inside each record are read but not exposed.
 
 ## Faster way to find many settings at once
 Make one extra memory and give each setting a different odd value that no other setting uses, for example cycle count 7, cycle delay 11, safety timer 77, balance diff 4 mV, restore time 5 min. Save one backup. Each value then shows up as a distinct byte, so many settings are identified from one file. Safety-related ones still get a one-setting check before the tool is allowed to write them.

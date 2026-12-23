@@ -1,3 +1,4 @@
+import { unexpectedChanges } from '../src/core/review.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -117,14 +118,30 @@ test('offsets confirmed by single-change diffs of a real DX8 backup', () => {
   assert.equal(FIELD_BY_KEY.get('charge_safety_timer_min')!.offset, 0x8d);
 });
 
-test('LiPo voltage slots are only editable on LiPo memories', () => {
+test('each battery type writes its own voltage slot, within its own range', () => {
   const bak = parseBak(syntheticBak());
   setField(bak, 0, 'full_charge_mV', 4150);
-  assert.throws(() => setField(bak, 2, 'full_charge_mV', 4000), /not a LiPo memory/);
-  assert.throws(() => setField(bak, 2, 'storage_mV', 3800), /not a LiPo memory/);
-  assert.throws(() => setField(bak, 2, 'discharge_cutoff_mV', 3500), /not a LiPo memory/);
+  setField(bak, 2, 'full_charge_mV', 3650); // slot 2 is LiFe
+  assert.equal(bak.bytes[0x1200 + 0x200 + 0x54]! | (bak.bytes[0x1200 + 0x200 + 0x55]! << 8), 3650);
+  assert.equal(getField(bak, 2, FIELD_BY_KEY.get('full_charge_mV')!), 3650);
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticBak()), bak), []);
+  assert.throws(() => setField(bak, 2, 'full_charge_mV', 4100), /outside allowed range/);
   assert.throws(() => setField(bak, 0, 'full_charge_mV', 3000), /outside allowed range/);
+  bak.bytes[0x1200 + 0x200 + 0x50] ^= 1; // the LiPo slot of a LiFe memory is not its setting
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticBak()), bak), [0x1200 + 0x200 + 0x50]);
+  bak.bytes[0x1200 + 0x200 + 0x3d] = 8; // Pb: place unknown
+  assert.throws(() => setField(bak, 2, 'full_charge_mV', 2400), /not known/);
   assert.throws(() => setField(bak, 0, 'battery_type', 1), /read-only/);
+});
+
+test('old exports do not put the LiPo voltage into other battery types', () => {
+  const bak = parseBak(syntheticBak());
+  const before = Uint8Array.from(bak.bytes);
+  const old = JSON.stringify({ format: 'icharger-dx-memories', formatVersion: 1, model: 'DX8', memories: [{ slot: 2, settings: { full_charge_mV: 3700 } }] });
+  assert.deepEqual(applyJson(bak, old), []);
+  assert.deepEqual(applyCsv(bak, 'slot,full_charge_mV,raw_hex\n2,3700,00\n'), []);
+  assert.deepEqual(bak.bytes, before);
+  assert.equal(applyCsv(bak, 'slot,full_charge_mV\n2,3700\n').length, 1);
 });
 
 test('renaming works like the charger', () => {
@@ -225,14 +242,14 @@ test('a damaged order table is never rewritten', () => {
 test('JSON export carries versions and imports back without changing a byte', () => {
   const bak = parseBak(syntheticBak());
   const plain = JSON.parse(exportJson(bak, { appVersion: '9.9.9' }));
-  assert.deepEqual([plain.format, plain.formatVersion, plain.model, plain.appVersion], ['icharger-dx-memories', 1, 'DX8', '9.9.9']);
+  assert.deepEqual([plain.format, plain.formatVersion, plain.model, plain.appVersion], ['icharger-dx-memories', 2, 'DX8', '9.9.9']);
   assert.equal(plain.memories[0].raw, undefined);
   const text = exportJson(bak, { appVersion: '9.9.9', raw: true });
   assert.equal(JSON.parse(text).memories[0].raw.length, 512);
   assert.deepEqual(applyJson(bak, text), []);
   assert.deepEqual(bak.bytes, syntheticBak());
   const edit = (change: object) => JSON.stringify({ ...plain, ...change });
-  assert.throws(() => applyJson(bak, edit({ formatVersion: 2 })), /newer editor/);
+  assert.throws(() => applyJson(bak, edit({ formatVersion: 3 })), /newer editor/);
   assert.throws(() => applyJson(bak, edit({ model: 'DX12' })), /does not match/);
   assert.throws(() => applyJson(bak, edit({ memories: [{ slot: 1, settings: { charge_current_A: 99 } }] })), /outside allowed range/);
   assert.throws(() => applyJson(bak, edit({ memories: [{ slot: 1, settings: { nope: 1 } }] })), /unknown setting/);

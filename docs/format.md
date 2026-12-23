@@ -38,7 +38,7 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - Discharge safety timer: +0x93 u16 minutes (0 = off). Regenerative mode: +0x6A (0 off, 1 to input, 2 to channel). Regen to channel: +0x99 join flag (1 = battery, medium), +0x9A u16 voltage limit in mV (12000 default), +0x9C u16 current limit in 10 mA units (100 default).
 - +0x42 is a bit field, one combined diff (medium): bit 1 = discharge Balance enable (on = 2), bit 0 = Extra discharge enable. Not exposed.
 - +0x2D balance charge end setup, menu order: 0 OFF/ON (Current off, Balance on, default), 1 ON/OFF (Current on, Balance off; by elimination), 2 OR, 3 AND.
-- +0x50 / +0x52 / +0x54 u16 charge mV per cell for LiPo / LiIo / LiFe; +0x56 / +0x58 / +0x5A storage mV; +0x5C / +0x5E discharge mV. The tool exposes only the LiPo slots and only lets them be edited on LiPo memories.
+- +0x50 / +0x52 / +0x54 u16 charge mV per cell for LiPo / LiIo / LiFe; +0x56 / +0x58 / +0x5A storage mV; +0x5C / +0x5E discharge mV. LiHV is at +0xA6 (charge), +0xA8 (storage), +0xAA (discharge) and LTO at +0xAC, +0xAE, +0xB0. The LiPo slots are confirmed by diffs. The others are inferred from a real backup holding the manual's default for each type (LTO storage reads 2.40 V, the manual says 2.50), and are not yet confirmed on a charger.
 - +0x62 u16 charge current, 10 mA units; +0x64 u16 discharge current, 10 mA units.
 - +0x66 u16 charge end current % (manual 1-50, default 10) [high, diffs].
 - +0x68 u16 discharge end current % (manual 1-100, default 50; built-in LiIo..Power hold 50) [high, diff: 50 -> 30].
@@ -49,7 +49,7 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - +0xBC: constant tail `05 00 00 ff`, then 0xFF padding.
 - Other bytes: mostly identical across records. Preserved untouched.
 
-Voltage tables repeat for other chemistries inside every record, so the same layout serves all chemistries and field meaning depends on the battery type (+0x3D). Where LiHV, LTO, Ni*, Pb values live is not yet mapped.
+Voltage tables repeat for other chemistries inside every record, so the same layout serves all chemistries and field meaning depends on the battery type (+0x3D). Where Ni* and Pb values live is not yet mapped.
 
 Charge mode (Slow / Normal / Fast / User / Not Balance) is not located yet. Hints: +0x41 is 1 in the two "Unbal" memories; +0x4F is 1 only in the custom 1.2 Ah memory, which uses slow balance.
 

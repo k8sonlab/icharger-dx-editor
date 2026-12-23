@@ -17,7 +17,7 @@ function toHex(bytes: Uint8Array): string {
 }
 
 export function exportCsv(bak: Bak): string {
-  const header = ['slot', 'marker', 'name', ...FIELDS.map((f) => f.key), 'raw_hex'];
+  const header = ['slot', 'marker', 'name', ...FIELDS.map((f) => f.key), 'raw_hex', 'format_version'];
   const lines = [header.join(',')];
   for (const r of listRecords(bak)) {
     const row = [
@@ -26,6 +26,7 @@ export function exportCsv(bak: Bak): string {
       quote(r.name),
       ...FIELDS.map((f) => getField(bak, r.slot, f).toFixed(f.decimals)),
       toHex(bak.bytes.subarray(recordOffset(r.slot), recordOffset(r.slot) + RECORD_SIZE)),
+      '2',
     ];
     lines.push(row.join(','));
   }
@@ -71,6 +72,9 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
   if (col('slot') < 0) throw new Error('CSV has no "slot" column');
   const changes: Change[] = [];
 
+  // Exports from before format 2 put the LiPo voltage under every battery type.
+  const oldExport = col('raw_hex') >= 0 && col('format_version') < 0;
+
   for (const [n, row] of rows.slice(1).entries()) {
     const slot = Number(row[col('slot')]);
     if (!Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount) {
@@ -90,6 +94,7 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
     for (const f of FIELDS) {
       const idx = col(f.key);
       if (idx < 0 || row[idx] === undefined || row[idx] === '') continue;
+      if (oldExport && f.offsets && batteryType(bak, slot) !== 'LiPo') continue;
       const want = parseFieldInput(fieldFor(f, batteryType(bak, slot)), row[idx]!);
       const have = getField(bak, slot, f);
       if (Number.isNaN(want)) throw new Error(`Row ${n + 2}, ${f.key}: "${row[idx]}" is not a number`);

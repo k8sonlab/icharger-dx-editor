@@ -134,8 +134,8 @@ function writeRaw(bytes: Uint8Array, abs: number, kind: FieldDef['kind'], raw: n
 }
 
 export function getField(bak: Bak, slot: number, def: FieldDef): number {
-  assertSlot(bak, slot);
-  const raw = readRaw(bak.bytes, recordOffset(slot) + def.offset, def.kind);
+  const { offset, kind } = fieldFor(def, batteryType(bak, slot));
+  const raw = readRaw(bak.bytes, recordOffset(slot) + offset, kind);
   return Math.round(raw * def.scale * 1e6) / 1e6;
 }
 
@@ -152,13 +152,12 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   if (!def.writable) throw new Error(`Field "${key}" is read-only (confidence: ${def.confidence})`);
   const type = batteryType(bak, slot);
   if (!appliesTo(def, type)) throw new Error(`Field "${key}" is not a setting of ${type} memories`);
-  const problem = valueProblem(fieldFor(def, type), value);
+  const own = fieldFor(def, type);
+  if (own.unmapped) throw new Error(`Field "${key}": where ${type} memories keep it is not known yet`);
+  const problem = valueProblem(own, value);
   if (problem) throw new Error(`Field "${key}": ${problem}`);
-  if (def.lipoOnly && bak.bytes[recordOffset(slot) + BATTERY_TYPE_OFFSET] !== 0) {
-    throw new Error(`Field "${key}" holds the LiPo value; slot ${slot} is not a LiPo memory`);
-  }
   const raw = Math.round(value / def.scale);
-  writeRaw(bak.bytes, recordOffset(slot) + def.offset, def.kind, raw);
+  writeRaw(bak.bytes, recordOffset(slot) + own.offset, def.kind, raw);
 }
 
 /** What the charger's list shows: the field's own value, or EXTRA_CHOICE while the merged on/off field is on. */
@@ -270,7 +269,7 @@ export function describeOffset(offset: number, recordCount = MAX_MEMORIES): stri
     const tag = slot < recordCount ? '' : ' (beyond record count)';
     if (rel < 2) return `record ${slot}${tag}: marker`;
     if (rel < NAME_END) return `record ${slot}${tag}: name area (+0x${rel.toString(16)})`;
-    const f = FIELDS.find((d) => rel >= d.offset && rel < d.offset + (d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1));
+    const f = FIELDS.find((d) => Object.values(d.offsets ?? { LiPo: d.offset }).some((o) => rel >= o && rel < o + (d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1)));
     return `record ${slot}${tag}: ${f ? f.key : 'UNMAPPED'} (+0x${rel.toString(16)})`;
   }
   return 'unused/erased area';
