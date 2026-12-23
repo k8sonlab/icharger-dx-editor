@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { describeOffset, parseBak, setSystem } from '../src/core/bak.ts';
 import { DX8_SYSTEM, getSystem, systemProblem, systemSize } from '../src/core/system.ts';
-import { listChanges, unexpectedChanges } from '../src/core/review.ts';
+import { isKnownCharger, listChanges, unexpectedChanges } from '../src/core/review.ts';
 import { syntheticDuoBak, syntheticSetupBak } from './helpers.ts';
 
 const field = (key: string) => DX8_SYSTEM.find((d) => d.key === key)!;
@@ -64,6 +64,24 @@ test('the switches and language sit where the single-setting backups put them', 
   setSystem(bak, 'language', 1);
   assert.deepEqual([bak.bytes[0x294], bak.bytes[0x208], bak.bytes[0x228]], [1, 1, 1]);
   assert.deepEqual(unexpectedChanges(parseBak(syntheticSetupBak()), bak), []);
+});
+
+test('beep tones and temperature unit', () => {
+  const bak = parseBak(syntheticSetupBak());
+  setSystem(bak, 'temp_unit', 1);
+  setSystem(bak, 'temp_shut_down_C', 70); // still Celsius in the file
+  setSystem(bak, 'done_beep_length', 3);
+  setSystem(bak, 'alarm_tone', 1);
+  setSystem(bak, 'done_tone_volume', 9);
+  assert.deepEqual([0x200, 0x216, 0x21c, 0x226].map((at) => bak.bytes[at]), [1, 3, 1, 9]);
+});
+
+test('a DX8 is still recognised after loading a configuration has changed later header bytes', () => {
+  const bytes = syntheticSetupBak();
+  bytes.set([0xff, 0x0f, 0, 0, 0, 0], 6);
+  assert.equal(isKnownCharger(parseBak(bytes)), true);
+  bytes[2] = 0x56; // another version number
+  assert.equal(isKnownCharger(parseBak(bytes)), false);
 });
 
 test('the Duos have no charger setup', () => {

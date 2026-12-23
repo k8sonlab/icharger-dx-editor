@@ -361,7 +361,7 @@ function setupEditor(s: Session): HTMLElement {
   const sections = [...new Set(fields.map((d) => d.section))];
   return el('section', { class: 'editor', 'aria-label': 'Charger setup' },
     el('div', { class: 'title' }, el('h1', {}, 'Charger setup')),
-    el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Temperatures are in Celsius. Beep tone and LCD screen are not shown yet.'),
+    el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Temperatures are shown in Celsius here, whichever unit the charger uses. LCD screen settings are not shown yet.'),
     el('div', { id: 'panel' }, ...sections.map((sec) => el('fieldset', {},
       el('legend', {}, sec),
       ...fields.filter((d) => d.section === sec).map((d) => setupRow(s, d))))));

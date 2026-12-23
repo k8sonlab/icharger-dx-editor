@@ -23,7 +23,15 @@ const f = (section: string, key: string, label: string, offset: number, min: num
 
 const ON_OFF = [{ value: 0, label: 'Off' }, { value: 1, label: 'On' }];
 const tenths = { scale: 0.1, decimals: 1 };
-const celsius = { unit: '°C' }; // where the Celsius/Fahrenheit choice is kept is not known
+const celsius = { unit: '°C' }; // as stored, whichever unit the charger shows
+
+/** A tone: its switch and its volume. The volume limits the charger allows have not been checked. */
+function beep(key: string, label: string, on: number, volume: number): SystemField[] {
+  return [
+    f('Beep tone', `${key}_tone`, label, on, 0, 1, { options: ON_OFF }),
+    f('Beep tone', `${key}_tone_volume`, `${label} volume`, volume, 1, 10),
+  ];
+}
 
 /** One of the four input sources: 18 bytes each. */
 function inputSource(n: number): SystemField[] {
@@ -44,12 +52,19 @@ function inputSource(n: number): SystemField[] {
 
 // Ranges from the DX8 manual 1.0.2. Positions worked out from one DX8 (firmware 1.19); its owner found the
 // values read this way on the Temp. & Fans, Output Power and Input Limit screens (2026-12-23). Anti-sparking,
-// USB PD and language: one backup each, changing only that setting.
+// USB PD, language, temperature unit and beep tones: backups changing only those settings.
 export const DX8_SYSTEM: readonly SystemField[] = [
+  // The temperatures stay in Celsius in the file when the charger is set to Fahrenheit.
+  f('Temp. & fans', 'temp_unit', 'Temperature unit', 0x200, 0, 1, { options: [{ value: 0, label: 'Celsius' }, { value: 1, label: 'Fahrenheit' }] }),
   f('Temp. & fans', 'temp_shut_down_C', 'Shut down temperature', 0x202, 65, 80, { ...tenths, ...celsius }),
   f('Temp. & fans', 'temp_power_reduce_C', 'Power reduce', 0x206, -20, -5, { ...celsius, scale: -0.1, decimals: 1 }),
   f('Temp. & fans', 'fan_on_temp_C', 'Fan on temperature', 0x204, 30, 50, { ...tenths, ...celsius }),
   f('Temp. & fans', 'fan_off_delay_min', 'Fan off delay', 0x20a, 0, 10, { unit: 'min' }),
+  ...beep('key', 'Key tone', 0x218, 0x220),
+  ...beep('hint', 'Hint tone', 0x21a, 0x222),
+  ...beep('alarm', 'Alarm tone', 0x21c, 0x224),
+  ...beep('done', 'Done beeps', 0x21e, 0x226),
+  f('Beep tone', 'done_beep_length', 'Done beep length', 0x216, 0, 3, { options: ['5 times', '30 seconds', '3 minutes', 'Always'].map((label, value) => ({ value, label })) }),
   f('Output power', 'ch1_charge_power_W', 'CH-1 charge power limit', 0x278, 5, 1100, { unit: 'W' }),
   f('Output power', 'ch1_discharge_power_W', 'CH-1 discharge power limit', 0x27c, 5, 45, { unit: 'W' }),
   f('Output power', 'ch2_charge_power_W', 'CH-2 charge power limit', 0x27a, 5, 1100, { unit: 'W' }),

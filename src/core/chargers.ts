@@ -19,9 +19,9 @@ export interface Charger {
 
 export const DX8: Charger = {
   id: 'DX8', name: 'DX8',
-  // First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which of them
-  // identify the model and which the firmware, so a mismatch means "do not edit".
-  match: { header: [0xe6, 0x75, 0x55, 0x04, 0xe8, 0x03, 0, 0, 0x83, 0x04, 0, 0, 0x84, 0x04, 0, 0] },
+  // The first 6 header bytes (one DX8, firmware 1.19; 0x02 reads as the version, as on the Duos). The bytes
+  // after them changed after a configuration was loaded on the charger, so they are not compared.
+  match: { header: [0xe6, 0x75, 0x55, 0x04, 0xe8, 0x03] },
   types: BATTERY_TYPES,
   viewOnly: false,
   system: DX8_SYSTEM,
