@@ -20,11 +20,19 @@ import { addMemory, changeType, describeOffset, diffBytes, batteryType, getDispl
 import { BATTERY_TYPES, FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
 import { applyJson, exportJson } from './core/json.ts';
+import { isKnownCharger } from './core/review.ts';
 
 function load(path: string) {
   const bak = parseBak(new Uint8Array(readFileSync(path)));
   for (const w of bak.warnings) console.warn(`warning: ${w}`);
   if (bak.charger.untried && !bak.charger.viewOnly) console.warn(`warning: no edited ${bak.charger.name} file has been restored on a charger yet`);
+  return bak;
+}
+
+/** A file to be changed. The editor opens an unknown header or firmware view only; the CLI does not write it at all. */
+function loadToEdit(path: string) {
+  const bak = load(path);
+  if (!isKnownCharger(bak)) throw new Error('This file is from a charger or firmware this tool does not know, so it can be read but not changed');
   return bak;
 }
 
@@ -66,7 +74,7 @@ function main(argv: string[]): void {
     case 'import': {
       const [inp, csv, out] = rest;
       if (!inp || !csv || !out) usage();
-      const bak = load(inp);
+      const bak = loadToEdit(inp);
       const changes = (isJson(csv) ? applyJson : applyCsv)(bak, readFileSync(csv, 'utf8'));
       for (const c of changes) console.log(`${c.slot === null ? 'setup' : `slot ${c.slot}`} ${c.column}: ${c.from} -> ${c.to}`);
       console.log(`${changes.length} change(s)`);
@@ -78,7 +86,7 @@ function main(argv: string[]): void {
       const [inp, out, slotText, ...pairs] = rest;
       if (!inp || !out || slotText === undefined || pairs.length === 0) usage();
       const slot = Number(slotText);
-      const bak = load(inp);
+      const bak = loadToEdit(inp);
       const opened = parseBak(bak.bytes); // what a change of type returns to
       for (const pair of pairs) {
         const eq = pair.indexOf('=');
@@ -115,7 +123,7 @@ function main(argv: string[]): void {
     case 'move': {
       const [inp, out, slotText, posText] = rest;
       if (!inp || !out || slotText === undefined || posText === undefined) usage();
-      const bak = load(inp);
+      const bak = loadToEdit(inp);
       const before = [...bak.order];
       moveInOrder(bak, Number(slotText), Number(posText));
       console.log(`display order: [${before.join(', ')}] -> [${bak.order.join(', ')}]`);
@@ -126,7 +134,7 @@ function main(argv: string[]): void {
     case 'copy': {
       const [inp, out, slotText, name] = rest;
       if (!inp || !out || slotText === undefined || name === undefined) usage();
-      const bak = load(inp);
+      const bak = loadToEdit(inp);
       const slot = addMemory(bak, Number(slotText), name);
       console.log(`added memory ${slot} "${name}" as a copy of memory ${slotText}`);
       safeWrite(out, bak.bytes, [inp], force);
