@@ -277,7 +277,9 @@ export class UsbCharger {
    * error means that the channel may still be running.
    */
   async stopChannel(channel: number, starting = false): Promise<ChannelStatus> {
-    return this.giveStop(channel, (c) => isReady(c) || (isOpen(c) && !starting), (c) => isReady(c) || isOpen(c), 'still runs');
+    // A start has no current yet, so status 1 has to last before it counts as stopped.
+    const hold = starting ? this.settleMs * 0.6 : 0;
+    return this.giveStop(channel, (c) => isReady(c) || (isOpen(c) && !starting), (c) => isReady(c) || isOpen(c), 'still runs', hold);
   }
 
   /** Clears the results of a stopped channel, which makes it ready again. Refused while it runs. */
@@ -288,7 +290,7 @@ export class UsbCharger {
     }, isReady, 'did not go back to ready');
   }
 
-  private async giveStop(channel: number, nothingToDo: (c: ChannelStatus) => boolean, done: (c: ChannelStatus) => boolean, otherwise: string): Promise<ChannelStatus> {
+  private async giveStop(channel: number, nothingToDo: (c: ChannelStatus) => boolean, done: (c: ChannelStatus) => boolean, otherwise: string, holdMs = 0): Promise<ChannelStatus> {
     if (channel !== 1 && channel !== 2) throw new Error(`There is no channel ${channel}`);
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     // Both channels may be stopped right after each other: wait for the first one instead of refusing.
@@ -303,9 +305,11 @@ export class UsbCharger {
       if (is !== channel - 1) throw new Error(`The charger did not select channel ${channel}`);
       await this.giveOrder(STOP);
       try {
+        let since: number | null = null;
         for (const end = Date.now() + this.settleMs; ;) {
           const c = await this.channel(channel);
-          if (done(c)) return c;
+          since = done(c) ? since ?? Date.now() : null;
+          if (since !== null && (isReady(c) || Date.now() - since >= holdMs)) return c;
           if (Date.now() >= end) throw new Error(`Channel ${channel} ${otherwise}`);
           await pause(Math.min(200, this.settleMs));
         }

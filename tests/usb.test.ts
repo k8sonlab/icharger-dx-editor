@@ -709,6 +709,14 @@ test('USB stop: an ignored order or a lost connection is never taken for a stop'
   }
 });
 
+test('USB stop: a start that goes on despite the order is not taken for a stop', async () => {
+  const fake = charging();
+  fake.onStop = 'ignore';
+  for (const [offset, value] of [[4, 0], [55, 1]]) fake.input.set(0x100 + offset!, value!); // starting: status 1, no current yet
+  setTimeout(() => { fake.input.set(0x104, 49); fake.input.set(0x137, 7); }, 10);
+  await assert.rejects(new UsbCharger(fake, 1500, 100).stopChannel(1, true), /Channel 1 still runs/);
+});
+
 test('Live: status 1 means starting, stopped or neither, depending on what came before', () => {
   const at = (run: number, currentA = 0): ChannelStatus => ({ run, error: 0, inputV: 0, outputV: 0, currentA, capacityMAh: 0, internalC: 0, externalC: 0, cellsMV: [] });
   const play = (steps: [ms: number, c: ChannelStatus][]) => {

@@ -235,8 +235,10 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const n = index + 1;
   const own = mine.channels[index]!;
   const now = Date.now();
+  const before = own.seen?.state;
   own.seen = follow(own.seen, c, now);
-  if (own.seen.state !== 'running') own.problem = '';
+  // A warning stays until the channel is seen to be ready, or to have stopped since.
+  if (own.seen.state === 'ready' || (own.seen.state === 'stopped' && before !== 'stopped')) own.problem = '';
   if (!document.getElementById(`values-${n}`)) return;
   const item = (label: string, value: string) => [el('dt', {}, label), el('dd', {}, value)];
   const cells = c.cellsMV;

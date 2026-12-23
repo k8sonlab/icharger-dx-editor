@@ -110,8 +110,9 @@ Run status, as seen on one DX12 (firmware 1.19, 2026-12-23) with a 1S LiPo on ea
 
 The first stop ends the current within a second, only on the selected channel, and leaves the results (status 1). A second
 stop clears them (status 0). So `stopChannel()` sends nothing to a channel that is stopped already, and `clearChannel()` is an
-order of its own. A run also raises the run counter of the memory, so that memory then differs from what was read before.
-What a charge that ends by itself reports has not been seen. The DX8 is not listed under `usb.stop` until it was tried there.
+order of its own. A stop given while a channel is still starting counts only when status 1 then holds for about 2.4 s, because
+the current is 0 either way. A run also raises the run counter of the memory, so that memory then differs from what was read before.
+What a charge that ends by itself, or a rest between cycles, reports has not been seen. The DX8 is not listed under `usb.stop` until it was tried there.
 The owner used both buttons on the page with the same DX12, and they worked.
 
 The current's scale fits: 9 mAh in 63 s at a reading of 0.49 to 0.50 A.
