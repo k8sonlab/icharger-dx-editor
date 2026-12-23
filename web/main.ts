@@ -5,9 +5,10 @@ import {
   BATTERY_TYPES, VOLTAGES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
   type BatteryType, type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { convert, planConversion } from '../src/core/convert.ts';
+import { formatSystem, getSystem, systemProblem, systemSize, type SystemField } from '../src/core/system.ts';
 import { CHARGERS, type Charger } from '../src/core/chargers.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
@@ -23,7 +24,8 @@ interface Session {
   readOnly: boolean; // unknown charger or firmware: look, but do not save
   slot: number;
   tab: Tab;
-  invalid: Map<string, string>; // "slot:key" -> rejected text, kept so the person can correct it
+  setup?: boolean; // the charger setup is shown instead of the selected memory
+  invalid: Map<string, string>; // "slot:key" or "setup:key" -> rejected text, kept so the person can correct it
   saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
 }
 
@@ -146,18 +148,20 @@ function memoryList(s: Session): HTMLElement {
     const r = records.get(slot)!;
     const flag = slotInvalid(s, slot) ? 'needs fixing' : slot >= s.original.recordCount ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
     list.append(el('li', {
-      'data-slot': slot, class: slot === s.slot ? 'selected' : undefined,
+      'data-slot': slot, class: slot === s.slot && !s.setup ? 'selected' : undefined,
       onpointerdown: s.readOnly ? undefined : (e: PointerEvent) => startReorder(e, e.currentTarget as HTMLElement, (to) => { moveInOrder(s.bak, slot, to); render(); }),
     },
       !s.readOnly && el('span', { class: 'grip', title: 'Drag to move', 'aria-hidden': 'true' }, '\u283F'),
-      el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot ? 'true' : undefined, onclick: () => { s.slot = slot; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
+      el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot && !s.setup ? 'true' : undefined, onclick: () => { s.slot = slot; s.setup = false; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
         el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
         el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
           el('span', { class: 'meta' }, batteryType(s.bak, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
       // Next to the selected row, so that it is one Tab away from it.
-      !s.readOnly && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
+      !s.readOnly && !s.setup && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
+    s.bak.charger.system && el('button', { type: 'button', id: 'setup', class: 'setup-pick', 'aria-current': s.setup ? 'true' : undefined, onclick: () => { s.setup = true; render(); byId('setup').focus(); } },
+      'Charger setup', [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')),
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
       !s.readOnly && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
     list);
@@ -297,6 +301,72 @@ function nameRow(s: Session): HTMLElement {
       name !== before && el('p', { class: 'was' }, `Was ${before}.`)));
 }
 
+const listSetupChanges = (s: Session) => (s.bak.charger.system ?? []).some((d) => getSystem(s.bak.bytes, d) !== getSystem(s.baseline.bytes, d));
+
+function setupRow(s: Session, d: SystemField): HTMLElement {
+  const id = `s-${d.key}`;
+  const stateKey = `setup:${d.key}`;
+  const value = getSystem(s.bak.bytes, d);
+  const before = getSystem(s.baseline.bytes, d);
+  const rejected = s.invalid.get(stateKey);
+  const locked = s.readOnly || !d.writable;
+  const range = `${d.min} to ${d.max}${d.unit ? ` ${d.unit}` : ''}${d.zeroMeans ? `, or 0 for ${d.zeroMeans}` : ''}`;
+  const restore = () => restoreBytes(s, d.offset, systemSize(d));
+  const store = (v: number, text: string) => {
+    if (v === before) { s.invalid.delete(stateKey); restore(); }
+    else if (systemProblem(d, v)) s.invalid.set(stateKey, text);
+    else { s.invalid.delete(stateKey); setSystem(s.bak, d.key, v); }
+    refreshKeepingFocus(id);
+  };
+  const hint = !d.writable ? 'Can be viewed but not changed here yet.' : d.options ? '' : range;
+  let control: HTMLElement;
+  if (d.options?.[0]?.label === 'Off' && value <= 1) {
+    control = el('input', { id, type: 'checkbox', checked: value === 1, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store((e.target as HTMLInputElement).checked ? 1 : 0, '') });
+  } else if (d.options) {
+    control = el('select', { id, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store(Number((e.target as HTMLSelectElement).value), '') },
+      !d.options.some((o) => o.value === value) && el('option', { value, disabled: true }, String(value)),
+      ...d.options.map((o) => el('option', { value: o.value, disabled: o.value > d.max }, o.label + (o.value > d.max ? ' (not verified)' : ''))));
+    (control as HTMLSelectElement).value = String(value);
+  } else {
+    const shown = rejected ?? value.toFixed(d.decimals);
+    control = el('span', { class: 'number' },
+      el('input', {
+        id, type: 'text', inputmode: 'decimal', autocomplete: 'off', disabled: locked, value: shown, 'data-shown': shown,
+        'aria-describedby': `${id}-hint`, 'aria-invalid': rejected !== undefined ? 'true' : undefined,
+        onchange: (e: Event) => {
+          const text = (e.target as HTMLInputElement).value.trim();
+          const n = d.zeroMeans && text.toLowerCase() === d.zeroMeans.toLowerCase() ? 0 : text === '' ? NaN : Number(text.replace(',', '.'));
+          // Round to what the file can hold, so the value shown is the value saved.
+          store(Number.isFinite(n) ? Math.round(n / d.scale) * d.scale : NaN, text);
+        },
+      }),
+      d.unit && el('span', { class: 'unit' }, d.unit));
+  }
+  const changed = value !== before;
+  return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
+    el('label', { for: id }, d.label),
+    el('div', { class: 'control' }, control,
+      value === 0 && d.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, d.zeroMeans),
+      el('p', { id: `${id}-hint`, class: rejected !== undefined ? 'hint bad' : 'hint' }, rejected !== undefined ? `Enter ${range}.` : hint),
+      changed && el('p', { class: 'was' }, `Was ${formatSystem(d, before)}. `,
+        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${d.label}`, onclick: () => {
+          s.invalid.delete(stateKey);
+          restore();
+          refreshKeepingFocus(id);
+        } }, 'Undo'))));
+}
+
+function setupEditor(s: Session): HTMLElement {
+  const fields = s.bak.charger.system!;
+  const sections = [...new Set(fields.map((d) => d.section))];
+  return el('section', { class: 'editor', 'aria-label': 'Charger setup' },
+    el('div', { class: 'title' }, el('h1', {}, 'Charger setup')),
+    el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Temperatures are shown in Celsius here, whichever unit the charger uses. LCD screen settings are not shown yet.'),
+    el('div', { id: 'panel' }, ...sections.map((sec) => el('fieldset', {},
+      el('legend', {}, sec),
+      ...fields.filter((d) => d.section === sec).map((d) => setupRow(s, d))))));
+}
+
 function editor(s: Session): HTMLElement {
   const { slot } = s;
   const type = batteryType(s.bak, slot);
@@ -392,6 +462,7 @@ function newMemoryDialog(s: Session, from: number): void {
       s.baseline.bytes.set(s.bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), recordOffset(slot));
       s.slot = slot;
       s.tab = 'Setup';
+      s.setup = false;
       dialog.close();
       render();
       document.querySelector<HTMLElement>('.selected .pick')?.focus();
@@ -416,6 +487,7 @@ function removeMemory(s: Session, slot: number): void {
   s.invalid = new Map([...s.invalid].flatMap(([key, text]) => {
     const [at, field] = key.split(':') as [string, string];
     const n = Number(at);
+    if (at === 'setup') return [[key, text] as [string, string]];
     return n === slot ? [] : [[`${n > slot ? n - 1 : n}:${field}`, text] as [string, string]];
   }));
   s.slot = s.bak.order[0]!;
@@ -463,7 +535,7 @@ async function importJson(s: Session, file: File): Promise<void> {
   }
   if (!count) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
   s.bak = draft;
-  s.invalid.clear();
+  s.invalid = new Map([...s.invalid].filter(([key]) => key.startsWith('setup:'))); // the import leaves the setup alone
   render();
   reviewDialog(s);
 }
@@ -532,16 +604,24 @@ function reviewDialog(s: Session): void {
   const changes = listChanges(s.original, s.bak, s.baseline);
   const close = () => dialog.close();
   if (s.invalid.size) {
-    const slots = [...new Set([...s.invalid.keys()].map((k) => Number(k.split(':')[0])))];
+    const where = [...new Set([...s.invalid.keys()].map((k) => k.split(':')[0]!))];
     dialog.replaceChildren(el('h2', { id: 'dialog-title' }, 'Some values need fixing'),
-      el('p', {}, `Correct the values marked in red first: ${slots.map((x) => getDisplayName(s.bak, x).name).join(', ')}.`),
-      el('div', { class: 'buttons' }, el('button', { type: 'button', class: 'primary', onclick: () => { close(); s.slot = slots[0]!; const k = [...s.invalid.keys()][0]!.split(':')[1]!; s.tab = FIELD_BY_KEY.get(k)?.tab ?? 'Setup'; render(); byId(`f-${k}`).focus(); } }, 'Show me')));
+      el('p', {}, `Correct the values marked in red first: ${where.map((x) => (x === 'setup' ? 'Charger setup' : getDisplayName(s.bak, Number(x)).name)).join(', ')}.`),
+      el('div', { class: 'buttons' }, el('button', { type: 'button', class: 'primary', onclick: () => {
+        close();
+        const [at, k] = [...s.invalid.keys()][0]!.split(':') as [string, string];
+        s.setup = at === 'setup';
+        if (!s.setup) { s.slot = Number(at); s.tab = FIELD_BY_KEY.get(k)?.tab ?? 'Setup'; }
+        render();
+        byId(`${s.setup ? 's' : 'f'}-${k}`).focus();
+      } }, 'Show me')));
     dialog.showModal();
     return;
   }
   const slots = [...new Set(changes.map((c) => c.slot).filter((x): x is number => x !== null))];
   const added = s.bak.recordCount > s.original.recordCount;
   const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
+  if (changes.some((c) => c.memory === 'Charger setup' && c.slot === null)) warn.unshift('Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
   const save = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
   dialog.replaceChildren(
@@ -628,11 +708,14 @@ function render(): void {
   }
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';
-  app.replaceChildren(memoryList(s), editor(s));
+  const setup = !!s.setup && !!s.bak.charger.system;
+  app.replaceChildren(memoryList(s), setup ? setupEditor(s) : editor(s));
   document.querySelector('.memories')!.scrollTop = scroll;
-  const tabs = document.querySelector<HTMLElement>('.tabs')!;
-  const tab = byId(`tab-${s.tab}`);
-  tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; // keep it visible on phones
+  const tabs = document.querySelector<HTMLElement>('.tabs');
+  if (tabs) {
+    const tab = byId(`tab-${s.tab}`);
+    tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; // keep it visible on phones
+  }
   updateReviewButton(s);
 }
 

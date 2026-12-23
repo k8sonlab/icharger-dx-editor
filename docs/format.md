@@ -27,7 +27,7 @@ From one backup of each (2026-12-23). Size, order table, record layout, name han
 |---|---|---|
 | 0x0000 | 0x50 | Header: magic/version bytes, 10-digit ASCII serial-like string at 0x10, ~15 u16 values near 0x8000 from 0x20 (possibly calibration offsets, unverified) |
 | 0x0050 | | Padding |
-| 0x0200 | 0xB4 | Global settings block (NOT decoded) |
+| 0x0200 | 0xB4 | Global settings block (partly decoded, see Charger setup) |
 | 0x0A00 | 2 + N | Order table: byte0 = record count N, byte1 = pad, then N bytes = display order of records |
 | 0x1200 | N x 0x100 | Memory records |
 | after | | Erased up to 0x5A00 (room for 72 records; charger limit is 64 = 10 built-in + 54 custom per the DX8 manual) |
@@ -71,9 +71,21 @@ Charge mode (Slow / Normal / Fast / User / Not Balance) is not located yet. Hint
 
 Header byte 0x1B went from 0x00 to 0x0F in every backup saved after a charger-side change; meaning unknown. A stray byte appeared at +0x14 of record 10's name area in the options save.
 
+## Charger setup (global block, DX8)
+Offsets from the start of the file, u16 little-endian unless noted. The table is `src/core/system.ts`. Worked out from one DX8 state, the manual's ranges and the defaults in the Duo files; the owner found the values read this way on the Temp. & Fans, Output Power and Input Limit screens. Writing them has not been restore-tested.
+
+- 0x202 shut down temperature, 0x204 fan on temperature, 0x206 power reduce temperature (stored positive: 100 = -10 C), all in 0.1 C. 0x20A fan off delay in minutes.
+- Four input sources of 18 bytes at 0x230, 0x242, 0x254, 0x266: low voltage limit (0.1 V), current limit (0.1 A), charge power (W), regenerative on/off, regen voltage (0.1 V), regen current (0.1 A), regen power (W), regen capacity (u32 mAh, 0 = Ignore).
+- 0x278/0x27A CH-1/CH-2 charge power limit, 0x27C/0x27E CH-1/CH-2 discharge power limit (W; which pair is which channel is inferred). 0x280 partiality (0 Same; read-only).
+- 0x294 anti-sparking of output port, 0x208 USB PD (on/off), 0x228 language (0 English, 1 German; Chinese 1 and 2 are presumably 2 and 3). One backup each, one setting changed.
+- 0x200 temperature unit (0 Celsius, 1 Fahrenheit; the temperatures stay in Celsius).
+- Beep tone: 0x216 done beep length (0 5 times, 1 30 s, 2 3 min, 3 always); on/off at 0x218 key, 0x21A hint, 0x21C alarm, 0x21E done; volumes at 0x220, 0x222, 0x224, 0x226 (limits assumed 1 to 10).
+- Not located: LCD screen, the selected input source.
+- Header: bytes 0x06-0x0F changed after a configuration was loaded on the charger (seen twice). Only 0x00-0x05 are used to recognise a DX8.
+
 ## Not known
 - Checksum: none seen, not proven absent.
-- Global settings block, header values, remaining record bytes.
+- The rest of the global settings block, header values, remaining record bytes.
 
 ## Mapping method
 Change exactly one setting on the charger, save a new backup, run `node src/cli.ts diff a.bak b.bak`. The differing offsets identify that setting.

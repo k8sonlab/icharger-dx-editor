@@ -15,7 +15,7 @@ See `docs/fields.csv` (generated from `src/core/fields.ts`), with the evidence f
 | Pb charge mode (Normal/Reflex) | NiMH keeps its own at +0x43; not checked for Pb | change it on a Pb memory |
 
 ## Not decoded at all
-- Global settings block 0x200..0x2B3 (180 bytes). Probably the charger-wide menu (input limits, buzzer, language, calibration).
+- Global settings block 0x200..0x2B3: temperature, fans, output power, input limits, anti-spark, USB PD, language, temperature unit and beep tones are mapped (see format.md). LCD screen and selected input source are not: change them and save one backup.
 - Header 0x00..0x4F. Byte 0x1B went from 0 to 0x0F after charger-side changes.
 - The Power type has its own menu; none of it is mapped. The NiZn, Pb, NiMH and NiCd positions have not been checked on the Duos.
 

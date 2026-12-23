@@ -3,6 +3,7 @@
 
 import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, EXTRA_CHOICE, appliesTo, fieldFor, FIELDS, FIELD_BY_KEY, valueProblem, type FieldDef, formatValue } from './fields.ts';
 import { detectCharger, type Charger } from './chargers.ts';
+import { systemProblem, systemSize } from './system.ts';
 export { EXTRA_CHOICE };
 
 export const FILE_SIZE = 0x5a00;
@@ -180,6 +181,18 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   writeRaw(bak.bytes, at, def.kind, raw);
 }
 
+/** Changes one charger-wide setting. Only chargers whose profile lists it have it. */
+export function setSystem(bak: Bak, key: string, value: number): void {
+  assertEditable(bak);
+  const def = bak.charger.system?.find((d) => d.key === key);
+  if (!def) throw new Error(`Unknown setting "${key}" for ${bak.charger.name}`);
+  if (!def.writable) throw new Error(`Setting "${key}" is read-only`);
+  const problem = systemProblem(def, value);
+  if (problem) throw new Error(`Setting "${key}": ${problem}`);
+  const raw = Math.round(value / def.scale);
+  for (let i = 0; i < systemSize(def); i++) bak.bytes[def.offset + i] = (raw / 256 ** i) & 0xff;
+}
+
 /** What the charger's list shows: the field's own value, or EXTRA_CHOICE while the merged on/off field is on. */
 export function getChoice(bak: Bak, slot: number, def: FieldDef): number {
   const extra = def.extraChoice;
@@ -277,10 +290,13 @@ export function diffBytes(a: Uint8Array, b: Uint8Array): ByteDiff[] {
 }
 
 /** Human-readable location of an absolute offset, using the field table where it matches. */
-export function describeOffset(offset: number, recordCount = MAX_MEMORIES): string {
+export function describeOffset(offset: number, recordCount = MAX_MEMORIES, charger?: Charger): string {
   if (offset < 0x50) return 'header (0x00-0x4F)';
   if (offset < 0x200) return 'header padding';
-  if (offset < 0x2b4) return `global settings block (+0x${(offset - 0x200).toString(16)})`;
+  if (offset < 0x2b4) {
+    const s = charger?.system?.find((d) => offset >= d.offset && offset < d.offset + systemSize(d));
+    return `global settings block: ${s?.key ?? 'UNMAPPED'} (+0x${(offset - 0x200).toString(16)})`;
+  }
   if (offset >= ORDER_OFFSET && offset < ORDER_OFFSET + 2 + MAX_MEMORIES) {
     const i = offset - ORDER_OFFSET;
     return i === 0 ? 'order table: record count' : i === 1 ? 'order table: pad' : `order table entry ${i - 2}`;
