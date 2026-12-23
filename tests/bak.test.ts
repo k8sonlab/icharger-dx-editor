@@ -202,6 +202,11 @@ test('a copied Power memory shows its lost first letter as P', () => {
   bytes.set(new TextEncoder().encode('ower_12V'), at + 3);
   const bak = parseBak(bytes);
   assert.deepEqual(getDisplayName(bak, 2), { name: 'Power_12V', guessed: true });
+  // An export from before the guess holds the stored spelling: importing it unchanged writes nothing.
+  assert.deepEqual(applyCsv(bak, 'slot,name,format_version\n2,ower_12V,3\n'), []);
+  const old = { format: 'icharger-dx-memories', formatVersion: 3, model: 'DX8', memories: [{ slot: 2, name: 'ower_12V' }] };
+  assert.deepEqual(applyJson(bak, JSON.stringify(old)), []);
+  assert.deepEqual(bak.bytes, bytes);
   setName(bak, 2, 'Power_5V');
   assert.equal(bak.bytes[at + 2], 0);
 });

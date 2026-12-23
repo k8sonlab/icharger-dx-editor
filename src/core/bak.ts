@@ -99,6 +99,11 @@ export function getDisplayName(bak: Bak, slot: number): { name: string; guessed:
   return { name: stored, guessed: false };
 }
 
+/** Whether an imported name leaves the memory's name alone. Older exports hold the stored spelling, without the guess. */
+export function isSameName(bak: Bak, slot: number, name: string): boolean {
+  return name === getDisplayName(bak, slot).name || name === getName(bak, slot);
+}
+
 export const NAME_MAX = NAME_LIMIT - NAME_OFFSET;
 
 /**
