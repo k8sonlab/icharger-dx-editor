@@ -351,7 +351,7 @@ function viewSwitch(s: Session): HTMLElement {
       [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')));
 }
 
-function setupRow(s: Session, d: SystemField, unused = false): HTMLElement {
+function setupRow(s: Session, d: SystemField, unused = false, label: Child | Child[] = d.label): HTMLElement {
   const id = `s-${d.key}`;
   const stateKey = `setup:${d.key}`;
   const value = getSystem(s.bak.bytes, d);
@@ -400,7 +400,7 @@ function setupRow(s: Session, d: SystemField, unused = false): HTMLElement {
   }
   const changed = value !== before;
   return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
-    el('label', { for: id }, d.label),
+    el('label', { for: id }, ...[label].flat()),
     el('div', { class: 'control' }, control,
       value === 0 && d.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, d.zeroMeans),
       el('p', { id: `${id}-hint`, class: rejected !== undefined ? 'hint bad' : 'hint' }, rejected !== undefined ? `Enter ${range}.` : hint),
@@ -434,14 +434,29 @@ function inputSources(s: Session): HTMLElement {
     ...of(source).map((d) => setupRow(s, d, !on && d.key.includes('_regen_'))));
 }
 
+/** The two output channels side by side, then the settings they share. */
+function outputPower(s: Session, fields: readonly SystemField[]): HTMLElement {
+  const channel = (n: number) => el('div', { class: 'channel', role: 'group', 'aria-labelledby': `channel-${n}` },
+    el('h2', { id: `channel-${n}` }, `CH-${n}`),
+    ...fields.filter((d) => d.key.startsWith(`ch${n}_`)).map((d) => {
+      // The card names the channel on screen; a screen reader still hears it with each box.
+      const text = d.label.replace(`CH-${n} `, '');
+      return setupRow(s, d, false, [el('span', { class: 'visually-hidden' }, `CH-${n} `), text[0]!.toUpperCase() + text.slice(1)]);
+    }));
+  return el('fieldset', { class: 'group' },
+    el('legend', {}, 'Output power'),
+    el('div', { class: 'channels' }, channel(1), channel(2)),
+    ...fields.filter((d) => !/^ch\d_/.test(d.key)).map((d) => setupRow(s, d)));
+}
+
 function setupEditor(s: Session): HTMLElement {
   const fields = s.bak.charger.system!;
   const isInput = (d: SystemField) => d.key.startsWith('input');
   const sections = [...new Set(fields.map((d) => (isInput(d) ? 'Input limit' : d.section)))];
   return el('section', { class: 'editor', 'aria-label': 'Charger setup' },
     el('div', { class: 'title' }, el('h1', {}, 'Charger setup')),
-    el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Temperatures are shown in Celsius here, whichever unit the charger uses. LCD screen settings are not shown yet.'),
-    el('div', { id: 'panel' }, ...sections.map((sec) => sec === 'Input limit' ? inputSources(s) : el('fieldset', { class: 'group' },
+    el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Temperatures are shown in Celsius here, whichever unit the charger uses.'),
+    el('div', { id: 'panel' }, ...sections.map((sec) => sec === 'Input limit' ? inputSources(s) : sec === 'Output power' ? outputPower(s, fields.filter((d) => d.section === sec)) : el('fieldset', { class: 'group' },
       el('legend', {}, sec),
       ...fields.filter((d) => d.section === sec).map((d) => setupRow(s, d))))));
 }
