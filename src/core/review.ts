@@ -5,11 +5,8 @@ import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
   batteryType, diffBytes, formatChoice, getDisplayName, getField, recordOffset, type Bak,
 } from './bak.ts';
-import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, VOLTAGES, appliesTo, fieldFor, formatValue, type BatteryType, type FieldDef } from './fields.ts';
-
-// First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which
-// of them identify the model and which the firmware, so a mismatch means "do not edit".
-const KNOWN_HEADER = [0xe6, 0x75, 0x55, 0x04, 0xe8, 0x03, 0, 0, 0x83, 0x04, 0, 0, 0x84, 0x04, 0, 0];
+import { headerMatches } from './chargers.ts';
+import { BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, VOLTAGES, appliesTo, fieldFor, formatValue, type BatteryType, type FieldDef } from './fields.ts';
 
 /** Structural problems. Any entry means the layout is not the one this tool understands. */
 export function layoutProblems(bak: Bak): string[] {
@@ -21,14 +18,14 @@ export function layoutProblems(bak: Bak): string[] {
     const o = RECORDS_OFFSET + s * RECORD_SIZE;
     const marker = bak.bytes[o]! | (bak.bytes[o + 1]! << 8);
     if (marker !== 0 && marker !== USER_MARKER) { out.push(`Memory ${s} does not start with a known marker.`); break; }
-    if (bak.bytes[o + BATTERY_TYPE_OFFSET]! >= BATTERY_TYPES.length) { out.push(`Memory ${s} has an unknown battery type.`); break; }
+    if (bak.bytes[o + BATTERY_TYPE_OFFSET]! >= bak.charger.types.length) { out.push(`Memory ${s} has an unknown battery type.`); break; }
   }
   return out;
 }
 
 /** False when the header differs from the only charger this tool was verified against. */
 export function isKnownCharger(bak: Bak): boolean {
-  return KNOWN_HEADER.every((v, i) => bak.bytes[i] === v);
+  return !bak.charger.viewOnly && headerMatches(bak.charger, bak.bytes);
 }
 
 export interface ReviewChange { slot: number | null; memory: string; label: string; from: string; to: string }
@@ -53,7 +50,7 @@ function summary(bak: Bak, slot: number): string {
   const parts = [type];
   const add = (key: string, text: (value: string) => string) => {
     const f = FIELD_BY_KEY.get(key)!;
-    if (appliesTo(f, type)) parts.push(text(formatValue(fieldFor(f, type), getField(bak, slot, f))));
+    if (appliesTo(f, type)) parts.push(text(formatValue(fieldFor(f, type, bak.charger), getField(bak, slot, f))));
   };
   add('cells', (v) => `cells ${v}`);
   if (type === 'LiPo') add('full_charge_mV', (v) => `${v} per cell`);
@@ -109,7 +106,7 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
 export function unexpectedChanges(before: Bak, after: Bak): number[] {
   // Known bytes depend on the record's battery type: a LiIo memory may not change the LiPo voltage, and so on.
   const fieldAt = (r: number, type: string) => FIELDS.some((def) => {
-    const f = fieldFor(def, type);
+    const f = fieldFor(def, type, after.charger);
     return !f.unmapped && r >= f.offset && r < f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1);
   });
   const known = (r: number, slot: number) => (r >= NAME_OFFSET && r < NAME_END) || fieldAt(r, batteryType(after, slot));

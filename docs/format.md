@@ -10,6 +10,16 @@ leaves them alone. After a deletion the old record can stay in the file beyond t
 Status: partial. Derived from one 23,040-byte backup (checked against the owner's DX8_SAVE1.bak on 2026-11-08: 14 records, byte-identical CSV round trip). Little-endian. Erased flash reads 0xFF.
 Verify against your charger firmware (manual mentions v1.17); the layout may change between versions.
 
+## 406 Duo and 4010 Duo (view only)
+From one backup of each (2026-12-23). Size, order table, record layout, name handling and field offsets match the DX8 as far as checked: built-in memories hold the same defaults, and cell counts, capacities and currents agree with the memory names.
+
+- The model name is null-terminated ASCII at 0x0E0A (`406DUO`, `4010DUO`), followed at 0x0E1A by what looks like the firmware build date.
+- Battery type (+0x3D): 0 LiPo, 1 LiIo, 2 LiFe, 3 NiMH, 4 NiCd, 5 Pb, 6 NiZn, 7 LiHV. There is no LTO.
+- 0x0000-0x01FF holds another table than the DX8 header. Not decoded.
+- Limits differ from the DX8 (40 A, more or fewer cells). Those from the manuals (406DUO V1.2.0, 4010DUO V2.5, at icharger.pl) are in the profiles. Both backups hold things their manual lacks (LiHV, cycle mode 4), so their firmware is newer.
+- Each model is a profile in `src/core/chargers.ts` (how to recognise it, type numbers, limits that differ).
+- Not checked by a one-setting diff or a restore on either charger.
+
 ## File map
 | Offset | Size | Content |
 |---|---|---|

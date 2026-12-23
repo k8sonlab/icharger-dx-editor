@@ -8,6 +8,7 @@ A browser editor in `web/` uses the same core. It is published to GitHub Pages; 
 - `src/core/` must stay free of Node-only APIs (no `fs`, no `process`) so the GUI can reuse it unchanged. File access belongs in `src/cli.ts`.
 - The field map is data: `src/core/fields.ts`. New findings go there first; the CLI, JSON, CSV and web forms are generated from it. Run `npm run docs:fields` afterwards (CI checks that `docs/fields.csv` matches).
 - The web editor must never send data anywhere, and must refuse to save if bytes outside known settings changed (`src/core/review.ts`).
+- Charger models are data too: `src/core/chargers.ts`. A new model or firmware is a new profile, not new code.
 - Byte-identical round trip is the invariant. Never rewrite bytes the tool does not understand.
 - Never write over the input file. Writers produce a new file.
 - Never commit real backups (`*.bak`, `private/`). They hold a serial-like string and the owner's memory names. Tests use synthetic data from `tests/helpers.ts`; the real-file test auto-skips unless `private/DX8_SAVE1.bak` exists.

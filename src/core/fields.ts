@@ -392,15 +392,23 @@ export const FIELDS: readonly FieldDef[] = [
 
 export const FIELD_BY_KEY: ReadonlyMap<string, FieldDef> = new Map(FIELDS.map((f) => [f.key, f]));
 
-/** The field as one battery type has it: its own limits and choices. */
-export function fieldFor(def: FieldDef, type: string): FieldDef {
-  const rules = def.typeRules?.[type as BatteryType];
-  const own = rules ? { ...def, ...rules } : def;
-  if (!def.offsets) return own;
-  const offset = def.offsets[type as BatteryType];
-  if (offset === undefined) return { ...own, unmapped: true };
-  const { min, max } = VOLTAGES[def.voltage!][type as BatteryType]!;
-  return { ...own, offset, min, max };
+/** What one charger model changes about a field, for all types or for one. See chargers.ts. */
+type Limits = Partial<Pick<FieldDef, 'min' | 'max' | 'options'>>;
+export type ChargerFields = Readonly<Record<string, Limits & { types?: Partial<Record<BatteryType, Limits>> }>>;
+
+/** The field as one battery type has it on one charger: its own place in the file, limits and choices. */
+export function fieldFor(def: FieldDef, type: string, charger?: { fields: ChargerFields }): FieldDef {
+  let own: FieldDef = { ...def, ...def.typeRules?.[type as BatteryType] };
+  if (def.offsets) {
+    const offset = def.offsets[type as BatteryType];
+    if (offset === undefined) return { ...own, unmapped: true };
+    const { min, max } = VOLTAGES[def.voltage!][type as BatteryType]!;
+    own = { ...own, offset, min, max };
+  }
+  const model = charger?.fields[def.key];
+  if (!model) return own;
+  const { types, ...all } = model;
+  return { ...own, ...all, ...types?.[type as BatteryType] };
 }
 
 /** Whether the charger's menus for this battery type have the setting at all. */

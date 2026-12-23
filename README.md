@@ -12,6 +12,8 @@ your original backups and treat this as experimental.
 
 **Planned:** DX6, DX12, S6, S8, 406 Duo, 4010 Duo, 456 Duo, 458 Duo, 4512 Duo and X6. Each needs a backup from that charger to work from.
 
+406 Duo and 4010 Duo backups already open view only.
+
 **After restoring an edited file, check battery type, cells, voltages and currents on the charger's
 screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.
 

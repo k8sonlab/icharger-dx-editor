@@ -24,7 +24,7 @@ export function exportJson(bak: Bak, options: { appVersion: string; raw?: boolea
       raw: Array.from(bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), (b) => b.toString(16).padStart(2, '0')).join(''),
     }),
   }));
-  const model = isKnownCharger(bak) ? 'DX8' : 'unknown';
+  const model = isKnownCharger(bak) || bak.charger.viewOnly ? bak.charger.id : 'unknown';
   return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, model, appVersion: options.appVersion, memories }, null, 2) + '\n';
 }
 
@@ -62,7 +62,7 @@ export function applyJson(bak: Bak, text: string): Change[] {
       const f = FIELD_BY_KEY.get(key);
       if (!f) throw new Error(`Slot ${slot}: unknown setting "${key}"`);
       if (version === 1 && f.offsets && batteryType(bak, slot) !== 'LiPo') continue; // that was the LiPo value
-      const want = typeof value === 'number' ? value : typeof value === 'string' ? parseFieldInput(fieldFor(f, batteryType(bak, slot)), value) : NaN;
+      const want = typeof value === 'number' ? value : typeof value === 'string' ? parseFieldInput(fieldFor(f, batteryType(bak, slot), bak.charger), value) : NaN;
       if (Number.isNaN(want)) throw new Error(`Slot ${slot}, ${key}: "${String(value)}" is not a number`);
       const have = getField(bak, slot, f);
       if (Math.abs(want - have) <= 1e-9 || want === Number(have.toFixed(f.decimals))) continue;

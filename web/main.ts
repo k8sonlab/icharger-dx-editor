@@ -69,7 +69,9 @@ async function openFile(file: File): Promise<void> {
       slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
     };
     if (session.readOnly) {
-      notice('View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
+      notice(bak.charger.viewOnly
+        ? `View only: ${bak.charger.name} backups can be read, but editing stays off until a restored file has been checked on that charger.`
+        : 'View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
     }
   } catch (e) {
     if (request !== openRequest) return;
@@ -163,7 +165,7 @@ const rangeText = (f: FieldDef): string => {
 
 function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const { slot, bak } = s;
-  const f = fieldFor(def, batteryType(bak, slot));
+  const f = fieldFor(def, batteryType(bak, slot), bak.charger);
   const id = `f-${f.key}`;
   const stateKey = `${slot}:${f.key}`;
   const value = getChoice(bak, slot, f);
@@ -180,7 +182,8 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   let hint = f.options ? '' : rangeText(f);
   if (otherChemistry) {
     const type = batteryType(s.bak, slot);
-    const range = f.voltage && VOLTAGES[f.voltage][type as BatteryType];
+    // These ranges are the DX8's.
+    const range = !bak.charger.viewOnly && f.voltage && VOLTAGES[f.voltage][type as BatteryType];
     const volts = (mv: number) => (mv / 1000).toFixed(2);
     hint = `Not available for ${type} yet. Its position in the file is not known.`
       + (range ? ` On the charger${range.wholePack ? ', for the whole pack' : ''}: ${volts(range.min)} to ${volts(range.max)} V, default ${volts(range.def)} V.` : '');
@@ -543,9 +546,10 @@ function render(): void {
   device.hidden = !s;
   if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
     const known = isKnownCharger(s.bak);
-    device.textContent = known ? 'DX8' : 'Unrecognized charger';
-    device.className = known ? 'badge' : 'badge unknown';
-    device.title = known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+    const named = s.bak.charger.viewOnly; // the file says which model it is
+    device.textContent = known || named ? s.bak.charger.name : 'Unrecognized charger';
+    device.className = known || named ? 'badge' : 'badge unknown';
+    device.title = named ? 'Named in the file. It opens view only' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
     // Every charger but the one this file is from. None can be chosen until its file format is worked out.
     byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'), el('optgroup', { label: 'Not available yet' },
       ...['DX6', 'DX8', 'DX12'].filter((m) => !(known && m === 'DX8')).map((m) => el('option', { value: m, disabled: true }, m))));
