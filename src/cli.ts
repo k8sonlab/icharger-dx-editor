@@ -2,8 +2,8 @@
 // CLI wrapper. All file access lives here; src/core stays browser-safe.
 //
 //   node src/cli.ts show   <in.bak>
-//   node src/cli.ts export <in.bak> <out.csv>
-//   node src/cli.ts import <in.bak> <edits.csv> <out.bak> [--force]
+//   node src/cli.ts export <in.bak> <out.json|out.csv> [--raw]
+//   node src/cli.ts import <in.bak> <edits.json|edits.csv> <out.bak> [--force]
 //   node src/cli.ts set    <in.bak> <out.bak> <slot> key=value [key=value ...] [--force]
 //   node src/cli.ts move   <in.bak> <out.bak> <slot> <position> [--force]
 //   node src/cli.ts copy   <in.bak> <out.bak> <slot> <name> [--force]
@@ -17,12 +17,15 @@ import { resolve } from 'node:path';
 import { addMemory, describeOffset, diffBytes, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
 import { FIELDS, FIELD_BY_KEY, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
+import { applyJson, exportJson } from './core/json.ts';
 
 function load(path: string) {
   const bak = parseBak(new Uint8Array(readFileSync(path)));
   for (const w of bak.warnings) console.warn(`warning: ${w}`);
   return bak;
 }
+
+const isJson = (path: string) => /\.json$/i.test(path);
 
 function safeWrite(path: string, data: string | Uint8Array, inputs: string[], force: boolean): void {
   const abs = resolve(path);
@@ -33,7 +36,8 @@ function safeWrite(path: string, data: string | Uint8Array, inputs: string[], fo
 
 function main(argv: string[]): void {
   const force = argv.includes('--force');
-  const args = argv.filter((a) => a !== '--force');
+  const raw = argv.includes('--raw');
+  const args = argv.filter((a) => a !== '--force' && a !== '--raw');
   const [cmd, ...rest] = args;
 
   switch (cmd) {
@@ -49,7 +53,9 @@ function main(argv: string[]): void {
     case 'export': {
       const [inp, out] = rest;
       if (!inp || !out) usage();
-      safeWrite(out, exportCsv(load(inp)), [inp], force);
+      const bak = load(inp);
+      const appVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+      safeWrite(out, isJson(out) ? exportJson(bak, { appVersion, raw }) : exportCsv(bak), [inp], force);
       console.log(`wrote ${out}`);
       break;
     }
@@ -57,7 +63,7 @@ function main(argv: string[]): void {
       const [inp, csv, out] = rest;
       if (!inp || !csv || !out) usage();
       const bak = load(inp);
-      const changes = applyCsv(bak, readFileSync(csv, 'utf8'));
+      const changes = (isJson(csv) ? applyJson : applyCsv)(bak, readFileSync(csv, 'utf8'));
       for (const c of changes) console.log(`slot ${c.slot} ${c.column}: ${c.from} -> ${c.to}`);
       console.log(`${changes.length} change(s)`);
       safeWrite(out, bak.bytes, [inp, csv], force);
@@ -134,7 +140,7 @@ function main(argv: string[]): void {
 }
 
 function usage(): never {
-  console.error('usage: show <in.bak> | export <in.bak> <out.csv> | import <in.bak> <edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | diff <a.bak> <b.bak>');
+  console.error('usage: show <in.bak> | export <in.bak> <out.json|out.csv> [--raw] | import <in.bak> <edits.json|edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | diff <a.bak> <b.bak>');
   process.exit(2);
 }
 

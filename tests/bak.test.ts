@@ -1,3 +1,4 @@
+import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -219,4 +220,21 @@ test('a damaged order table is never rewritten', () => {
   assert.throws(() => moveInOrder(bak, 2, 0), /order table is damaged/);
   assert.throws(() => addMemory(bak, 0, 'Copy'), /order table is damaged/);
   assert.deepEqual(bak.bytes, bytes);
+});
+
+test('JSON export carries versions and imports back without changing a byte', () => {
+  const bak = parseBak(syntheticBak());
+  const plain = JSON.parse(exportJson(bak, { appVersion: '9.9.9' }));
+  assert.deepEqual([plain.format, plain.formatVersion, plain.model, plain.appVersion], ['icharger-dx-memories', 1, 'DX8', '9.9.9']);
+  assert.equal(plain.memories[0].raw, undefined);
+  const text = exportJson(bak, { appVersion: '9.9.9', raw: true });
+  assert.equal(JSON.parse(text).memories[0].raw.length, 512);
+  assert.deepEqual(applyJson(bak, text), []);
+  assert.deepEqual(bak.bytes, syntheticBak());
+  const edit = (change: object) => JSON.stringify({ ...plain, ...change });
+  assert.throws(() => applyJson(bak, edit({ formatVersion: 2 })), /newer editor/);
+  assert.throws(() => applyJson(bak, edit({ model: 'DX12' })), /does not match/);
+  assert.throws(() => applyJson(bak, edit({ memories: [{ slot: 1, settings: { charge_current_A: 99 } }] })), /outside allowed range/);
+  assert.throws(() => applyJson(bak, edit({ memories: [{ slot: 1, settings: { nope: 1 } }] })), /unknown setting/);
+  assert.deepEqual(applyJson(bak, edit({ memories: [{ slot: 1, settings: { charge_current_A: 5.5 } }] })).map((c) => c.to), ['5.50']);
 });

@@ -18,9 +18,9 @@ Online at <https://dx-editor.k8sonlab.eu> once published (not live yet).
 
 Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, add new ones from
 a built-in template or an existing memory, review every
-change, and download a new file. "Export CSV" saves all memories
-as a spreadsheet, and "Import CSV" applies your edits to the open `.bak`, with the same range checks
-and review. It cannot add memories or change their order, so add them in the page before exporting. Everything runs in the browser: the file is never uploaded, and the
+change, and download a new file. "Export JSON" saves all memories with the
+charger model, editor version and a format version (raw record bytes optional), and "Import JSON"
+applies your edits to the open `.bak`, with the same range checks and review. Everything runs in the browser: the file is never uploaded, and the
 page's security policy blocks it from sending data. Files with an unknown header open view-only.
 
 ```
@@ -51,8 +51,8 @@ node src/cli.ts show   private/orig.bak
 node src/cli.ts set    private/orig.bak private/edited.bak 13 charge_current_A=8.8 charge_mode=fast name=MyPack
 node src/cli.ts move   private/orig.bak private/moved.bak 13 0     # show memory 13 first in the list
 node src/cli.ts copy   private/orig.bak private/added.bak 0 MyNewPack   # new memory from memory 0
-node src/cli.ts export private/orig.bak memories.csv
-node src/cli.ts import private/orig.bak memories.csv private/edited.bak
+node src/cli.ts export private/orig.bak memories.json          # or .csv; --raw adds the record bytes to JSON
+node src/cli.ts import private/orig.bak memories.json private/edited.bak
 node src/cli.ts diff   private/orig.bak private/edited.bak
 ```
 - Output always goes to a new file. An existing one is only replaced with `--force`.
@@ -60,7 +60,7 @@ node src/cli.ts diff   private/orig.bak private/edited.bak
 - Values are range-checked. Choices accept their name or number. Field keys: `docs/fields.csv`.
 
 ## Adding a setting
-Add one entry to `src/core/fields.ts`. The CLI, CSV and web form pick it up. Then run
+Add one entry to `src/core/fields.ts`. The CLI, JSON, CSV and web form pick it up. Then run
 `npm run docs:fields` and add a test. What is known and unknown: `docs/format.md`, `docs/unknowns.md`.
 
 ## Development
@@ -72,7 +72,7 @@ Tests use synthetic data. To also run the real-file round trip, put a backup at 
 (git-ignored; never commit real backups).
 
 ```
-src/core/   parser, field table, CSV, review checks (no Node APIs, shared by CLI and web)
+src/core/   parser, field table, JSON, CSV, review checks (no Node APIs, shared by CLI and web)
 src/cli.ts  command line
 web/        web editor (plain TypeScript, built with Vite)
 docs/       file format notes and field map

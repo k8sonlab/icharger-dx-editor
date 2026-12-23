@@ -6,7 +6,7 @@ import {
   type FieldDef, type Tab,
 } from '../src/core/fields.ts';
 import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
-import { applyCsv, exportCsv } from '../src/core/csv.ts';
+import { applyJson, exportJson } from '../src/core/json.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -358,7 +358,7 @@ function removeMemory(s: Session, slot: number): void {
   render();
 }
 
-// ---------- CSV import ----------
+// ---------- JSON export and import ----------
 function message(title: string, text: string): void {
   const dialog = byId('dialog') as HTMLDialogElement;
   dialog.replaceChildren(el('h2', { id: 'dialog-title' }, title), el('p', {}, text),
@@ -366,19 +366,36 @@ function message(title: string, text: string): void {
   dialog.showModal();
 }
 
-/** Applies a CSV to the open file, all of it or nothing, then shows every change for review. */
-async function importCsv(s: Session, file: File): Promise<void> {
+/** The values as they are on screen now, including unsaved edits. Does not count as saving the .bak. */
+function exportDialog(s: Session): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const raw = el('input', { type: 'checkbox', id: 'export-raw' });
+  dialog.replaceChildren(el('form', { onsubmit: (e: Event) => {
+    e.preventDefault();
+    dialog.close();
+    saveFile(exportJson(s.bak, { appVersion: __APP_VERSION__, raw: raw.checked }), 'application/json', `${baseName(s)}.json`);
+  } },
+    el('h2', { id: 'dialog-title' }, 'Export JSON'),
+    el('p', {}, 'All memories with their settings, the charger model and the editor version.'),
+    el('label', { class: 'ack' }, raw, ' Include raw record bytes (hex)'),
+    el('p', { class: 'hint' }, 'For reference and troubleshooting. Import ignores them.'),
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), el('button', { type: 'submit', class: 'primary' }, 'Export'))));
+  dialog.showModal();
+}
+
+/** Applies an export to the open file, all of it or nothing, then shows every change for review. */
+async function importJson(s: Session, file: File): Promise<void> {
   const draft = parseBak(s.bak.bytes);
   let count = 0;
   try {
     if (file.size > 1_000_000) throw new Error('This file is too large to be an export of this editor.');
-    count = applyCsv(draft, await file.text()).length;
+    count = applyJson(draft, await file.text()).length;
   } catch (e) {
-    message('CSV not imported', `${(e as Error).message}. Nothing was changed.`);
+    message('JSON not imported', `${(e as Error).message}. Nothing was changed.`);
     return;
   }
   if (session !== s) return; // the file was closed meanwhile
-  if (!count) { message('Nothing to import', 'The CSV holds the same values as the open file.'); return; }
+  if (!count) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
   s.bak = draft;
   s.invalid.clear();
   render();
@@ -488,7 +505,7 @@ function render(): void {
 }
 
 function updateReviewButton(s: Session): void {
-  (byId('import-csv') as HTMLButtonElement).disabled = s.readOnly;
+  (byId('import-json') as HTMLButtonElement).disabled = s.readOnly;
   const n = listChanges(s.original, s.bak).length;
   const button = byId('review') as HTMLButtonElement;
   button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0 && !hasDraft());
@@ -500,15 +517,14 @@ document.addEventListener('click', (e) => { if (!convertMenu.contains(e.target a
 convertMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { convertMenu.open = false; convertMenu.querySelector('summary')!.focus(); } });
 
 byId('close').addEventListener('click', closeFile);
-const csvInput = byId('csv-file') as HTMLInputElement;
-byId('import-csv').addEventListener('click', () => csvInput.click());
-csvInput.addEventListener('change', () => {
-  const f = csvInput.files?.[0];
-  csvInput.value = ''; // so the same file can be chosen again
-  if (f && session) void importCsv(session, f);
+const jsonInput = byId('json-file') as HTMLInputElement;
+byId('import-json').addEventListener('click', () => jsonInput.click());
+jsonInput.addEventListener('change', () => {
+  const f = jsonInput.files?.[0];
+  jsonInput.value = ''; // so the same file can be chosen again
+  if (f && session) void importJson(session, f);
 });
-// The values as they are on screen now, including unsaved edits. Does not count as saving the .bak.
-byId('export-csv').addEventListener('click', () => { if (session) saveFile(exportCsv(session.bak), 'text/csv', `${baseName(session)}.csv`); });
+byId('export-json').addEventListener('click', () => { if (session) exportDialog(session); });
 byId('review').addEventListener('click', () => {
   if (!session) return;
   if (session.invalid.size || listChanges(session.original, session.bak).length) reviewDialog(session);
@@ -524,9 +540,9 @@ document.addEventListener('drop', (e) => {
   const f = e.dataTransfer?.files[0];
   if (!f) return;
   e.preventDefault();
-  if (!/\.csv$/i.test(f.name)) void openFile(f);
-  else if (session && !session.readOnly) void importCsv(session, f);
-  else notice('Open a .bak file first, then import the CSV into it.');
+  if (!/\.json$/i.test(f.name)) void openFile(f);
+  else if (session && !session.readOnly) void importJson(session, f);
+  else notice('Open a .bak file first, then import the JSON into it.');
 });
 window.addEventListener('beforeunload', (e) => { if (hasUnsaved()) e.preventDefault(); });
 render();

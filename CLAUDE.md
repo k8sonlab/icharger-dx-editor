@@ -1,12 +1,12 @@
 # DX8 .bak tool — project brief for Claude Code
 
 Unofficial, reverse-engineered tool for the Junsi iCharger DX8 backup file (`.bak`):
-inspect, export battery memories to CSV, edit, re-import into a NEW `.bak`, and diff two backups.
+inspect, export battery memories to JSON or CSV, edit, re-import into a NEW `.bak`, and diff two backups.
 A browser editor in `web/` uses the same core. It is published to GitHub Pages; CI and release workflows are included. No container or Helm chart (removed on purpose).
 
 ## Ground rules
 - `src/core/` must stay free of Node-only APIs (no `fs`, no `process`) so the GUI can reuse it unchanged. File access belongs in `src/cli.ts`.
-- The field map is data: `src/core/fields.ts`. New findings go there first; the CLI, CSV and web forms are generated from it. Run `npm run docs:fields` afterwards (CI checks that `docs/fields.csv` matches).
+- The field map is data: `src/core/fields.ts`. New findings go there first; the CLI, JSON, CSV and web forms are generated from it. Run `npm run docs:fields` afterwards (CI checks that `docs/fields.csv` matches).
 - The web editor must never send data anywhere, and must refuse to save if bytes outside known settings changed (`src/core/review.ts`).
 - Byte-identical round trip is the invariant. Never rewrite bytes the tool does not understand.
 - Never write over the input file. Writers produce a new file.
