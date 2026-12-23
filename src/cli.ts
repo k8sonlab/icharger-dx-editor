@@ -76,6 +76,7 @@ function main(argv: string[]): void {
         const text = pair.slice(eq + 1);
         if (key === 'name') {
           const have = getDisplayName(bak, slot).name;
+          if (text === have) continue; // rewriting the name area would clear bytes after the name
           setName(bak, slot, text);
           console.log(`slot ${slot} name: ${have} -> ${text}`);
           continue;

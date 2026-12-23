@@ -152,9 +152,18 @@ export function setField(bak: Bak, slot: number, key: string, value: number): vo
   writeRaw(bak.bytes, recordOffset(slot) + def.offset, def.kind, raw);
 }
 
+/** A damaged order table is shown as it is, but never rewritten. */
+function assertOrder(bak: Bak): void {
+  const listed = new Set(bak.order.filter((s) => s < bak.recordCount));
+  if (bak.order.length !== bak.recordCount || listed.size !== bak.recordCount) {
+    throw new Error('The order table is damaged, so memories cannot be moved or added');
+  }
+}
+
 /** Moves the memory in physical `slot` to display position `pos` (0 = first). Only the order table changes. */
 export function moveInOrder(bak: Bak, slot: number, pos: number): void {
   assertSlot(bak, slot);
+  assertOrder(bak);
   if (!Number.isInteger(pos) || pos < 0 || pos >= bak.recordCount) {
     throw new Error(`Position ${pos} out of range (0..${bak.recordCount - 1})`);
   }
@@ -171,6 +180,7 @@ export function moveInOrder(bak: Bak, slot: number, pos: number): void {
  */
 export function addMemory(bak: Bak, source: number, name: string): number {
   assertSlot(bak, source);
+  assertOrder(bak);
   const slot = bak.recordCount;
   if (slot >= MAX_MEMORIES) throw new Error(`The charger holds at most ${MAX_MEMORIES} memories`);
   const to = recordOffset(slot);

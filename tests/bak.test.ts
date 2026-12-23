@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { diffBytes, getField, getName, listRecords, parseBak, setField, setName } from '../src/core/bak.ts';
+import { diffBytes, getField, getName, listRecords, parseBak, setField, setName, addMemory, moveInOrder } from '../src/core/bak.ts';
 import { FIELD_BY_KEY } from '../src/core/fields.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { syntheticBak } from './helpers.ts';
@@ -210,4 +210,13 @@ test('CSV from a spreadsheet: semicolons, decimal commas and a byte order mark',
   const changes = applyCsv(bak, '\uFEFFslot;charge_current_A\n1;5,5\n');
   assert.deepEqual(changes.map((c) => c.to), ['5.50']);
   assert.throws(() => applyCsv(bak, 'slot,charge_current_A\n1,99\n'), /Row 2: .*outside allowed range/);
+});
+
+test('a damaged order table is never rewritten', () => {
+  const bytes = syntheticBak();
+  bytes[0x0a03] = bytes[0x0a02]!; // the same memory listed twice
+  const bak = parseBak(bytes);
+  assert.throws(() => moveInOrder(bak, 2, 0), /order table is damaged/);
+  assert.throws(() => addMemory(bak, 0, 'Copy'), /order table is damaged/);
+  assert.deepEqual(bak.bytes, bytes);
 });

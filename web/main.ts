@@ -172,7 +172,9 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
   const otherChemistry = f.lipoOnly && batteryName(s, slot) !== 'LiPo';
   const parent = f.activeWhen && FIELD_BY_KEY.get(f.activeWhen.key)!;
   const inactive = !!parent && getField(bak, slot, parent) !== f.activeWhen!.value;
-  const locked = s.readOnly || !f.writable || otherChemistry || inactive;
+  if (otherChemistry) s.invalid.delete(stateKey); // the field cannot be edited, so nothing can be pending in it
+  // A rejected entry stays editable, even if another setting has made the field unused since.
+  const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
 
   let hint = f.options ? '' : rangeText(f);
   if (otherChemistry) hint = `Not available for ${batteryName(s, slot)} yet. Its position in the file is not known.`;
@@ -218,7 +220,7 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
       value === 0 && f.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, f.zeroMeans),
       el('p', { id: `${id}-hint`, class: problem ? 'hint bad' : 'hint' }, problem || hint),
       changed && el('p', { class: 'was' }, `Was ${formatValue(f, before)}. `,
-        el('button', { type: 'button', class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
+        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
           s.invalid.delete(stateKey);
           restoreBytes(s, recordOffset(slot) + f.offset, f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1);
           refreshKeepingFocus(id);
@@ -275,7 +277,7 @@ function editor(s: Session): HTMLElement {
       el('div', { class: 'title-actions' },
       !s.readOnly && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
       !s.readOnly && slot >= s.original.recordCount && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
-      dirty && !s.readOnly && el('button', { type: 'button', onclick: () => {
+      dirty && !s.readOnly && el('button', { type: 'button', id: 'undo-memory', onclick: () => {
         restoreBytes(s, recordOffset(slot), RECORD_SIZE);
         for (const k of [...s.invalid.keys()]) if (k.startsWith(`${slot}:`)) s.invalid.delete(k);
         render();
