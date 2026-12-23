@@ -159,6 +159,15 @@ test('NiZn, Pb, NiMH and NiCd keep their voltages in places of their own', () =>
   assert.equal(applyCsv(bak, 'slot,discharge_cutoff_mV,format_version\n2,7500,3\n').length, 1);
 });
 
+test('a byte a type does not use is neither exported nor allowed to change', () => {
+  const bak = parseBak(syntheticBak());
+  const other = parseBak(syntheticBak());
+  other.bytes[0x1200 + 0x6c] ^= 1; // delta V sensitivity of a NiMH memory, nothing on LiPo slot 0
+  assert.deepEqual(unexpectedChanges(bak, other), [0x1200 + 0x6c]);
+  assert.deepEqual(applyJson(bak, exportJson(other, { appVersion: '1' })), []);
+  assert.deepEqual(applyCsv(bak, exportCsv(other)), []);
+});
+
 test('old exports do not put the LiPo voltage into other battery types', () => {
   const bak = parseBak(syntheticBak());
   const before = Uint8Array.from(bak.bytes);

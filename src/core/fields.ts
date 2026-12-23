@@ -531,6 +531,14 @@ export function staleVoltage(def: FieldDef, type: string, version: number): bool
   return !!def.offsets && !!EXPORTED_VOLTAGES[version] && !EXPORTED_VOLTAGES[version]!.includes(type);
 }
 
+/**
+ * Whether an export holds the setting for this type on this charger. A byte the type does not use, or whose
+ * place is not known, is left out: importing it into another backup could only fail or mislead.
+ */
+export function isExported(def: FieldDef, type: string, charger?: { fields: ChargerFields }): boolean {
+  return appliesTo(def, type, charger) && !fieldFor(def, type, charger).unmapped;
+}
+
 const sameValue = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
 export function findOption(def: FieldDef, value: number): FieldOption | undefined {

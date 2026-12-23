@@ -108,7 +108,7 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
   // Known bytes depend on the record's battery type: a LiIo memory may not change the LiPo voltage, and so on.
   // Which bits of a byte may change: a switch owns one bit, and a setting this model lacks owns none.
   const fieldBits = (r: number, type: string) => FIELDS.reduce((bits, def) => {
-    if (after.charger.fields[def.key]?.absent) return bits;
+    if (!appliesTo(def, type, after.charger)) return bits;
     const f = fieldFor(def, type, after.charger);
     if (f.unmapped || r < f.offset || r >= f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1)) return bits;
     return bits | (f.bit === undefined ? 0xff : 1 << f.bit);

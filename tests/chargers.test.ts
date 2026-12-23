@@ -91,3 +91,14 @@ test('Duo exports leave out the settings the model lacks, so unchecked bytes do 
   assert.deepEqual(applyJson(target, exportJson(parseBak(syntheticDuoBak('406DUO')), { appVersion: 'test' })), []);
   assert.deepEqual(applyCsv(target, exportCsv(parseBak(syntheticDuoBak('406DUO')))), []);
 });
+
+test('a Duo export leaves out voltages whose place on the Duos is not known', () => {
+  const source = syntheticDuoBak();
+  const target = parseBak(syntheticDuoBak());
+  for (const b of [source, target.bytes]) b[RECORDS_OFFSET + 0x3d] = 3; // NiMH
+  source[RECORDS_OFFSET + 0x78] ^= 1;
+  const other = parseBak(source);
+  assert.equal(JSON.parse(exportJson(other, { appVersion: 't' })).memories[0].settings.discharge_cutoff_mV, undefined);
+  assert.deepEqual(applyJson(target, exportJson(other, { appVersion: 't' })), []);
+  assert.deepEqual(applyCsv(target, exportCsv(other)), []);
+});

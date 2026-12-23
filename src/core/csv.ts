@@ -5,7 +5,7 @@
 // so an unedited CSV produces a byte-identical .bak. raw_hex is informational and is
 // never written back; every byte not covered by a field or the name is left untouched.
 
-import { FIELDS, fieldFor, parseFieldInput, staleVoltage } from './fields.ts';
+import { FIELDS, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
 import { batteryType, getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 
 function quote(v: string): string {
@@ -24,7 +24,7 @@ export function exportCsv(bak: Bak): string {
       String(r.slot),
       '0x' + r.marker.toString(16).padStart(4, '0'),
       quote(r.name),
-      ...FIELDS.map((f) => (bak.charger.fields[f.key]?.absent ? '' : getField(bak, r.slot, f).toFixed(f.decimals))),
+      ...FIELDS.map((f) => (isExported(f, batteryType(bak, r.slot), bak.charger) ? getField(bak, r.slot, f).toFixed(f.decimals) : '')),
       toHex(bak.bytes.subarray(recordOffset(r.slot), recordOffset(r.slot) + RECORD_SIZE)),
       '3',
     ];

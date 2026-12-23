@@ -5,7 +5,7 @@
 // Raise FORMAT_VERSION when the layout changes in a way older code would read wrongly, and keep
 // reading the older versions here.
 
-import { FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput, staleVoltage } from './fields.ts';
+import { FIELDS, FIELD_BY_KEY, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
 import { batteryType, getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 import { isKnownCharger } from './review.ts';
 import type { Change } from './csv.ts';
@@ -19,7 +19,7 @@ export function exportJson(bak: Bak, options: { appVersion: string; raw?: boolea
     slot,
     builtIn: records[slot]!.builtIn,
     name: records[slot]!.name,
-    settings: Object.fromEntries(FIELDS.filter((f) => !bak.charger.fields[f.key]?.absent).map((f) => [f.key, Number(getField(bak, slot, f).toFixed(f.decimals))])),
+    settings: Object.fromEntries(FIELDS.filter((f) => isExported(f, batteryType(bak, slot), bak.charger)).map((f) => [f.key, Number(getField(bak, slot, f).toFixed(f.decimals))])),
     ...(options.raw && {
       raw: Array.from(bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), (b) => b.toString(16).padStart(2, '0')).join(''),
     }),
