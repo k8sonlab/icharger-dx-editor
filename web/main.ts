@@ -160,10 +160,6 @@ function memoryList(s: Session): HTMLElement {
       !s.readOnly && !s.setup && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
-    s.bak.charger.system && el('button', { type: 'button', id: 'setup', class: 'setup-pick', 'aria-current': s.setup ? 'true' : undefined, onclick: () => { s.setup = true; render(); byId('setup').focus(); } },
-      el('span', { class: 'what' }, el('span', { 'aria-hidden': 'true' }, '\u2699 '), 'Charger setup', el('span', { 'aria-hidden': 'true' }, ' \u203a'),
-        [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')),
-      el('span', { class: 'meta' }, 'Fans, beeps, power and input limits, language')),
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
       !s.readOnly && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
     list);
@@ -305,6 +301,16 @@ function nameRow(s: Session): HTMLElement {
 
 const listSetupChanges = (s: Session) => (s.bak.charger.system ?? []).some((d) => getSystem(s.bak.bytes, d) !== getSystem(s.baseline.bytes, d));
 
+/** The two halves of a backup, for chargers whose setup is known. */
+function viewSwitch(s: Session): HTMLElement {
+  const tab = (setup: boolean, id: string, label: string, flag?: Child) =>
+    el('button', { type: 'button', id, 'aria-current': !!s.setup === setup ? 'page' : undefined, onclick: () => { s.setup = setup; render(); byId(id).focus(); } }, label, flag);
+  return el('nav', { class: 'views', 'aria-label': 'Sections' },
+    tab(false, 'memories-tab', 'Battery memories'),
+    tab(true, 'setup', 'Charger setup',
+      [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')));
+}
+
 function setupRow(s: Session, d: SystemField): HTMLElement {
   const id = `s-${d.key}`;
   const stateKey = `setup:${d.key}`;
@@ -320,7 +326,7 @@ function setupRow(s: Session, d: SystemField): HTMLElement {
     else { s.invalid.delete(stateKey); setSystem(s.bak, d.key, v); }
     refreshKeepingFocus(id);
   };
-  const hint = !d.writable ? 'Can be viewed but not changed here yet.' : d.options ? '' : range;
+  const hint = !d.writable ? 'Can be viewed but not changed here yet.' : d.options || (d.slider && value >= d.min && value <= d.max) ? '' : range;
   let control: HTMLElement;
   if (d.options?.[0]?.label === 'Off' && value <= 1) {
     control = el('input', { id, type: 'checkbox', checked: value === 1, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store((e.target as HTMLInputElement).checked ? 1 : 0, '') });
@@ -329,6 +335,13 @@ function setupRow(s: Session, d: SystemField): HTMLElement {
       !d.options.some((o) => o.value === value) && el('option', { value, disabled: true }, String(value)),
       ...d.options.map((o) => el('option', { value: o.value, disabled: o.value > d.max }, o.label + (o.value > d.max ? ' (not verified)' : ''))));
     (control as HTMLSelectElement).value = String(value);
+  } else if (d.slider && value >= d.min && value <= d.max) {
+    const now = el('output', { for: id }, String(value));
+    control = el('span', { class: 'slider' },
+      el('input', { id, type: 'range', min: d.min, max: d.max, step: 1, value, disabled: locked, 'aria-describedby': `${id}-hint`,
+        oninput: (e: Event) => { now.textContent = (e.target as HTMLInputElement).value; },
+        onchange: (e: Event) => store(Number((e.target as HTMLInputElement).value), '') }),
+      now);
   } else {
     const shown = rejected ?? value.toFixed(d.decimals);
     control = el('span', { class: 'number' },
@@ -514,7 +527,7 @@ function exportDialog(s: Session): void {
     saveFile(exportJson(s.bak, { appVersion: __APP_VERSION__, raw: raw.checked }), 'application/json', `${baseName(s)}.json`);
   } },
     el('h2', { id: 'dialog-title' }, 'Export JSON'),
-    el('p', {}, 'All memories with their settings, the charger model and the editor version.'),
+    el('p', {}, 'All memories with their settings, the charger setup where it is known, the charger model and the editor version.'),
     el('label', { class: 'ack' }, raw, ' Include raw record bytes (hex)'),
     el('p', { class: 'hint' }, 'For reference and troubleshooting. Import ignores them.'),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), el('button', { type: 'submit', class: 'primary' }, 'Export'))));
@@ -524,20 +537,22 @@ function exportDialog(s: Session): void {
 /** Applies an export to the open file, all of it or nothing, then shows every change for review. */
 async function importJson(s: Session, file: File): Promise<void> {
   let draft: Bak;
-  let count = 0;
+  let changed: ReturnType<typeof applyJson> = [];
   try {
     if (file.size > 1_000_000) throw new Error('This file is too large to be an export of this editor.');
     const text = await file.text();
     if (session !== s) return; // the file was closed meanwhile
     draft = parseBak(s.bak.bytes); // copied after reading, so no edit made meanwhile is lost
-    count = applyJson(draft, text).length;
+    changed = applyJson(draft, text);
   } catch (e) {
     message('JSON not imported', `${(e as Error).message}. Nothing was changed.`);
     return;
   }
-  if (!count) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
+  if (!changed.length) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
   s.bak = draft;
-  s.invalid = new Map([...s.invalid].filter(([key]) => key.startsWith('setup:'))); // the import leaves the setup alone
+  // Rejected setup entries stay, unless the import brought a value of its own for that setting.
+  const imported = new Set(changed.filter((c) => c.slot === null).map((c) => `setup:${c.column}`));
+  s.invalid = new Map([...s.invalid].filter(([key]) => key.startsWith('setup:') && !imported.has(key)));
   render();
   reviewDialog(s);
 }
@@ -711,8 +726,9 @@ function render(): void {
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';
   const setup = !!s.setup && !!s.bak.charger.system;
-  app.replaceChildren(memoryList(s), setup ? setupEditor(s) : editor(s));
-  document.querySelector('.memories')!.scrollTop = scroll;
+  app.replaceChildren(...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));
+  const list = document.querySelector('.memories');
+  if (list) list.scrollTop = scroll;
   const tabs = document.querySelector<HTMLElement>('.tabs');
   if (tabs) {
     const tab = byId(`tab-${s.tab}`);

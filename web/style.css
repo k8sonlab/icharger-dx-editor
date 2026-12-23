@@ -72,10 +72,11 @@ footer a { color: var(--accent); }
 .title-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .new-memory { display: grid; gap: .5rem; }
 .new-memory input, .new-memory select { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); width: 100%; min-width: 0; }
-.setup-pick { display: grid; gap: .15rem; width: calc(100% - 1.2rem); margin: .6rem .6rem .2rem; padding: .7rem .9rem; border-color: var(--accent); background: var(--pick); text-align: left; }
-.setup-pick .what { font-weight: 600; font-size: 1.05rem; }
-.setup-pick b { margin-left: .5rem; font-size: .82rem; }
-.setup-pick[aria-current] { box-shadow: inset 0 0 0 1px var(--accent); }
+.views { grid-column: 1 / -1; justify-self: start; display: flex; flex-wrap: wrap; gap: .25rem; padding: .25rem; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.views button { border: 0; background: none; font-weight: 600; padding: .55rem 1.4rem; }
+.views button[aria-current] { background: var(--accent); color: var(--on-accent); }
+.views b { margin-left: .5rem; font-size: .82rem; padding: 0 .35rem; border-radius: 4px; background: var(--panel); }
+.editor[aria-label="Charger setup"] { grid-column: 1 / -1; }
 .memories { list-style: none; padding: .3rem; overflow-y: auto; max-height: calc(100dvh - 12rem); }
 .memories li { display: flex; align-items: center; border-radius: 6px; border-block: 2px solid transparent; }
 .memories li.over-above { border-top-color: var(--accent); }
@@ -118,6 +119,9 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .control input[type="checkbox"] { width: 1.15rem; height: 1.15rem; margin-top: .6rem; accent-color: var(--accent); }
 .control :disabled { opacity: .6; }
 .control [aria-invalid] { border-color: var(--bad); }
+.slider { display: inline-flex; align-items: center; gap: .7rem; min-height: 2.4rem; }
+.control .slider input { width: 12rem; max-width: 60vw; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.slider output { min-width: 1.5rem; font-variant-numeric: tabular-nums; }
 .number { display: inline-flex; align-items: center; gap: .5rem; }
 .unit, .zero { color: var(--soft); }
 .zero { margin-left: .8rem; }

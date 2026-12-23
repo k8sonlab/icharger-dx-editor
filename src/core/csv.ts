@@ -61,7 +61,7 @@ export function parseCsv(input: string): string[][] {
   return rows;
 }
 
-export interface Change { slot: number; column: string; from: string; to: string }
+export interface Change { slot: number | null; column: string; from: string; to: string }
 
 /** Applies edits from CSV text onto `bak` (mutates it). Throws on the first invalid cell. */
 export function applyCsv(bak: Bak, csvText: string): Change[] {

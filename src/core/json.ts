@@ -6,8 +6,9 @@
 // reading the older versions here.
 
 import { FIELDS, FIELD_BY_KEY, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
-import { batteryType, getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
+import { batteryType, getDisplayName, getField, listRecords, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 import { isKnownCharger } from './review.ts';
+import { getSystem, type SystemField } from './system.ts';
 import type { Change } from './csv.ts';
 
 export const FORMAT = 'icharger-dx-memories';
@@ -25,7 +26,10 @@ export function exportJson(bak: Bak, options: { appVersion: string; raw?: boolea
     }),
   }));
   const model = isKnownCharger(bak) || bak.charger.viewOnly ? bak.charger.id : 'unknown';
-  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, model, appVersion: options.appVersion, memories }, null, 2) + '\n';
+  // Charger-wide settings, for chargers whose setup is known.
+  const value = (d: SystemField) => Number(getSystem(bak.bytes, d).toFixed(d.decimals));
+  const setup = bak.charger.system && Object.fromEntries(bak.charger.system.map((d) => [d.key, value(d)]));
+  return JSON.stringify({ format: FORMAT, formatVersion: FORMAT_VERSION, model, appVersion: options.appVersion, ...(setup && { setup }), memories }, null, 2) + '\n';
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -40,6 +44,17 @@ export function applyJson(bak: Bak, text: string): Change[] {
   if (version !== 1 && version !== 2 && version !== FORMAT_VERSION) throw new Error(`Format version ${String(data['formatVersion'])} is not supported; it may come from a newer editor`);
   if (data['model'] !== bak.charger.id || !isKnownCharger(bak)) throw new Error(`Exported for "${String(data['model'])}", which does not match the open ${bak.charger.name} backup`);
   const changes: Change[] = [];
+  const setup = data['setup'] ?? {};
+  if (!isObject(setup)) throw new Error('setup must be an object');
+  for (const [key, want] of Object.entries(setup)) {
+    const d = bak.charger.system?.find((f) => f.key === key);
+    if (!d) throw new Error(`Unknown charger setting "${key}"`);
+    if (typeof want !== 'number') throw new Error(`Charger setting ${key}: "${String(want)}" is not a number`);
+    const have = getSystem(bak.bytes, d);
+    if (Math.abs(want - have) <= 1e-9 || want === Number(have.toFixed(d.decimals))) continue;
+    setSystem(bak, key, want);
+    changes.push({ slot: null, column: key, from: have.toFixed(d.decimals), to: want.toFixed(d.decimals) });
+  }
   const seen = new Set<number>();
   for (const m of data['memories']) {
     const slot = isObject(m) ? m['slot'] : undefined;

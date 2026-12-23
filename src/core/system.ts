@@ -14,10 +14,11 @@ export interface SystemField {
   unit?: string;
   zeroMeans?: string; // 0 is also allowed and means this
   options?: readonly { value: number; label: string }[];
+  slider?: boolean; // a small range, set by dragging
   writable: boolean; // false while the position rests on a value that many bytes could hold
 }
 
-type Extra = Partial<Pick<SystemField, 'unit' | 'zeroMeans' | 'options' | 'writable' | 'kind' | 'scale' | 'decimals'>>;
+type Extra = Partial<Pick<SystemField, 'unit' | 'zeroMeans' | 'options' | 'writable' | 'slider' | 'kind' | 'scale' | 'decimals'>>;
 const f = (section: string, key: string, label: string, offset: number, min: number, max: number, extra: Extra = {}): SystemField =>
   ({ key, section, label, offset, min, max, kind: 'u16', scale: 1, decimals: 0, writable: true, ...extra });
 
@@ -25,11 +26,11 @@ const ON_OFF = [{ value: 0, label: 'Off' }, { value: 1, label: 'On' }];
 const tenths = { scale: 0.1, decimals: 1 };
 const celsius = { unit: '°C' }; // as stored, whichever unit the charger shows
 
-/** A tone: its switch and its volume. The volume limits the charger allows have not been checked. */
+/** A tone: its switch and its volume. The owner gave the volume's limits, 1 to 10. */
 function beep(key: string, label: string, on: number, volume: number): SystemField[] {
   return [
     f('Beep tone', `${key}_tone`, label, on, 0, 1, { options: ON_OFF }),
-    f('Beep tone', `${key}_tone_volume`, `${label} volume`, volume, 1, 10),
+    f('Beep tone', `${key}_tone_volume`, `${label} volume`, volume, 1, 10, { slider: true }),
   ];
 }
 
