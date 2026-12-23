@@ -201,7 +201,8 @@ export class UsbCharger {
     return result;
   }
 
-  private async read(fn: number, address: number, count: number): Promise<number[]> {
+  /** `fn` 3 reads holding registers, 4 input registers. Reading changes nothing on the charger. */
+  async read(fn: number, address: number, count: number): Promise<number[]> {
     const out: number[] = [];
     while (out.length < count) {
       const n = Math.min(MAX_READ, count - out.length);
@@ -224,7 +225,8 @@ export class UsbCharger {
       (r) => r[3] === address >> 8 && r[4] === (address & 0xff) && r[6] === values.length);
   }
 
-  private async selectMemory(slot: number): Promise<void> {
+  /** Picks the memory that 0x8C00 shows. Nothing is stored. */
+  async selectMemory(slot: number): Promise<void> {
     await this.write(SELECT_MEMORY, [slot]);
     const [now] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
     if (now !== slot) throw new Error(`The charger did not select memory ${slot}`);

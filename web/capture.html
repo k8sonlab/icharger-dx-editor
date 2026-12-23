@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>iCharger USB capture</title>
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>Junsi iCharger USB capture</strong></div>
+</header>
+<main class="start">
+  <h1>Help add your charger</h1>
+  <p>This page reads your iCharger over USB and saves what it answers into one file. Send that file to the person who asked you for it. It helps to add your model to the <a href="./">backup editor</a>.</p>
+  <ol class="steps">
+    <li>Use Chrome or Edge on a computer. Phones, Safari and Firefox cannot do this.</li>
+    <li>Disconnect all batteries from the charger.</li>
+    <li>Power the charger, leave it on its main screen and connect its USB cable to the computer.</li>
+    <li>Close any other program that talks to the charger.</li>
+    <li>Press the button below, pick the charger in the list and press Connect.</li>
+    <li>Save the file and send it.</li>
+  </ol>
+  <p><strong>Nothing on the charger is changed or stored.</strong> To read the memories one by one, the page tells the charger which one to show, and selects the earlier one again afterwards.</p>
+  <p><strong>What is in the file:</strong> the model, firmware and hardware version, the charger settings, the live values and your battery memories with their names. The serial number is left out. <span class="private">Nothing is sent anywhere by this page.</span></p>
+  <p><button type="button" id="connect" class="primary">Connect and read</button></p>
+  <p id="status" role="status"></p>
+  <div id="result" hidden>
+    <h2>Read from your charger</h2>
+    <p id="summary"></p>
+    <ul id="names"></ul>
+    <ul id="problems"></ul>
+    <p><button type="button" id="save" class="primary">Save the file</button></p>
+    <p id="saved" role="status"></p>
+  </div>
+</main>
+<footer>
+  <p><strong>K8sOnLab</strong> &copy; 2026 &middot; Unofficial tool, not affiliated with Junsi. Use at your own risk.</p>
+  <p><span id="version"></span> &middot; <a href="https://github.com/k8sonlab/icharger-dx-editor" rel="noreferrer">Source code</a> &middot; AGPL-3.0</p>
+</footer>
+<noscript>This page needs JavaScript. Nothing is sent anywhere.</noscript>
+<script type="module" src="./capture.ts"></script>
+</body>
+</html>

@@ -1,0 +1,122 @@
+// Records what a charger answers over USB, to add support for a model the editor does not know yet. Browser-safe.
+//
+// Unlike pull(), nothing here assumes a model or a layout: whatever cannot be read is noted and the rest goes on.
+// The only write is "Select MEMORY" (0x8001), which stores nothing and is put back. The serial number is left out.
+
+import { MAX_MEMORIES, NAME_END, NAME_OFFSET, validOrder } from './bak.ts';
+import { MEMORY_BYTES, SYSTEM_BYTES, type UsbCharger } from './usb.ts';
+
+const READ_HOLDING = 3;
+const READ_INPUT = 4;
+const CHUNK = 30; // registers in one report
+const LARGEST = 1024; // bytes; a block size beyond this is not believed
+const BUILT_IN_SLOTS = 8; // read when the list cannot be understood
+
+export interface Capture {
+  format: 'icharger-usb-capture';
+  formatVersion: 1;
+  appVersion: string;
+  created: string;
+  /** Input registers 0 and 7 to 10. 1 to 6 are the serial number. */
+  info: { deviceId: number; firmware: number; hardware: number; systemBytes: number; memoryBytes: number } | null;
+  channels: (number[] | null)[]; // the 58 live registers of channel 1 and 2
+  selected: number | null;
+  setup: string | null; // blocks as hex, low byte first, as in a .bak
+  list: string | null;
+  memories: { slot: number; data: string }[];
+  problems: string[]; // what could not be read, and why
+}
+
+const toHex = (b: Uint8Array) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
+const fromHex = (s: string) => Uint8Array.from({ length: s.length / 2 }, (_, i) => parseInt(s.slice(2 * i, 2 * i + 2), 16));
+
+export async function captureCharger(usb: UsbCharger, appVersion: string, created: string, progress: (text: string) => void = () => {}): Promise<Capture> {
+  const capture: Capture = {
+    format: 'icharger-usb-capture', formatVersion: 1, appVersion, created,
+    info: null, channels: [null, null], selected: null, setup: null, list: null, memories: [], problems: [],
+  };
+  const note = (what: string, e: unknown) => { capture.problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); };
+
+  /** A block of holding registers as bytes. What arrived before a refusal is kept. */
+  const block = async (what: string, address: number, length: number): Promise<Uint8Array | null> => {
+    const regs: number[] = [];
+    const total = Math.ceil(length / 2);
+    try {
+      while (usb.usable && regs.length < total) regs.push(...await usb.read(READ_HOLDING, address + regs.length, Math.min(CHUNK, total - regs.length)));
+    } catch (e) { note(what, e); }
+    return regs.length ? Uint8Array.from(regs.flatMap((v) => [v & 0xff, v >> 8])) : null;
+  };
+
+  progress('Reading the model\u2026');
+  try {
+    let r: number[];
+    try {
+      r = [...await usb.read(READ_INPUT, 0, 1), ...await usb.read(READ_INPUT, 7, 4)];
+    } catch (e) {
+      if (!usb.usable) throw e;
+      const all = await usb.read(READ_INPUT, 0, 11); // should it only answer from the start: the serial number is dropped
+      r = [all[0]!, ...all.slice(7)];
+    }
+    capture.info = { deviceId: r[0]!, firmware: r[1]!, hardware: r[2]!, systemBytes: r[3]!, memoryBytes: r[4]! };
+  } catch (e) { note('Model', e); }
+  if (!usb.usable) return capture;
+
+  for (const n of [1, 2]) {
+    try { capture.channels[n - 1] = await usb.read(READ_INPUT, n * 0x100, 58); } catch (e) { note(`Channel ${n}`, e); }
+  }
+
+  const size = (reported: number | undefined, usual: number, what: string) => {
+    if (reported !== undefined && reported > 0 && reported <= LARGEST) return reported;
+    note(what, `the charger reports a size of ${reported ?? 'nothing'}, so ${usual} bytes were read`);
+    return usual;
+  };
+  progress('Reading the charger setup\u2026');
+  const setup = await block('Charger setup', 0x8400, size(capture.info?.systemBytes, SYSTEM_BYTES, 'Charger setup size'));
+  capture.setup = setup && toHex(setup);
+  const list = await block('Memory list', 0x8800, 2 + MAX_MEMORIES);
+  capture.list = list && toHex(list);
+
+  // Selecting a memory is the one write, so not while a channel may be working. 55 is the run status, 0 = ready.
+  if (capture.channels.some((c) => !c || c[55] !== 0)) {
+    note('Memories', 'skipped, because a channel did not read as ready. Stop both channels, go to the main screen and try again');
+    return capture;
+  }
+  try {
+    [capture.selected = null] = await usb.read(READ_HOLDING, 0x8001, 1);
+  } catch (e) { note('Memories', e); }
+  if (capture.selected === null || capture.selected >= MAX_MEMORIES) {
+    if (capture.selected !== null) note('Memories', `skipped, the selected memory reads as ${capture.selected}`);
+    return capture;
+  }
+
+  let slots = list ? Array.from(list.subarray(2, 2 + list[0]!)) : [];
+  if (!slots.length || list![0]! > MAX_MEMORIES || slots.length !== list![0] || !validOrder(slots)) {
+    note('Memory list', `not understood, so only the first ${BUILT_IN_SLOTS} memories were tried`);
+    slots = Array.from({ length: BUILT_IN_SLOTS }, (_, i) => i);
+  }
+  const length = size(capture.info?.memoryBytes, MEMORY_BYTES, 'Memory size');
+  try {
+    for (const [n, slot] of slots.sort((a, b) => a - b).entries()) {
+      if (!usb.usable) break;
+      progress(`Reading memory ${n + 1} of ${slots.length}\u2026`);
+      try {
+        await usb.selectMemory(slot);
+      } catch (e) { note(`Memory ${slot}`, e); continue; }
+      const data = await block(`Memory ${slot}`, 0x8c00, length);
+      if (data) capture.memories.push({ slot, data: toHex(data) });
+    }
+  } finally {
+    if (usb.usable) await usb.selectMemory(capture.selected).catch((e) => note('Selecting the memory again', e));
+  }
+  return capture;
+}
+
+/** The names in the capture, to show what the file holds before it is sent. Assumes the name is where a .bak has it. */
+export function capturedNames(capture: Capture): string[] {
+  return capture.memories.map(({ data }) => {
+    const b = fromHex(data).subarray(NAME_OFFSET, NAME_END);
+    const from = b[0] === 0 ? 1 : 0; // the charger drops the first letter of some names
+    const end = b.indexOf(0, from);
+    return String.fromCharCode(...b.subarray(from, end < 0 ? b.length : end)).replace(/[^\x20-\x7e]/g, '?');
+  });
+}
