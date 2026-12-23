@@ -17,7 +17,7 @@ See `docs/fields.csv` (generated from `src/core/fields.ts`), with the evidence f
 ## Not decoded at all
 - Global settings block 0x200..0x2B3: temperature, fans, output power, input limits, anti-spark, USB PD, language, temperature unit, beep tones and LCD screen are mapped (see format.md). The selected input source is not: change it and save one backup.
 - Header 0x00..0x4F. Byte 0x1B went from 0 to 0x0F after charger-side changes.
-- The Power type has its own menu; none of it is mapped. The NiZn, Pb, NiMH and NiCd positions have not been checked on the Duos.
+- The NiZn, Pb, NiMH and NiCd positions have not been checked on the Duos.
 
 ## Faster way to find many settings at once
 Make one extra memory and give each setting a different odd value that no other setting uses, for example cycle count 7, cycle delay 11, safety timer 77, balance diff 4 mV, restore time 5 min. Save one backup. Each value then shows up as a distinct byte, so many settings are identified from one file. Safety-related ones still get a one-setting check before the tool is allowed to write them.

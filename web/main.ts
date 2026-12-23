@@ -296,7 +296,7 @@ function nameRow(s: Session): HTMLElement {
       el('p', { id: `${id}-hint`, class: rejected !== undefined ? 'hint bad' : 'hint' },
         rejected !== undefined ? `Enter 1 to ${NAME_MAX} plain characters, without accents or symbols outside ASCII.`
           : builtIn ? 'Built-in memories keep their name.'
-            : guessed ? 'The file does not hold the first letter of this name. "L" is a guess.' : `Up to ${NAME_MAX} characters`),
+            : guessed ? `The file does not hold the first letter of this name. "${name[0]}" is a guess.` : `Up to ${NAME_MAX} characters`),
       name !== before && el('p', { class: 'was' }, `Was ${before}.`)));
 }
 
@@ -426,12 +426,13 @@ function editor(s: Session): HTMLElement {
   const { slot } = s;
   const type = batteryType(s.bak, slot);
   const shown = FIELDS.filter((f) => appliesTo(f, type, s.bak.charger) && !FIELDS.some((o) => o.extraChoice?.key === f.key));
-  const tabs = TABS.filter((t) => shown.some((f) => f.tab === t));
+  const tabOf = (f: FieldDef) => fieldFor(f, type, s.bak.charger).tab;
+  const tabs = TABS.filter((t) => shown.some((f) => tabOf(f) === t));
   if (!tabs.includes(s.tab)) s.tab = 'Setup'; // the memory picked has no such menu
-  const tabFields = shown.filter((f) => f.tab === s.tab);
+  const tabFields = shown.filter((f) => tabOf(f) === s.tab);
   const sections = [...new Set(tabFields.map((f) => f.section ?? ''))];
   // Their charger menus have settings whose place in the file is still unknown.
-  const unmapped = ['Pb', 'Power'].includes(type) || (s.bak.charger.id !== 'DX8' && ['NiMH', 'NiCd'].includes(type));
+  const unmapped = type === 'Pb' || (s.bak.charger.id !== 'DX8' && ['NiMH', 'NiCd'].includes(type));
   const warn = cautions(s.bak, slot);
   const dirty = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
   const selectTab = (t: Tab) => { s.tab = t; render(); byId(`tab-${t}`).focus(); };
@@ -670,7 +671,7 @@ function reviewDialog(s: Session): void {
         s.setup = at === 'setup';
         const input = s.setup && /^input(\d)_/.exec(k);
         if (input) s.source = Number(input[1]);
-        if (!s.setup) { s.slot = Number(at); s.tab = FIELD_BY_KEY.get(k)?.tab ?? 'Setup'; }
+        if (!s.setup) { s.slot = Number(at); const f = FIELD_BY_KEY.get(k); s.tab = f ? fieldFor(f, batteryType(s.bak, s.slot), s.bak.charger).tab : 'Setup'; }
         render();
         byId(`${s.setup ? 's' : 'f'}-${k}`).focus();
       } }, 'Show me')));

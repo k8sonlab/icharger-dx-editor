@@ -58,6 +58,8 @@ function summary(bak: Bak, slot: number): string {
   if (type === 'LiPo') add('full_charge_mV', (v) => `${v} per cell`);
   add('charge_current_A', (v) => `charge ${v}`);
   add('discharge_current_A', (v) => `discharge ${v}`);
+  add('power_voltage_mV', (v) => `output ${v}`);
+  add('power_current_A', (v) => `up to ${v}`);
   return parts.join(', ');
 }
 
@@ -87,8 +89,8 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
       if (MERGED.has(f.key)) continue; // listed with the field whose list it belongs to
       const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
       if (!differs(f) && !(merged && differs(merged))) continue;
-      const own = fieldFor(f, batteryType(after, slot), after.charger).label; // some types name a setting their own way
-      const label = f.section ? `${f.tab}, ${f.section}: ${own}` : `${f.tab}: ${own}`;
+      const own = fieldFor(f, batteryType(after, slot), after.charger); // some types name or place a setting their own way
+      const label = own.section ? `${own.tab}, ${own.section}: ${own.label}` : `${own.tab}: ${own.label}`;
       let from = formatChoice(was, slot, f);
       let to = formatChoice(after, slot, f);
       if (from === to) { // only the value stored behind the extra choice changed, which an import can do
