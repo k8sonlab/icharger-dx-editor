@@ -139,7 +139,9 @@ function memoryList(s: Session): HTMLElement {
       el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot ? 'true' : undefined, onclick: () => { s.slot = slot; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
         el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
         el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
-          el('span', { class: 'meta' }, batteryName(s, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag))))));
+          el('span', { class: 'meta' }, batteryName(s, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
+      // Next to the selected row, so that it is one Tab away from it.
+      !s.readOnly && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
@@ -266,7 +268,6 @@ function editor(s: Session): HTMLElement {
     el('div', { class: 'title' },
       el('h1', {}, getDisplayName(s.bak, slot).name || '(no name)'),
       el('div', { class: 'title-actions' },
-      !s.readOnly && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', onclick: () => moveDialog(s, slot) }, 'Move to position\u2026'),
       !s.readOnly && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
       !s.readOnly && slot >= s.original.recordCount && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
       dirty && !s.readOnly && el('button', { type: 'button', id: 'undo-memory', onclick: () => {
@@ -302,8 +303,12 @@ function moveDialog(s: Session, slot: number): void {
     dialog.close();
     moveInOrder(s.bak, slot, Number(position.value));
     render();
-    byId('move-memory').focus();
-    document.querySelector('.memories .selected')?.scrollIntoView({ block: 'nearest' });
+    // Bring the row into view by scrolling the list only, so that the page stays where it is.
+    const list = document.querySelector('.memories')!;
+    const row = list.querySelector('.selected')!.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    list.scrollTop += Math.min(0, row.top - box.top) + Math.max(0, row.bottom - box.bottom);
+    byId('move-memory').focus({ preventScroll: true });
   } },
     el('h2', { id: 'dialog-title' }, `Move ${getDisplayName(s.bak, slot).name || '(no name)'}`),
     el('label', { for: 'move-to' }, `New position (0 to ${last})`), position,

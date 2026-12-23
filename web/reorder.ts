@@ -6,6 +6,24 @@ const EDGE = 40; // this close to the top or bottom of the list, it scrolls
 
 export let reordering = false;
 
+/** The release that ends a drag must not also click what is under it. After Escape that release is still to come. */
+function swallowClick(pointerId: number, stillDown: boolean): void {
+  const swallow = (e: Event) => { e.stopPropagation(); e.preventDefault(); };
+  const stop = () => {
+    document.removeEventListener('click', swallow, true);
+    document.removeEventListener('pointerup', released, true);
+    document.removeEventListener('pointercancel', released, true);
+  };
+  const released = (e: PointerEvent) => {
+    if (e.pointerId !== pointerId) return;
+    if (e.type === 'pointerup') setTimeout(stop, 0); else stop(); // the click comes right after pointerup
+  };
+  document.addEventListener('click', swallow, true);
+  if (!stillDown) { setTimeout(stop, 0); return; }
+  document.addEventListener('pointerup', released, true);
+  document.addEventListener('pointercancel', released, true);
+}
+
 export function startReorder(down: PointerEvent, row: HTMLElement, onDrop: (pos: number) => void): void {
   if (reordering || !down.isPrimary || down.button !== 0) return;
   if (down.pointerType !== 'mouse' && !(down.target as Element).closest('.grip')) return;
@@ -20,13 +38,14 @@ export function startReorder(down: PointerEvent, row: HTMLElement, onDrop: (pos:
 
   const unmark = () => rows.forEach((r) => r.classList.remove('over-above', 'over-below'));
 
+  const outside = (box: DOMRect) => x < box.left || x > box.right || y < box.top || y > box.bottom;
+
   const mark = () => {
     const box = list.getBoundingClientRect();
     unmark();
     to = from;
-    if (x < box.left || x > box.right) return; // dragged off the list: letting go changes nothing
-    const under = Math.min(Math.max(y, box.top), box.bottom);
-    let gap = rows.findIndex((r) => { const b = r.getBoundingClientRect(); return under < b.top + b.height / 2; });
+    if (outside(box)) return; // dragged off the list: letting go changes nothing
+    let gap = rows.findIndex((r) => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; });
     if (gap < 0) gap = rows.length;
     to = gap > from ? gap - 1 : gap;
     if (to === from) return;
@@ -36,8 +55,8 @@ export function startReorder(down: PointerEvent, row: HTMLElement, onDrop: (pos:
 
   const scroll = () => {
     const box = list.getBoundingClientRect();
-    const past = y < box.top + EDGE ? y - box.top - EDGE : y > box.bottom - EDGE ? y - box.bottom + EDGE : 0;
-    if (past) { list.scrollTop += Math.sign(past) * Math.ceil(Math.min(Math.abs(past), EDGE) / 4); mark(); }
+    const past = outside(box) ? 0 : y < box.top + EDGE ? y - box.top - EDGE : y > box.bottom - EDGE ? y - box.bottom + EDGE : 0;
+    if (past) { list.scrollTop += Math.sign(past) * Math.ceil(Math.abs(past) / 4); mark(); }
     frame = requestAnimationFrame(scroll);
   };
 
@@ -57,7 +76,7 @@ export function startReorder(down: PointerEvent, row: HTMLElement, onDrop: (pos:
     mark();
   };
 
-  const end = (drop: boolean) => {
+  const end = (how: 'drop' | 'escape' | 'cancel') => {
     reordering = false;
     cancelAnimationFrame(frame);
     document.removeEventListener('pointermove', move);
@@ -68,16 +87,13 @@ export function startReorder(down: PointerEvent, row: HTMLElement, onDrop: (pos:
     unmark();
     row.classList.remove('dragging');
     document.body.classList.remove('reordering');
-    // Letting go over the row it started on must not also select it.
-    const swallow = (e: Event) => { e.stopPropagation(); e.preventDefault(); };
-    const done = () => setTimeout(() => document.removeEventListener('click', swallow, true), 0);
-    document.addEventListener('click', swallow, true);
-    if (drop) done(); else document.addEventListener('pointerup', done, { once: true, capture: true });
-    if (drop && to !== from && row.isConnected) onDrop(to);
+    if (how === 'cancel') return; // no click follows a cancelled pointer
+    swallowClick(down.pointerId, how === 'escape');
+    if (how === 'drop' && to !== from && row.isConnected) onDrop(to);
   };
-  const up = (e: PointerEvent) => { if (e.pointerId === down.pointerId) end(true); };
-  const cancel = (e: PointerEvent) => { if (e.pointerId === down.pointerId) end(false); };
-  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') end(false); };
+  const up = (e: PointerEvent) => { if (e.pointerId === down.pointerId) end('drop'); };
+  const cancel = (e: PointerEvent) => { if (e.pointerId === down.pointerId) end('cancel'); };
+  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') end('escape'); };
 
   reordering = true;
   document.addEventListener('pointermove', move);
