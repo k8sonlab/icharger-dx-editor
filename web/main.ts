@@ -48,12 +48,16 @@ function notice(text: string | null): void {
 }
 
 // ---------- opening and closing ----------
+let openRequest = 0; // only the latest open counts, and Close cancels it
+
 async function openFile(file: File): Promise<void> {
   if (session && hasUnsaved() && !confirm('Discard your unsaved changes and open another file?')) return;
+  const request = ++openRequest;
   notice(null);
   try {
     if (file.size > 1_000_000) throw new Error('This file is too large to be a DX8 backup.');
     const bytes = new Uint8Array(await file.arrayBuffer());
+    if (request !== openRequest) return;
     const original = parseBak(bytes);
     const problems = layoutProblems(original);
     if (problems.length) throw new Error(problems.join(' '));
@@ -66,6 +70,7 @@ async function openFile(file: File): Promise<void> {
       notice('View only: this file has a different header from the DX8 this tool was verified with. It may come from another model or firmware, so editing is switched off.');
     }
   } catch (e) {
+    if (request !== openRequest) return;
     notice(`Could not open ${file.name}. ${(e as Error).message} The file was not changed.`);
   }
   render();
@@ -73,6 +78,7 @@ async function openFile(file: File): Promise<void> {
 
 function closeFile(): void {
   if (hasUnsaved() && !confirm('Close the file and discard your unsaved changes?')) return;
+  openRequest++;
   session = null;
   notice(null);
   render();
