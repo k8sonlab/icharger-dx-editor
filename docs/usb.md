@@ -42,9 +42,11 @@ Order of work in `writeMemory()`: both channels ready; select the memory; read i
 write 0x8C00 in blocks of at most 28 registers; 0x55AA to 0x8003 (unlock); order 5 to 0x8004 (save); 0 to 0x8003 (lock);
 visit another memory, select this one again, read it and compare all 192 bytes; put the selection back.
 
-The sequence comes from Junsi's document. Until it has been tried on a real DX8, treat it as unproven.
+The sequence comes from Junsi's document. Tried on one DX8 (firmware 1.19, 2026-12-23): one capacity was changed, read back
+and restored. The other memories, the list and the setup stayed the same.
 
 ## To check
-- Writing one memory on a real DX8, and the value on its screen afterwards.
+- A value written over USB, as shown on the charger's screen.
+- Writing from the browser with a real charger; the try above used the same code from Node.js.
 - Selected input source: register 0x8417 (23) should match 0x22E in a `.bak`. Change it once to confirm.
 - DX12: its device ID and block sizes.
