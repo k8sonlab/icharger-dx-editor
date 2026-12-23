@@ -1,3 +1,4 @@
+import { cautions, unexpectedChanges } from '../src/core/review.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -117,14 +118,32 @@ test('offsets confirmed by single-change diffs of a real DX8 backup', () => {
   assert.equal(FIELD_BY_KEY.get('charge_safety_timer_min')!.offset, 0x8d);
 });
 
-test('LiPo voltage slots are only editable on LiPo memories', () => {
+test('each battery type writes its own voltage slot, within its own range', () => {
   const bak = parseBak(syntheticBak());
   setField(bak, 0, 'full_charge_mV', 4150);
-  assert.throws(() => setField(bak, 2, 'full_charge_mV', 4000), /not a LiPo memory/);
-  assert.throws(() => setField(bak, 2, 'storage_mV', 3800), /not a LiPo memory/);
-  assert.throws(() => setField(bak, 2, 'discharge_cutoff_mV', 3500), /not a LiPo memory/);
+  setField(bak, 2, 'full_charge_mV', 3650); // slot 2 is LiFe
+  assert.equal(bak.bytes[0x1200 + 0x200 + 0x54]! | (bak.bytes[0x1200 + 0x200 + 0x55]! << 8), 3650);
+  assert.equal(getField(bak, 2, FIELD_BY_KEY.get('full_charge_mV')!), 3650);
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticBak()), bak), []);
+  assert.throws(() => setField(bak, 2, 'full_charge_mV', 4100), /outside allowed range/);
   assert.throws(() => setField(bak, 0, 'full_charge_mV', 3000), /outside allowed range/);
+  bak.bytes[0x1200 + 0x200 + 0x50] ^= 1; // the LiPo slot of a LiFe memory is not its setting
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticBak()), bak), [0x1200 + 0x200 + 0x50]);
+  bak.bytes[0x1200 + 0x200 + 0x3d] = 8; // Pb: place unknown
+  assert.throws(() => setField(bak, 2, 'full_charge_mV', 2400), /not known/);
   assert.throws(() => setField(bak, 0, 'battery_type', 1), /read-only/);
+});
+
+test('old exports do not put the LiPo voltage into other battery types', () => {
+  const bak = parseBak(syntheticBak());
+  const before = Uint8Array.from(bak.bytes);
+  const old = JSON.stringify({ format: 'icharger-dx-memories', formatVersion: 1, model: 'DX8', memories: [{ slot: 2, settings: { full_charge_mV: 3700 } }] });
+  assert.deepEqual(applyJson(bak, old), []);
+  assert.deepEqual(applyCsv(bak, 'slot,full_charge_mV,raw_hex\n2,3700,00\n'), []);
+  assert.throws(() => applyCsv(bak, 'slot,full_charge_mV\n2,3700\n'), /format_version/); // old export without raw_hex
+  assert.deepEqual(bak.bytes, before);
+  assert.equal(applyCsv(bak, 'slot,full_charge_mV,format_version\n2,3700,2\n').length, 1);
+  assert.match(cautions(bak, 2).join(' '), /above 3\.60 V, the normal limit for LiFe/);
 });
 
 test('renaming works like the charger', () => {
@@ -225,16 +244,53 @@ test('a damaged order table is never rewritten', () => {
 test('JSON export carries versions and imports back without changing a byte', () => {
   const bak = parseBak(syntheticBak());
   const plain = JSON.parse(exportJson(bak, { appVersion: '9.9.9' }));
-  assert.deepEqual([plain.format, plain.formatVersion, plain.model, plain.appVersion], ['icharger-dx-memories', 1, 'DX8', '9.9.9']);
+  assert.deepEqual([plain.format, plain.formatVersion, plain.model, plain.appVersion], ['icharger-dx-memories', 2, 'DX8', '9.9.9']);
   assert.equal(plain.memories[0].raw, undefined);
   const text = exportJson(bak, { appVersion: '9.9.9', raw: true });
   assert.equal(JSON.parse(text).memories[0].raw.length, 512);
   assert.deepEqual(applyJson(bak, text), []);
   assert.deepEqual(bak.bytes, syntheticBak());
   const edit = (change: object) => JSON.stringify({ ...plain, ...change });
-  assert.throws(() => applyJson(bak, edit({ formatVersion: 2 })), /newer editor/);
+  assert.throws(() => applyJson(bak, edit({ formatVersion: 3 })), /newer editor/);
   assert.throws(() => applyJson(bak, edit({ model: 'DX12' })), /does not match/);
   assert.throws(() => applyJson(bak, edit({ memories: [{ slot: 1, settings: { charge_current_A: 99 } }] })), /outside allowed range/);
   assert.throws(() => applyJson(bak, edit({ memories: [{ slot: 1, settings: { nope: 1 } }] })), /unknown setting/);
   assert.deepEqual(applyJson(bak, edit({ memories: [{ slot: 1, settings: { charge_current_A: 5.5 } }] })).map((c) => c.to), ['5.50']);
+});
+
+test('every mapped voltage writes only its own two bytes, within its own range', () => {
+  // Battery type byte, then the record offsets of charge, storage and discharge voltage with their limits in mV.
+  const table = [
+    ['LiPo', 0, [[0x50, 3850, 4350], [0x56, 3700, 3900], [0x5c, 3000, 4100]]],
+    ['LiIo', 1, [[0x52, 3750, 4350], [0x58, 3600, 3800], [0x5e, 2500, 4000]]],
+    ['LiFe', 2, [[0x54, 3300, 3800], [0x5a, 3100, 3400], [0x60, 2000, 3500]]],
+    ['LiHV', 3, [[0xa6, 3900, 4400], [0xa8, 3750, 4100], [0xaa, 3000, 4250]]],
+    ['LTO', 4, [[0xac, 2500, 3100], [0xae, 2400, 2600], [0xb0, 1500, 2900]]],
+  ] as const;
+  const keys = ['full_charge_mV', 'storage_mV', 'discharge_cutoff_mV'];
+  const record = 0x1200 + 0x200; // slot 2
+  for (const [type, code, slots] of table) {
+    const input = syntheticBak();
+    input[record + 0x3d] = code;
+    for (const [i, [offset, min, max]] of slots.entries()) {
+      for (const value of [min, max]) {
+        const bak = parseBak(Uint8Array.from(input));
+        setField(bak, 2, keys[i]!, value);
+        const expected = Uint8Array.from(input);
+        expected.set([value & 0xff, value >> 8], record + offset);
+        assert.deepEqual(bak.bytes, expected, `${type} ${keys[i]} ${value}`);
+        assert.deepEqual(unexpectedChanges(parseBak(Uint8Array.from(input)), bak), [], `${type} ${keys[i]}`);
+      }
+      const bak = parseBak(Uint8Array.from(input));
+      for (const value of [min - 1, max + 1]) assert.throws(() => setField(bak, 2, keys[i]!, value), /outside allowed range/, `${type} ${keys[i]} ${value}`);
+    }
+  }
+});
+
+test('a CSV row with a blank or unknown format_version is refused', () => {
+  const bak = parseBak(syntheticBak());
+  for (const version of ['', '1', '3']) {
+    assert.throws(() => applyCsv(bak, `slot,full_charge_mV,format_version\n2,3700,${version}\n`), /format_version/);
+  }
+  assert.deepEqual(bak.bytes, syntheticBak());
 });

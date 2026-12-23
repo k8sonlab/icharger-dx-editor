@@ -5,7 +5,7 @@ import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
   batteryType, diffBytes, formatChoice, getDisplayName, getField, recordOffset, type Bak,
 } from './bak.ts';
-import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, appliesTo, fieldFor, formatValue, type FieldDef } from './fields.ts';
+import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, VOLTAGES, appliesTo, fieldFor, formatValue, type BatteryType, type FieldDef } from './fields.ts';
 
 // First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which
 // of them identify the model and which the firmware, so a mismatch means "do not edit".
@@ -107,8 +107,12 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
 
 /** Offsets that changed although no known setting lives there. Must be empty before a file is saved. */
 export function unexpectedChanges(before: Bak, after: Bak): number[] {
-  const fieldAt = (r: number) => FIELDS.some((f) => r >= f.offset && r < f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1));
-  const known = (r: number) => (r >= NAME_OFFSET && r < NAME_END) || fieldAt(r);
+  // Known bytes depend on the record's battery type: a LiIo memory may not change the LiPo voltage, and so on.
+  const fieldAt = (r: number, type: string) => FIELDS.some((def) => {
+    const f = fieldFor(def, type);
+    return !f.unmapped && r >= f.offset && r < f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1);
+  });
+  const known = (r: number, slot: number) => (r >= NAME_OFFSET && r < NAME_END) || fieldAt(r, batteryType(after, slot));
   const added = after.recordCount - before.recordCount;
   const out: number[] = [];
   // A new memory must be a user memory whose unknown bytes are those of one memory that was already there.
@@ -117,7 +121,7 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     const odd = (source: number) => {
       const from = recordOffset(source);
       const bad: number[] = [];
-      for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if (!known(r) && after.bytes[at + r] !== before.bytes[from + r]) bad.push(at + r);
+      for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if (!known(r, slot) && after.bytes[at + r] !== before.bytes[from + r]) bad.push(at + r);
       return bad;
     };
     let best = odd(0);
@@ -130,12 +134,14 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     if (offset >= ORDER_OFFSET + 2 && offset < ORDER_OFFSET + 2 + after.recordCount) continue;
     const rel = offset - RECORDS_OFFSET;
     if (rel >= 0 && rel < after.recordCount * RECORD_SIZE) {
-      if (rel >= before.recordCount * RECORD_SIZE || known(rel % RECORD_SIZE)) continue;
+      if (rel >= before.recordCount * RECORD_SIZE || known(rel % RECORD_SIZE, Math.floor(rel / RECORD_SIZE))) continue;
     }
     out.push(offset);
   }
   return out;
 }
+
+const WARN_ABOVE_DEFAULT: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO'];
 
 /** Plain-language cautions about settings that are allowed but deserve a second look. */
 export function cautions(bak: Bak, slot: number): string[] {
@@ -143,9 +149,12 @@ export function cautions(bak: Bak, slot: number): string[] {
   // A setting the battery type does not have reads as 0, so it raises nothing.
   const v = (key: string) => (appliesTo(FIELD_BY_KEY.get(key)!, type) ? getField(bak, slot, FIELD_BY_KEY.get(key)!) : 0);
   const out: string[] = [];
-  if (type === 'LiPo' && v('full_charge_mV') > 4200) out.push('Charge voltage is above 4.20 V, the normal limit for LiPo.');
+  // The manual's default for each lithium type is also the value above which the charger warns.
+  const normal = WARN_ABOVE_DEFAULT.includes(type as BatteryType) ? VOLTAGES.charge[type as BatteryType]!.def : undefined;
+  if (normal !== undefined && v('full_charge_mV') > normal) out.push(`Charge voltage is above ${(normal / 1000).toFixed(2)} V, the normal limit for ${type}.`);
   if (v('not_balance') === 1 && v('cells') !== 1) out.push('Balancing is off. The charger will not even out the cells of a multi-cell pack.');
   if (v('not_balance') === 0 && v('charge_mode') === 3 && v('balance_over_charge_mV') > 0) out.push('Balance over charge is above 0, so cells can go past the set charge voltage.');
+  if (type === 'LiIo' || type === 'LiFe' || type === 'LiHV' || type === 'LTO') out.push(`Where ${type} voltages are stored is not yet confirmed on a charger. Check them there.`);
   const mAh = v('capacity_mAh');
   if (mAh > 0 && v('charge_current_A') * 1000 > mAh * 3) out.push(`Charge current is above 3C for a ${mAh} mAh battery.`);
   if (v('charge_cut_temp_C') > 60) out.push('Charge cut temperature is above 60 °C.');

@@ -17,7 +17,7 @@ function toHex(bytes: Uint8Array): string {
 }
 
 export function exportCsv(bak: Bak): string {
-  const header = ['slot', 'marker', 'name', ...FIELDS.map((f) => f.key), 'raw_hex'];
+  const header = ['slot', 'marker', 'name', ...FIELDS.map((f) => f.key), 'raw_hex', 'format_version'];
   const lines = [header.join(',')];
   for (const r of listRecords(bak)) {
     const row = [
@@ -26,6 +26,7 @@ export function exportCsv(bak: Bak): string {
       quote(r.name),
       ...FIELDS.map((f) => getField(bak, r.slot, f).toFixed(f.decimals)),
       toHex(bak.bytes.subarray(recordOffset(r.slot), recordOffset(r.slot) + RECORD_SIZE)),
+      '2',
     ];
     lines.push(row.join(','));
   }
@@ -71,7 +72,13 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
   if (col('slot') < 0) throw new Error('CSV has no "slot" column');
   const changes: Change[] = [];
 
+  // Exports from before format 2 put the LiPo voltage under every battery type.
+  const unversioned = col('format_version') < 0;
+  const oldExport = unversioned && col('raw_hex') >= 0;
+
   for (const [n, row] of rows.slice(1).entries()) {
+    const version = row[col('format_version')]?.trim();
+    if (!unversioned && version !== '2') throw new Error(`Row ${n + 2}: format_version "${version ?? ''}" is not supported; it must be 2`);
     const slot = Number(row[col('slot')]);
     if (!Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount) {
       throw new Error(`Row ${n + 2}: invalid slot "${row[col('slot')]}"`);
@@ -90,10 +97,15 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
     for (const f of FIELDS) {
       const idx = col(f.key);
       if (idx < 0 || row[idx] === undefined || row[idx] === '') continue;
+      if (oldExport && f.offsets && batteryType(bak, slot) !== 'LiPo') continue;
       const want = parseFieldInput(fieldFor(f, batteryType(bak, slot)), row[idx]!);
       const have = getField(bak, slot, f);
       if (Number.isNaN(want)) throw new Error(`Row ${n + 2}, ${f.key}: "${row[idx]}" is not a number`);
       if (Math.abs(want - have) > 1e-9) {
+        // Without the version column the value may be a LiPo one, left over from an old export with raw_hex removed.
+        if (unversioned && f.offsets && batteryType(bak, slot) !== 'LiPo') {
+          throw new Error(`Row ${n + 2}, ${f.key}: add a format_version column holding 2 to change the voltages of a ${batteryType(bak, slot)} memory`);
+        }
         try { setField(bak, slot, f.key, want); }
         catch (e) { throw new Error(`Row ${n + 2}: ${(e as Error).message}`); }
         changes.push({ slot, column: f.key, from: have.toFixed(f.decimals), to: want.toFixed(f.decimals) });

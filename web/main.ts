@@ -163,7 +163,7 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const before = getChoice(s.baseline, slot, f);
   const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
   const rejected = s.invalid.get(stateKey);
-  const otherChemistry = f.lipoOnly && batteryType(s.bak, slot) !== 'LiPo';
+  const otherChemistry = f.unmapped === true;
   const parent = f.activeWhen && FIELD_BY_KEY.get(f.activeWhen.key)!;
   const inactive = !!parent && !isActive(f, getChoice(bak, slot, parent));
   if (otherChemistry) s.invalid.delete(stateKey); // the field cannot be edited, so nothing can be pending in it
@@ -184,6 +184,7 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
     hint = `${not === undefined ? 'Used only' : 'Not used'} when ${parent!.label.toLowerCase()} is ${name}.`;
   }
   else if (!f.writable) hint = 'Can be viewed but not changed here yet.';
+  else if (f.offsets && batteryType(bak, slot) !== 'LiPo') hint = `${rangeText(f)}. Not yet confirmed on a charger for ${batteryType(bak, slot)}: check it there.`;
   const problem = rejected === undefined ? '' : `Enter ${f.options ? 'one of the choices' : rangeText(f)}.`;
 
   const restore = (d: FieldDef) => restoreBytes(s, recordOffset(slot) + d.offset, d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1);

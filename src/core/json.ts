@@ -11,7 +11,7 @@ import { isKnownCharger } from './review.ts';
 import type { Change } from './csv.ts';
 
 export const FORMAT = 'icharger-dx-memories';
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2; // 1 held the LiPo voltage under every battery type
 
 export function exportJson(bak: Bak, options: { appVersion: string; raw?: boolean }): string {
   const records = listRecords(bak);
@@ -36,7 +36,8 @@ export function applyJson(bak: Bak, text: string): Change[] {
   try { data = JSON.parse(text.replace(/^\uFEFF/, '')); }
   catch { throw new Error('This is not a JSON file'); }
   if (!isObject(data) || data['format'] !== FORMAT || !Array.isArray(data['memories'])) throw new Error('This is not a memory export from this editor');
-  if (data['formatVersion'] !== FORMAT_VERSION) throw new Error(`Format version ${String(data['formatVersion'])} is not supported; it may come from a newer editor`);
+  const version = data['formatVersion'];
+  if (version !== 1 && version !== FORMAT_VERSION) throw new Error(`Format version ${String(data['formatVersion'])} is not supported; it may come from a newer editor`);
   if (data['model'] !== 'DX8' || !isKnownCharger(bak)) throw new Error(`Exported for "${String(data['model'])}", which does not match the open DX8 backup`);
   const changes: Change[] = [];
   const seen = new Set<number>();
@@ -60,6 +61,7 @@ export function applyJson(bak: Bak, text: string): Change[] {
     for (const [key, value] of Object.entries(settings)) {
       const f = FIELD_BY_KEY.get(key);
       if (!f) throw new Error(`Slot ${slot}: unknown setting "${key}"`);
+      if (version === 1 && f.offsets && batteryType(bak, slot) !== 'LiPo') continue; // that was the LiPo value
       const want = typeof value === 'number' ? value : typeof value === 'string' ? parseFieldInput(fieldFor(f, batteryType(bak, slot)), value) : NaN;
       if (Number.isNaN(want)) throw new Error(`Slot ${slot}, ${key}: "${String(value)}" is not a number`);
       const have = getField(bak, slot, f);

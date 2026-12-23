@@ -38,7 +38,9 @@ export interface FieldDef {
   typeRules?: Partial<Record<BatteryType, Partial<Pick<FieldDef, 'min' | 'max' | 'options'>>>>; // limits that differ by type
   confidence: Confidence;
   writable: boolean; // low-confidence fields are read-only until verified on the charger
-  lipoOnly?: boolean; // LiPo slot of a per-chemistry table; only editable on LiPo records
+  // Where each battery type keeps its own value. `offset` is the LiPo one. Use fieldFor() to get a type's field.
+  offsets?: Partial<Record<BatteryType, number>>;
+  unmapped?: boolean; // set by fieldFor: this type's place in the file is not known, so it is read-only
   voltage?: VoltageUse; // which VOLTAGES table holds its range for each battery type
   notes?: string;
 }
@@ -154,8 +156,8 @@ export const FIELDS: readonly FieldDef[] = [
     key: 'full_charge_mV', tab: 'Charge', label: 'Cell voltage',
     offset: 0x50, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('charge'), unit: 'mV', display: CELL_VOLTS,
     types: CONSTANT_VOLTAGE,
-    confidence: 'high', writable: true, lipoOnly: true,
-    notes: 'Part of a per-chemistry table (+0x50 full: LiPo, LiIo, LiFe; +0x56 storage: LiPo, LiIo, LiFe). This slot is the LiPo value.',
+    confidence: 'high', writable: true, offsets: { LiPo: 0x50, LiIo: 0x52, LiFe: 0x54, LiHV: 0xa6, LTO: 0xac },
+    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
   },
   {
     key: 'charge_end_pct', tab: 'Charge', label: 'End current',
@@ -264,8 +266,8 @@ export const FIELDS: readonly FieldDef[] = [
     key: 'storage_mV', tab: 'Storage', label: 'Storage cell voltage',
     offset: 0x56, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('storage'), unit: 'mV', display: CELL_VOLTS,
     types: WITH_STORAGE,
-    confidence: 'high', writable: true, lipoOnly: true,
-    notes: 'Part of a per-chemistry table (+0x50 full: LiPo, LiIo, LiFe; +0x56 storage: LiPo, LiIo, LiFe). This slot is the LiPo value.',
+    confidence: 'high', writable: true, offsets: { LiPo: 0x56, LiIo: 0x58, LiFe: 0x5a, LiHV: 0xa8, LTO: 0xae },
+    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
   },
   {
     key: 'storage_compensation_V', tab: 'Storage', label: 'Storage compensation',
@@ -292,8 +294,8 @@ export const FIELDS: readonly FieldDef[] = [
     key: 'discharge_cutoff_mV', tab: 'Discharge', label: 'Discharge cell voltage',
     offset: 0x5c, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('discharge'), unit: 'mV', display: CELL_VOLTS,
     types: PROGRAMS,
-    confidence: 'high', writable: true, lipoOnly: true,
-    notes: 'Manual LiPo range 3.0-4.1 V/cell, default 3.5 V. Confirmed by a diff: 3.3 -> 3.4 V. LiPo slot of a per-chemistry table.',
+    confidence: 'high', writable: true, offsets: { LiPo: 0x5c, LiIo: 0x5e, LiFe: 0x60, LiHV: 0xaa, LTO: 0xb0 },
+    notes: 'One value per battery type. LiPo confirmed by diffs; the others hold the manual defaults in a real backup, not yet confirmed on a charger.',
   },
   {
     key: 'discharge_end_pct', tab: 'Discharge', label: 'End current',
@@ -393,7 +395,12 @@ export const FIELD_BY_KEY: ReadonlyMap<string, FieldDef> = new Map(FIELDS.map((f
 /** The field as one battery type has it: its own limits and choices. */
 export function fieldFor(def: FieldDef, type: string): FieldDef {
   const rules = def.typeRules?.[type as BatteryType];
-  return rules ? { ...def, ...rules } : def;
+  const own = rules ? { ...def, ...rules } : def;
+  if (!def.offsets) return own;
+  const offset = def.offsets[type as BatteryType];
+  if (offset === undefined) return { ...own, unmapped: true };
+  const { min, max } = VOLTAGES[def.voltage!][type as BatteryType]!;
+  return { ...own, offset, min, max };
 }
 
 /** Whether the charger's menus for this battery type have the setting at all. */
