@@ -58,6 +58,12 @@ as a pre-release. It does not change the published page.
 
 GitHub Pages needs one setting first: in Settings > Pages set the source to "GitHub Actions".
 
+### USB (DX8, view only)
+In Chrome or Edge on a computer, "Connect a DX8 over USB" reads the memories, the charger setup and live channel
+values. Both channels must be ready, with the main screen showing. "Save USB backup" stores what was read; it opens
+again in the editor, but it is not a `.bak` and cannot be restored yet. No setting is written to the charger. How it
+works: `docs/usb.md`.
+
 ## Command line
 Needs Node.js >= 22.18 and no installed packages.
 ```
