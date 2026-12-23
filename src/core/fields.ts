@@ -126,7 +126,7 @@ export const FIELDS: readonly FieldDef[] = [
     key: 'battery_type', tab: 'Setup', label: 'Battery type',
     offset: 0x3d, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 9, options: named(BATTERY_TYPES),
     confidence: 'high', writable: false,
-    notes: 'Read-only: changing it would leave the other settings meant for the old chemistry.',
+    notes: 'Not writable as a plain value: changeType() in bak.ts changes it and resets the voltages to match.',
   },
   {
     key: 'cells', tab: 'Setup', label: 'Cells',

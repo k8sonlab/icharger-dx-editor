@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMemory, removeAddedMemory, getChoice, setChoice, formatChoice, EXTRA_CHOICE, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
+import { addMemory, changeType, batteryType, removeAddedMemory, getChoice, setChoice, formatChoice, EXTRA_CHOICE, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { FIELDS, FIELD_BY_KEY, VOLTAGES, displayNumber, formatValue, isActive, appliesTo, fieldFor, parseFieldInput } from '../src/core/fields.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
-import { syntheticBak } from './helpers.ts';
+import { syntheticBak, syntheticDuoBak } from './helpers.ts';
 
 const size = { u8: 1, u16: 2, u32: 4 };
 
@@ -264,4 +264,71 @@ test('a change to a bit that no switch owns blocks saving', () => {
   const at = recordOffset(1) + 0x35;
   after.bytes[at] = after.bytes[at]! ^ 0x20;
   assert.deepEqual(unexpectedChanges(before, after), [at]);
+});
+
+test('changing the battery type keeps the other settings and takes the new type\'s default voltages', () => {
+  const before = parseBak(syntheticBak());
+  const bak = parseBak(syntheticBak());
+  const get = (key: string) => getField(bak, 1, FIELD_BY_KEY.get(key)!);
+  setField(bak, 1, 'full_charge_mV', 4250); // an edit made under the old type
+  changeType(bak, 1, 'LiHV', before);
+  assert.equal(batteryType(bak, 1), 'LiHV');
+  assert.deepEqual(['full_charge_mV', 'storage_mV', 'discharge_cutoff_mV'].map(get), [4350, 3900, 3600]);
+  assert.deepEqual(['capacity_mAh', 'charge_current_A', 'cells'].map(get), [5600, 8.9, 3]);
+  assert.deepEqual(unexpectedChanges(before, bak), []);
+  const listed = listChanges(before, bak).map((c) => `${c.label} ${c.from} ${c.to}`);
+  assert.ok(listed.includes('Setup: Battery type LiPo LiHV') && listed.includes('Charge: Cell voltage 4.20 V 4.35 V'));
+  changeType(bak, 1, 'LiPo', before);
+  assert.deepEqual(bak.bytes, before.bytes);
+});
+
+test('to a type that counts cells differently the count goes to Auto, and nothing the type lacks changes', () => {
+  const before = parseBak(syntheticBak());
+  const bak = parseBak(syntheticBak());
+  setField(bak, 1, 'cycle_mode', 4); // ends in storage, which NiMH does not have
+  changeType(bak, 1, 'NiMH', before);
+  assert.equal(getField(bak, 1, FIELD_BY_KEY.get('cells')!), 3); // NiMH has no cell count, so the byte is left alone
+  assert.equal(getField(bak, 1, FIELD_BY_KEY.get('cycle_mode')!), 0);
+  assert.equal(getField(bak, 1, FIELD_BY_KEY.get('discharge_cutoff_mV')!), 800);
+  assert.deepEqual(unexpectedChanges(before, bak), []);
+  assert.ok(listChanges(before, bak).every((c) => !c.label.startsWith('Storage')));
+  setField(bak, 1, 'trickle', 1);
+  changeType(bak, 1, 'Pb', before); // Pb has no trickle charge, so it returns to what the file holds
+  assert.equal(getField(bak, 1, FIELD_BY_KEY.get('cells')!), 0);
+  assert.deepEqual(unexpectedChanges(before, bak), []);
+  changeType(bak, 1, 'LiPo', before);
+  assert.deepEqual(bak.bytes, before.bytes);
+});
+
+test('built-in memories, Power and other chargers keep their battery type', () => {
+  const bak = parseBak(syntheticBak());
+  assert.throws(() => changeType(bak, 0, 'LiIo'), /Built-in/);
+  assert.throws(() => changeType(bak, 1, 'Power'), /cannot be changed to Power/);
+  assert.throws(() => changeType(parseBak(syntheticDuoBak()), 1, 'LiIo'), /not supported/);
+  const forged = parseBak(syntheticBak());
+  const at = recordOffset(0) + FIELD_BY_KEY.get('battery_type')!.offset;
+  forged.bytes[at] = 1;
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticBak()), forged), [at]);
+});
+
+test('a copy of an edited memory can change type and still be saved', () => {
+  const before = parseBak(syntheticBak());
+  const bak = parseBak(syntheticBak());
+  setField(bak, 1, 'full_charge_mV', 4250);
+  const slot = addMemory(bak, 1, 'Copy');
+  const created = parseBak(bak.bytes);
+  changeType(bak, slot, 'LiIo', created);
+  assert.deepEqual(unexpectedChanges(before, bak), []);
+  bak.bytes[recordOffset(slot) + 0xd0] = 1; // a byte no setting owns is still refused
+  assert.deepEqual(unexpectedChanges(before, bak), [recordOffset(slot) + 0xd0]);
+});
+
+test('after a change of type, a different value stored behind Not Balance is still listed', () => {
+  const bytes = syntheticBak();
+  bytes[recordOffset(1) + 0x41] = 1; // Not Balance, over charge mode Normal
+  const before = parseBak(bytes);
+  const bak = parseBak(bytes);
+  changeType(bak, 1, 'LiIo', before);
+  setChoice(bak, 1, FIELD_BY_KEY.get('charge_mode')!, EXTRA_CHOICE);
+  assert.ok(listChanges(before, bak).some((c) => c.label === 'Charge: Charge mode' && c.from.includes('stored as')));
 });

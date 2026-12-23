@@ -5,7 +5,7 @@ import {
   BATTERY_TYPES, VOLTAGES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
   type BatteryType, type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, changeType, retypeProblem, batteryType, listRecords, moveInOrder, parseBak, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { convert, planConversion } from '../src/core/convert.ts';
 import { formatSystem, getSystem, systemProblem, systemSize, type SystemField } from '../src/core/system.ts';
@@ -172,13 +172,50 @@ const rangeText = (f: FieldDef): string => {
   return f.zeroMeans ? `${range}, or 0 for ${f.zeroMeans}` : range;
 };
 
+/** The file as this memory's current type would read it, which is what a setting's "Was" and Undo go by. */
+function asOpened(s: Session): Bak {
+  const at = recordOffset(s.slot) + FIELD_BY_KEY.get('battery_type')!.offset;
+  if (s.baseline.bytes[at] === s.bak.bytes[at]) return s.baseline;
+  const bytes = Uint8Array.from(s.baseline.bytes);
+  bytes[at] = s.bak.bytes[at]!;
+  return { ...s.baseline, bytes };
+}
+
+function retype(s: Session, type: BatteryType): void {
+  changeType(s.bak, s.slot, type, s.baseline);
+  // Rejected entries were typed against the other type's ranges.
+  for (const k of [...s.invalid.keys()]) if (k.startsWith(`${s.slot}:`) && k !== `${s.slot}:name`) s.invalid.delete(k);
+  refreshKeepingFocus('f-battery_type');
+}
+
+function typeRow(s: Session, def: FieldDef): HTMLElement {
+  const { slot, bak } = s;
+  const type = batteryType(bak, slot);
+  const before = batteryType(s.baseline, slot);
+  const id = `f-${def.key}`;
+  const types = bak.charger.retype!;
+  const select = el('select', { id, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => retype(s, (e.target as HTMLSelectElement).value as BatteryType) },
+    ...types.map((t) => el('option', { value: t }, t)));
+  select.value = type;
+  return el('div', { class: `row${type !== before ? ' changed' : ''}` },
+    el('label', { for: id }, def.label),
+    el('div', { class: 'control' }, select,
+      el('p', { id: `${id}-hint`, class: 'hint' }, type === before
+        ? 'Changing it keeps your other settings and sets the cell voltages to the new type\u2019s defaults.'
+        : 'The cell voltages are now this type\u2019s defaults. Check the cell count and currents for this battery.'),
+      type !== before && el('p', { class: 'was' }, `Was ${before}. `,
+        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': 'Undo change to Battery type', onclick: () => retype(s, before as BatteryType) }, 'Undo'))));
+}
+
 function fieldRow(s: Session, def: FieldDef): HTMLElement {
+  if (def.key === 'battery_type' && !s.readOnly && !retypeProblem(s.bak, s.slot)) return typeRow(s, def);
   const { slot, bak } = s;
   const f = fieldFor(def, batteryType(bak, slot), bak.charger);
   const id = `f-${f.key}`;
   const stateKey = `${slot}:${f.key}`;
   const value = getChoice(bak, slot, f);
-  const before = getChoice(s.baseline, slot, f);
+  const opened = asOpened(s);
+  const before = getChoice(opened, slot, f);
   const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
   const rejected = s.invalid.get(stateKey);
   const otherChemistry = f.unmapped === true;
@@ -249,14 +286,16 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
       unit && el('span', { class: 'unit' }, unit));
   }
   // Compared as stored: an import can change what sits behind "Not Balance" without changing what is shown.
-  const changed = [f, merged].some((d) => !!d && getField(bak, slot, d) !== getField(s.baseline, slot, d));
+  const changed = [f, merged].some((d) => !!d && getField(bak, slot, d) !== getField(opened, slot, d));
+  // After a change of type, what the file held may be something the new type does not take.
+  const undoable = opened === s.baseline || !valueProblem(f, getField(opened, slot, f));
   return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
     el('label', { for: id }, f.label),
     el('div', { class: 'control' }, control,
       value === 0 && f.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, f.zeroMeans),
       el('p', { id: `${id}-hint`, class: problem ? 'hint bad' : 'hint' }, problem || hint),
-      changed && el('p', { class: 'was' }, `Was ${formatChoice(s.baseline, slot, f)}. `,
-        el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
+      changed && el('p', { class: 'was' }, `Was ${formatChoice(opened, slot, f)}. `,
+        undoable && el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
           s.invalid.delete(stateKey);
           restoreField();
           refreshKeepingFocus(id);
@@ -679,9 +718,11 @@ function reviewDialog(s: Session): void {
     return;
   }
   const slots = [...new Set(changes.map((c) => c.slot).filter((x): x is number => x !== null))];
+  const retyped = slots.some((x) => x < s.original.recordCount ? batteryType(s.original, x) !== batteryType(s.bak, x) : batteryType(s.baseline, x) !== batteryType(s.bak, x));
   const added = s.bak.recordCount > s.original.recordCount;
   const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
   if (changes.some((c) => c.memory === 'Charger setup' && c.slot === null)) warn.unshift('Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
+  if (retyped) warn.unshift('A file with a changed battery type has not been tried on a charger yet. After restoring, check that memory\u2019s type, cells, voltages and currents on the charger.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
   const save = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
   dialog.replaceChildren(
