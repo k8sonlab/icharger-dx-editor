@@ -41,7 +41,7 @@ export function syntheticSetupBak(): Uint8Array {
   const b = syntheticBak();
   b.fill(0, 0x200, 0x2b4);
   const u16 = (at: number, v: number) => { b[at] = v & 0xff; b[at + 1] = v >> 8; };
-  u16(0x202, 800); u16(0x204, 400); u16(0x206, 100); u16(0x20a, 2);
+  u16(0x202, 800); u16(0x204, 400); u16(0x206, 100); u16(0x20a, 2); u16(0x20c, 16); u16(0x20e, 16);
   for (let n = 0; n < 4; n++) [100, 650, 1600, 0, 145, 100, 1600, 0, 0].forEach((v, i) => u16(0x230 + n * 18 + i * 2, v));
   [1, 1, 1, 1].forEach((v, i) => u16(0x218 + i * 2, v));
   [3, 3, 5, 10].forEach((v, i) => u16(0x220 + i * 2, v));

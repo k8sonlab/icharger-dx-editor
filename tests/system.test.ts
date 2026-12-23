@@ -47,13 +47,13 @@ test('writes only the setting asked for, and lists it', () => {
 test('refuses out of range, read-only and unmapped bytes', () => {
   const bak = parseBak(syntheticSetupBak());
   assert.throws(() => setSystem(bak, 'input1_current_A', 66), /between/);
-  assert.throws(() => setSystem(bak, 'partiality', 1), /read-only/);
+  assert.throws(() => setSystem(bak, 'partiality', 3), /choices/);
   assert.throws(() => setSystem(bak, 'language', 2), /between/);
   assert.throws(() => setSystem(bak, 'usb_pd', 0.5), /choices/);
   const stray = parseBak(syntheticSetupBak());
-  stray.bytes[0x280] = 1;
-  stray.bytes[0x20c] = 1;
-  assert.deepEqual(unexpectedChanges(parseBak(syntheticSetupBak()), stray), [0x20c, 0x280]);
+  stray.bytes[0x28a] = 1;
+  stray.bytes[0x22c] = 1;
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticSetupBak()), stray), [0x22c, 0x28a]);
   assert.match(describeOffset(0x202, 3, stray.charger), /temp_shut_down_C/);
   assert.match(describeOffset(0x208, 3, parseBak(syntheticDuoBak()).charger), /UNMAPPED/);
 });
@@ -63,6 +63,10 @@ test('the switches and language sit where the single-setting backups put them', 
   setSystem(bak, 'anti_spark', 1);
   setSystem(bak, 'usb_pd', 1);
   setSystem(bak, 'language', 1);
+  setSystem(bak, 'partiality', 1);
+  setSystem(bak, 'lcd_brightness', 0);
+  setSystem(bak, 'lcd_contrast', 6);
+  assert.deepEqual([bak.bytes[0x280], bak.bytes[0x20e], bak.bytes[0x20c]], [1, 0, 6]);
   assert.deepEqual([bak.bytes[0x294], bak.bytes[0x208], bak.bytes[0x228]], [1, 1, 1]);
   assert.deepEqual(unexpectedChanges(parseBak(syntheticSetupBak()), bak), []);
 });

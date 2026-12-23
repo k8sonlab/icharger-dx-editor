@@ -76,11 +76,12 @@ Offsets from the start of the file, u16 little-endian unless noted. The table is
 
 - 0x202 shut down temperature, 0x204 fan on temperature, 0x206 power reduce temperature (stored positive: 100 = -10 C), all in 0.1 C. 0x20A fan off delay in minutes.
 - Four input sources of 18 bytes at 0x230, 0x242, 0x254, 0x266: low voltage limit (0.1 V), current limit (0.1 A), charge power (W), regenerative on/off, regen voltage (0.1 V), regen current (0.1 A), regen power (W), regen capacity (u32 mAh, 0 = Ignore).
-- 0x278/0x27A CH-1/CH-2 charge power limit, 0x27C/0x27E CH-1/CH-2 discharge power limit (W; which pair is which channel is inferred). 0x280 partiality (0 Same; read-only).
+- 0x278/0x27A CH-1/CH-2 charge power limit, 0x27C/0x27E CH-1/CH-2 discharge power limit (W; which pair is which channel is inferred). 0x280 partiality (0 Same, 1 CH-1, one backup; 2 CH-2 by the owner's decision, not yet seen in a file).
 - 0x294 anti-sparking of output port, 0x208 USB PD (on/off), 0x228 language (0 English, 1 German; Chinese 1 and 2 are presumably 2 and 3). One backup each, one setting changed.
 - 0x200 temperature unit (0 Celsius, 1 Fahrenheit; the temperatures stay in Celsius).
 - Beep tone: 0x216 done beep length (0 5 times, 1 30 s, 2 3 min, 3 always); on/off at 0x218 key, 0x21A hint, 0x21C alarm, 0x21E done; volumes at 0x220, 0x222, 0x224, 0x226 (limits assumed 1 to 10).
-- Not located: LCD screen, the selected input source.
+- LCD screen: 0x20C contrast, 0x20E brightness (0 to 32, default 16). Contrast 16 to 6 and brightness 16 to 0 were seen; brightness's top of 32 is assumed.
+- Not located: the selected input source.
 - Header: bytes 0x06-0x0F changed after a configuration was loaded on the charger (seen twice). Only 0x00-0x05 are used to recognise a DX8.
 
 ## Not known

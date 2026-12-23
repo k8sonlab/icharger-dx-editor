@@ -24,7 +24,7 @@ Online at <https://icharger-editor.k8sonlab.eu> once published (not live yet).
 
 Open a `.bak`, edit memories in forms that follow the charger's menus, drag them into another order, add new ones from
 a built-in template or an existing memory, change the DX8's charger setup (temperature, fans, output
-power, input limits, anti-spark, USB PD, language and beep tones), review every
+power, input limits, anti-spark, USB PD, language, beep tones and LCD screen), review every
 change, and download a new file. "Export JSON" saves all memories and the
 DX8 charger setup with the charger model, editor version and a format version (raw record bytes optional), and "Import JSON"
 applies your edits to the open `.bak`, with the same range checks and review. Everything runs in the browser: the file is never uploaded, and the
