@@ -535,7 +535,7 @@ async function importJson(s: Session, file: File): Promise<void> {
   }
   if (!count) { message('Nothing to import', 'The JSON holds the same values as the open file.'); return; }
   s.bak = draft;
-  s.invalid.clear();
+  s.invalid = new Map([...s.invalid].filter(([key]) => key.startsWith('setup:'))); // the import leaves the setup alone
   render();
   reviewDialog(s);
 }
