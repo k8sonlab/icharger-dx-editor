@@ -1,8 +1,9 @@
-# DX8 Memory Editor
+# iCharger DX8/12 Editor
 
 Unofficial web editor and command line tool for the battery memories in an iCharger DX8 `.bak`
 backup. Not affiliated with Junsi. The file format was reverse-engineered from one charger, so keep
-your original backups and treat this as experimental.
+your original backups and treat this as experimental. Only DX8 files can be edited for now; DX12
+support is planned and needs a DX12 backup to work from.
 
 **After restoring an edited file, check battery type, cells, voltages and currents on the charger's
 screen before connecting a battery.** Restoring a file made by this tool has not been tested yet.

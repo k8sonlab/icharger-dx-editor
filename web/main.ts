@@ -87,6 +87,7 @@ function startScreen(): HTMLElement {
   return el('section', { class: 'start' },
     el('h1', {}, 'Edit your DX8 battery memories'),
     el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
+    el('p', {}, 'Only DX8 files can be edited for now. DX12 support is planned.'),
     el('div', { class: 'drop' },
       input,
       el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
