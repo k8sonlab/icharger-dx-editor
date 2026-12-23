@@ -31,6 +31,9 @@ test('accepts the known layout and rejects others', () => {
   const marker = syntheticBak();
   marker[0x1200] = 0x77;
   assert.match(layoutProblems(parseBak(marker))[0]!, /marker/);
+  const type = syntheticBak();
+  type[recordOffset(0) + FIELD_BY_KEY.get('battery_type')!.offset] = 10; // one past the last known type
+  assert.match(layoutProblems(parseBak(type))[0]!, /unknown battery type/);
   const header = syntheticBak();
   header[0] = 1;
   assert.equal(isKnownCharger(parseBak(header)), false);
@@ -56,6 +59,18 @@ test('lists every edit in words and finds no stray bytes', () => {
   assert.deepEqual(unexpectedChanges(before, after), []);
   after.bytes[0x210] = 1; // global settings: never touched by this tool
   assert.deepEqual(unexpectedChanges(before, after), [0x210]);
+});
+
+test('after several moves the review names every memory whose position changed', () => {
+  const places = (order: number[]) => {
+    const before = parseBak(syntheticBak());
+    const after = parseBak(syntheticBak());
+    const start = [...before.order];
+    order.forEach((i, pos) => moveInOrder(after, start[i]!, pos));
+    return listChanges(before, after).map((c) => `${c.from} > ${c.to}`);
+  };
+  assert.deepEqual(places([2, 1, 0]), ['Position 02 > Position 00', 'Position 00 > Position 02']);
+  assert.deepEqual(places([1, 2, 0]), ['Position 00 > Position 02']);
 });
 
 test('unverified choices are shown but cannot be written', () => {

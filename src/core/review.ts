@@ -5,7 +5,7 @@ import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
   diffBytes, getDisplayName, getField, type Bak,
 } from './bak.ts';
-import { BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, formatValue } from './fields.ts';
+import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, formatValue } from './fields.ts';
 
 // First 16 header bytes, identical in every backup seen so far (one DX8). It is not known which
 // of them identify the model and which the firmware, so a mismatch means "do not edit".
@@ -21,7 +21,7 @@ export function layoutProblems(bak: Bak): string[] {
     const o = RECORDS_OFFSET + s * RECORD_SIZE;
     const marker = bak.bytes[o]! | (bak.bytes[o + 1]! << 8);
     if (marker !== 0 && marker !== USER_MARKER) { out.push(`Memory ${s} does not start with a known marker.`); break; }
-    if (bak.bytes[o + BATTERY_TYPE_OFFSET]! > 0x0f) { out.push(`Memory ${s} has an unknown battery type.`); break; }
+    if (bak.bytes[o + BATTERY_TYPE_OFFSET]! >= BATTERY_TYPES.length) { out.push(`Memory ${s} has an unknown battery type.`); break; }
   }
   return out;
 }
@@ -64,7 +64,10 @@ export function listChanges(before: Bak, after: Bak): ReviewChange[] {
     }
   }
   const pos = (i: number) => `Position ${String(i).padStart(2, '0')}`;
-  for (const slot of movedSlots(before.order, after.order)) {
+  // One move is one line. After several, name every memory whose position changed, so none is left out.
+  const moved = movedSlots(before.order, after.order);
+  const shown = moved.length > 1 ? after.order.filter((s, i) => before.order[i] !== s) : moved;
+  for (const slot of shown) {
     out.push({
       slot: null, memory: getDisplayName(after, slot).name, label: 'Place in list',
       from: pos(before.order.indexOf(slot)), to: pos(after.order.indexOf(slot)),

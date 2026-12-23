@@ -76,7 +76,12 @@ function closeFile(): void {
   render();
 }
 
-const hasUnsaved = () => session !== null && (session.invalid.size > 0 || !sameBytes(session.bak.bytes, session.saved));
+/** Text typed into the focused field that has not been stored yet; that happens when the field loses focus. */
+const hasDraft = () => {
+  const a = document.activeElement;
+  return a instanceof HTMLInputElement && a.dataset.shown !== undefined && a.value !== a.dataset.shown;
+};
+const hasUnsaved = () => session !== null && (hasDraft() || session.invalid.size > 0 || !sameBytes(session.bak.bytes, session.saved));
 
 // ---------- start screen ----------
 function startScreen(): HTMLElement {
@@ -191,7 +196,7 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
     control = el('span', { class: 'number' },
       el('input', {
         id, type: 'text', inputmode: 'decimal', autocomplete: 'off', disabled: locked,
-        value: rejected ?? displayNumber(f, value), 'aria-describedby': `${id}-hint`, 'aria-invalid': rejected !== undefined ? 'true' : undefined,
+        value: rejected ?? displayNumber(f, value), 'data-shown': rejected ?? displayNumber(f, value), 'aria-describedby': `${id}-hint`, 'aria-invalid': rejected !== undefined ? 'true' : undefined,
         onchange: (e: Event) => {
           const text = (e.target as HTMLInputElement).value.trim();
           const n = f.zeroMeans && text.toLowerCase() === f.zeroMeans.toLowerCase() ? 0 : text === '' ? NaN : Number(text.replace(',', '.'));
@@ -232,7 +237,7 @@ function nameRow(s: Session): HTMLElement {
     el('label', { for: id }, 'Name'),
     el('div', { class: 'control' },
       el('input', {
-        id, type: 'text', maxlength: NAME_MAX, spellcheck: 'false', autocomplete: 'off', disabled: s.readOnly || builtIn, value: rejected ?? name,
+        id, type: 'text', maxlength: NAME_MAX, spellcheck: 'false', autocomplete: 'off', disabled: s.readOnly || builtIn, value: rejected ?? name, 'data-shown': rejected ?? name,
         class: 'wide', 'aria-describedby': `${id}-hint`, 'aria-invalid': rejected !== undefined ? 'true' : undefined,
         onchange: (e: Event) => {
           const text = (e.target as HTMLInputElement).value;
@@ -330,17 +335,30 @@ function download(s: Session): boolean {
 }
 
 // ---------- render ----------
-/** Re-render after an edit. Waits a tick so that Tab or a click can move the focus first, then puts it back. */
+// Leaving a field stores its value while the mouse button is still down on the next control. Re-rendering
+// then would remove that control before the click or drag reaches it, so the refresh waits for the release.
+let pointerDown = false;
+let refresh: (() => void) | null = null;
+const runRefresh = () => setTimeout(() => { if (!pointerDown) refresh?.(); }, 0);
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+document.addEventListener('pointerup', () => { pointerDown = false; runRefresh(); }, true);
+document.addEventListener('pointercancel', () => { if (dragged === null) { pointerDown = false; runRefresh(); } }, true);
+document.addEventListener('dragend', () => { pointerDown = false; runRefresh(); }, true);
+document.addEventListener('drop', () => { pointerDown = false; runRefresh(); }, true);
+
+/** Re-render after an edit, once Tab or a click has moved the focus, then put the focus back. */
 function refreshKeepingFocus(fallbackId: string): void {
-  setTimeout(() => {
+  refresh = () => {
     const active = document.activeElement as HTMLElement | null;
     const id = active && active !== document.body ? active.id : fallbackId;
     render();
     if (id) document.getElementById(id)?.focus();
-  }, 0);
+  };
+  runRefresh();
 }
 
 function render(): void {
+  refresh = null; // this render covers it
   const s = session;
   const app = byId('app');
   const scroll = document.querySelector('.memories')?.scrollTop ?? 0;
@@ -353,9 +371,13 @@ function render(): void {
   const tabs = document.querySelector<HTMLElement>('.tabs')!;
   const tab = byId(`tab-${s.tab}`);
   tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; // keep it visible on phones
+  updateReviewButton(s);
+}
+
+function updateReviewButton(s: Session): void {
   const n = listChanges(s.original, s.bak).length;
   const button = byId('review') as HTMLButtonElement;
-  button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0);
+  button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0 && !hasDraft());
   button.textContent = n ? `Review and save (${n})` : 'Review and save';
 }
 
@@ -364,7 +386,13 @@ document.addEventListener('click', (e) => { if (!convertMenu.contains(e.target a
 convertMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { convertMenu.open = false; convertMenu.querySelector('summary')!.focus(); } });
 
 byId('close').addEventListener('click', closeFile);
-byId('review').addEventListener('click', () => { if (session) reviewDialog(session); });
+byId('review').addEventListener('click', () => {
+  if (!session) return;
+  if (session.invalid.size || listChanges(session.original, session.bak).length) reviewDialog(session);
+  else render(); // the typed text turned out to be the value already there
+});
+// Typing makes the button clickable at once; the click itself stores the value first.
+byId('app').addEventListener('input', () => { if (session) updateReviewButton(session); });
 byId('version').textContent = `Version ${__APP_VERSION__}`;
 document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('dropping'); } });
 document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
