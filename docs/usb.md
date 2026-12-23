@@ -28,13 +28,23 @@ Live values, by register offset: 4 current (10 mA, signed), 5 input and 6 output
 0x8000 means "no value". Read on a DX8 without a battery only; the scale of the current is not confirmed yet.
 
 ## Safety
-- The only register written is 0x8001, the memory selection. It is put back afterwards. There is no general write
-  function on purpose.
+- Reading writes only 0x8001, the memory selection. It is put back afterwards.
+- `mayWrite()` lists every register and value that can be written: the memory selection, the 96 registers of the
+  selected memory, the order lock, and order 5. Starting a channel, the charger setup and the order table are not in it.
+- Writing needs a model and firmware listed in `WRITABLE`.
 - A pull is refused unless both channels are ready and without current.
 - After a missing answer the connection is dropped, so that a late reply is never taken for another one.
 - The serial number is not kept and not saved.
 - A new model is added to `MODELS` only after reading a real one.
 
+## Writing a memory
+Order of work in `writeMemory()`: both channels ready; select the memory; read it and stop unless it is what was pulled;
+write 0x8C00 in blocks of at most 28 registers; 0x55AA to 0x8003 (unlock); order 5 to 0x8004 (save); 0 to 0x8003 (lock);
+visit another memory, select this one again, read it and compare all 192 bytes; put the selection back.
+
+The sequence comes from Junsi's document. Until it has been tried on a real DX8, treat it as unproven.
+
 ## To check
+- Writing one memory on a real DX8, and the value on its screen afterwards.
 - Selected input source: register 0x8417 (23) should match 0x22E in a `.bak`. Change it once to confirm.
 - DX12: its device ID and block sizes.

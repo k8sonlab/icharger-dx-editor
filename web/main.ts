@@ -14,7 +14,7 @@ import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
-import { UsbCharger, exportSnapshot, firmwareText, importSnapshot, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
+import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -30,13 +30,19 @@ interface Session {
   setup?: boolean; // the charger setup is shown instead of the selected memory
   usb?: UsbSnapshot; // read from a charger or a USB backup, so there is no .bak to save
   live?: boolean; // the live values are shown
+  backupOffered?: boolean; // a USB backup is offered once per connection, before the first write
+  lastWrite?: MemoryWrite[]; // what "Undo last write" puts back
   source?: number; // the input source shown in the charger setup, 1 to 4
   fromDefaults?: boolean; // started from the bundled defaults, not from the person's own backup
   invalid: Map<string, string>; // "slot:key" or "setup:key" -> rejected text, kept so the person can correct it
   saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
 }
 
+/** One memory on the charger, before and after a write. */
+interface MemoryWrite { slot: number; before: Uint8Array; after: Uint8Array }
+
 let session: Session | null = null;
+let writing = false; // a memory is being written: no live values, and no leaving the page unasked
 
 interface Connection { usb: UsbCharger; close(): Promise<void> }
 let connection: Connection | null = null; // the charger on the USB cable, while its session is open
@@ -114,10 +120,17 @@ function disconnect(): void {
   void old?.close().catch(() => {}); // it may be unplugged already
 }
 
-function showSnapshot(usb: UsbSnapshot, fileName: string, text: string): void {
+/** The connection is gone, so nothing can be written any more. Edits stay visible. */
+function lostCharger(s: Session): void {
+  s.live = false;
+  s.readOnly = true;
+  s.lastWrite = undefined;
+}
+
+function showSnapshot(usb: UsbSnapshot, fileName: string, text: string, readOnly = true): void {
   const bak = snapshotToBak(usb);
   session = {
-    fileName, usb, original: bak, bak, baseline: bak, readOnly: true,
+    fileName, usb, original: snapshotToBak(usb), bak, baseline: snapshotToBak(usb), readOnly,
     slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bak.bytes),
   };
   notice(text);
@@ -133,8 +146,9 @@ async function connectUsb(): Promise<void> {
     const link = await openCharger(() => {
       if (!mine || connection !== mine) return;
       connection = null;
-      if (session) session.live = false;
-      notice('The charger was disconnected. What was read from it is still shown.');
+      const edited = session !== null && hasUnsaved();
+      if (session) lostCharger(session);
+      notice(`The charger was disconnected. What was read from it is still shown${edited ? ', but your unwritten changes can no longer be written' : ''}.`);
       render();
     });
     if (!link) return; // nothing was picked
@@ -144,7 +158,10 @@ async function connectUsb(): Promise<void> {
     connection = mine;
     const snapshot = await usb.pull((done, total) => { status.textContent = `Reading memory ${done} of ${total}\u2026`; });
     if (connection !== mine) return;
-    showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, 'View only: read from the charger over USB. Changes cannot be written back yet.');
+    const editable = canWrite(snapshot);
+    showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, editable
+      ? 'Connected over USB. You can edit your own memories and write them to the charger. Built-in memories, the list and the charger setup are view only for now.'
+      : 'View only: writing over USB has not been tried with this firmware.', !editable);
     void pollLive(mine);
   } catch (e) {
     if (mine && connection === mine) disconnect();
@@ -171,14 +188,14 @@ const isJson = (f: File) => /\.json$/i.test(f.name);
 /** Refreshes the live values about once a second, for as long as this connection is open. */
 async function pollLive(mine: Connection): Promise<void> {
   while (connection === mine) {
-    if (session?.live && !document.hidden) {
+    if (session?.live && !document.hidden && !writing) {
       try {
         const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
         if (connection === mine) document.getElementById('live')?.replaceChildren(...liveChannels(channels));
       } catch (e) {
         if (connection !== mine) return;
         disconnect();
-        if (session) session.live = false;
+        if (session) lostCharger(session);
         notice(`Live values stopped. ${(e as Error).message}.`);
         render();
         return;
@@ -269,7 +286,7 @@ function startScreen(): HTMLElement {
         button.disabled = true;
         void connectUsb().finally(() => { button.disabled = false; });
       } }, 'Connect a DX8 over USB'),
-      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values. View only for now.' : 'Needs Chrome or Edge on a computer.')),
+      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values. Edit your own memories and write them back.' : 'Needs Chrome or Edge on a computer.')),
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
@@ -293,19 +310,19 @@ function memoryList(s: Session): HTMLElement {
     const flag = slotInvalid(s, slot) ? 'needs fixing' : slot >= s.original.recordCount ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
     list.append(el('li', {
       'data-slot': slot, class: slot === s.slot && !s.setup ? 'selected' : undefined,
-      onpointerdown: s.readOnly ? undefined : (e: PointerEvent) => startReorder(e, e.currentTarget as HTMLElement, (to) => { moveInOrder(s.bak, slot, to); render(); }),
+      onpointerdown: s.readOnly || s.usb ? undefined : (e: PointerEvent) => startReorder(e, e.currentTarget as HTMLElement, (to) => { moveInOrder(s.bak, slot, to); render(); }),
     },
-      !s.readOnly && el('span', { class: 'grip', title: 'Drag to move', 'aria-hidden': 'true' }, '\u283F'),
+      !s.readOnly && !s.usb && el('span', { class: 'grip', title: 'Drag to move', 'aria-hidden': 'true' }, '\u283F'),
       el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot && !s.setup ? 'true' : undefined, onclick: () => { s.slot = slot; s.setup = false; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
         el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
         el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
           el('span', { class: 'meta' }, batteryType(s.bak, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
       // Next to the selected row, so that it is one Tab away from it.
-      !s.readOnly && !s.setup && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
+      !s.readOnly && !s.usb && !s.setup && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
-      !s.readOnly && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
+      !s.readOnly && !s.usb && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
     list);
 }
 
@@ -366,7 +383,8 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const inactive = !!parent && !isActive(f, getChoice(bak, slot, parent));
   if (otherChemistry) s.invalid.delete(stateKey); // the field cannot be edited, so nothing can be pending in it
   // A rejected entry stays editable, even if another setting has made the field unused since.
-  const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
+  const builtInOverUsb = !!s.usb && listRecords(bak)[slot]!.builtIn;
+  const locked = s.readOnly || builtInOverUsb || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
 
   let hint = f.options ? '' : rangeText(f);
   if (otherChemistry) {
@@ -502,7 +520,7 @@ function setupRow(s: Session, d: SystemField, unused = false, label: Child | Chi
   const before = getSystem(s.baseline.bytes, d);
   const rejected = s.invalid.get(stateKey);
   // A rejected entry stays editable, so that it can be corrected.
-  const locked = s.readOnly || !d.writable || (unused && rejected === undefined);
+  const locked = s.readOnly || !!s.usb || !d.writable || (unused && rejected === undefined);
   const range = `${d.min} to ${d.max}${d.unit ? ` ${d.unit}` : ''}${d.zeroMeans ? `, or 0 for ${d.zeroMeans}` : ''}`;
   const restore = () => restoreBytes(s, d.offset, systemSize(d));
   const store = (v: number, text: string) => {
@@ -623,7 +641,7 @@ function editor(s: Session): HTMLElement {
     el('div', { class: 'title' },
       el('h1', {}, getDisplayName(s.bak, slot).name || '(no name)'),
       el('div', { class: 'title-actions' },
-      !s.readOnly && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
+      !s.readOnly && !s.usb && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
       !s.readOnly && slot >= s.original.recordCount && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
       dirty && !s.readOnly && el('button', { type: 'button', id: 'undo-memory', onclick: () => {
         restoreBytes(s, recordOffset(slot), RECORD_SIZE);
@@ -866,9 +884,16 @@ function reviewDialog(s: Session): void {
   const added = s.bak.recordCount > s.original.recordCount;
   const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
   if (changes.some((c) => c.memory === 'Charger setup' && c.slot === null)) warn.unshift('Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
-  if (retyped) warn.unshift('A file with a changed battery type has not been tried on a charger yet. After restoring, check that memory\u2019s type, cells, voltages and currents on the charger.');
+  if (retyped) warn.unshift('A changed battery type has not been tried on a charger yet. Afterwards, check that memory\u2019s type, cells, voltages and currents on the charger.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
-  const save = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
+  const backup = s.usb && !s.backupOffered ? el('input', { type: 'checkbox', id: 'backup-first', checked: true }) : null;
+  const save = s.usb
+    ? el('button', { type: 'button', class: 'primary', id: 'write', disabled: true, onclick: () => {
+      s.backupOffered = true;
+      if (backup?.checked) saveUsbBackup(s);
+      void writeMemories(s, slots.map((slot) => ({ slot, before: memoryBytes(s.original, slot), after: memoryBytes(s.bak, slot) })));
+    } }, 'Write to charger')
+    : el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
   dialog.replaceChildren(
     el('h2', { id: 'dialog-title' }, changes.length === 1 ? '1 change' : `${changes.length} changes`),
     el('div', { class: 'scroll' }, el('table', {},
@@ -878,8 +903,103 @@ function reviewDialog(s: Session): void {
       s.bak.charger.untried && el('li', {}, `No edited ${s.bak.charger.name} file has been restored on a charger yet.`),
       added && el('li', {}, `${s.bak.charger.untried ? 'Adding memories has not been tested on this charger yet. ' : ''}After restoring, check the whole memory list.`),
       ...warn.map((w) => el('li', {}, w)))] : []),
-    el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
+    ...(backup ? [el('label', { class: 'ack', for: 'backup-first' }, backup, el('span', {}, 'Save a USB backup first. Without one, the old version is lost when this page closes.'))] : []),
+    el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, s.usb
+      ? 'No battery is connected, and I will check these values on the charger before I connect one.'
+      : 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: close }, 'Keep editing'), save));
+  dialog.showModal();
+}
+
+// ---------- writing to the charger ----------
+const memoryBytes = (bak: Bak, slot: number) => bak.bytes.slice(recordOffset(slot), recordOffset(slot) + MEMORY_BYTES);
+
+function saveUsbBackup(s: Session): void {
+  const now = new Date().toISOString();
+  saveFile(exportSnapshot(s.usb!, __APP_VERSION__, now), 'application/json', `${modelOf(s.usb!)}-usb-backup-${now.slice(0, 19).replace(/:/g, '-')}.json`);
+}
+
+/** Records what the charger holds now, so that it is no longer listed as a change. */
+function nowStored(s: Session, slot: number, bytes: Uint8Array): void {
+  s.usb!.memories[slot] = Uint8Array.from(bytes);
+  for (const b of [s.original.bytes, s.baseline.bytes, s.saved]) b.set(bytes, recordOffset(slot));
+}
+
+/** Writes the memories one by one, in the open dialog. Stops at the first that does not end well. */
+async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false): Promise<void> {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const name = (w: MemoryWrite) => getDisplayName(s.original, w.slot).name || '(no name)';
+  const status = el('p', { role: 'status' }, 'Starting\u2026');
+  const show = (title: string, body: Child[], ...buttons: Child[]) => {
+    dialog.replaceChildren(el('h2', { id: 'dialog-title' }, title), ...body.filter((c): c is Node | string => !!c),
+      ...(buttons.length ? [el('div', { class: 'buttons' }, ...buttons)] : []));
+    dialog.querySelector<HTMLElement>('.buttons button:last-child')?.focus();
+  };
+  const closeButton = (label: string) => el('button', { type: 'button', class: 'primary', onclick: () => dialog.close() }, label);
+  const mine = connection;
+  // The last look before anything is sent: only known settings of user memories that were already there.
+  const problem = !mine ? 'The charger is not connected.'
+    : !undoing && (unexpectedChanges(s.original, s.bak).length || layoutProblems(parseBak(s.bak.bytes)).length || s.bak.recordCount !== s.original.recordCount)
+      ? 'A safety check found a change outside the known settings. Please report this problem.' : null;
+  if (!mine || problem) { show('Nothing was written', [el('p', {}, problem)], closeButton('Close')); return; }
+
+  const stay = (e: Event) => e.preventDefault(); // Escape must not hide a write that is going on
+  dialog.addEventListener('cancel', stay);
+  writing = true;
+  show(undoing ? 'Putting back the old version' : 'Writing to the charger', [status, el('p', { class: 'hint' }, 'Do not unplug the cable or use the charger.')]);
+  const done: MemoryWrite[] = [];
+  let failure: { at: MemoryWrite; error: Error } | null = null;
+  for (const w of writes) {
+    status.textContent = `${name(w)} (${done.length + 1} of ${writes.length})`;
+    try {
+      await mine.usb.writeMemory(w.slot, w.before, w.after);
+      nowStored(s, w.slot, w.after);
+      done.push(w);
+    } catch (error) { failure = { at: w, error: error as Error }; break; }
+  }
+  writing = false;
+  dialog.removeEventListener('cancel', stay);
+  if (undoing) {
+    for (const w of done) s.bak.bytes.set(w.after, recordOffset(w.slot));
+    s.lastWrite = s.lastWrite?.filter((w) => !done.some((d) => d.slot === w.slot));
+  } else if (done.length) s.lastWrite = done;
+  if (connection === mine && !mine.usb.usable) disconnect();
+  if (connection !== mine) lostCharger(s);
+  render();
+
+  const names = done.map(name).join(', ');
+  const verified = done.length > 0 && el('p', {}, `${undoing ? 'Put back' : 'Written'} and read back without a difference: ${names}.`);
+  if (!failure) {
+    show(undoing ? 'The old version is back' : 'Written to the charger', [verified, el('p', {}, 'Check the values on the charger before you connect a battery.')], closeButton('Done'));
+    return;
+  }
+  const { at, error } = failure;
+  const found = error instanceof WriteError ? error.found : null;
+  const outcome = !(error instanceof WriteError) ? `${name(at)} was not written.`
+    : !error.maybeChanged ? `${name(at)} still has its old version on the charger.`
+      : `${name(at)} may be damaged on the charger. Do not use it until you have checked it there.`;
+  const old = undoing ? at.after : at.before;
+  show('The write was stopped', [verified, el('p', { class: 'hint bad', role: 'alert' }, `${error.message}. ${outcome}`)],
+    closeButton('Close'),
+    found && connection === mine && el('button', { type: 'button', class: 'primary', onclick: () => {
+      void writeMemories(s, [{ slot: at.slot, before: found, after: old }], true);
+    } }, 'Put the old version back'));
+}
+
+function undoWriteDialog(s: Session): void {
+  const writes = s.lastWrite;
+  if (!writes?.length) return;
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const names = writes.map((w) => getDisplayName(s.original, w.slot).name).join(', ');
+  const edited = writes.some((w) => RECORD_CHANGED(s, w.slot) || slotInvalid(s, w.slot));
+  dialog.replaceChildren(el('h2', { id: 'dialog-title' }, 'Undo last write'),
+    el('p', {}, `This writes the previous version back to the charger: ${names}.`),
+    ...(edited ? [el('p', { class: 'hint bad' }, 'You have changed this again since. Those unwritten changes will be lost.')] : []),
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      el('button', { type: 'button', class: 'primary', id: 'undo-now', onclick: () => {
+        for (const w of writes) for (const k of [...s.invalid.keys()]) if (k.startsWith(`${w.slot}:`)) s.invalid.delete(k);
+        void writeMemories(s, writes.map((w) => ({ slot: w.slot, before: w.after, after: w.before })), true);
+      } }, 'Put back')));
   dialog.showModal();
 }
 
@@ -895,7 +1015,7 @@ function saveFile(data: BlobPart, type: string, name: string): void {
 }
 
 function download(s: Session): boolean {
-  if (s.fromDefaults) return false;
+  if (s.fromDefaults || s.usb) return false;
   const stray = unexpectedChanges(s.original, s.bak);
   if (stray.length || layoutProblems(parseBak(s.bak.bytes)).length) {
     byId('dialog').append(el('p', { class: 'hint bad', role: 'alert' }, 'The file was not saved: a safety check found a change outside the known settings. Please report this problem.'));
@@ -967,15 +1087,17 @@ function render(): void {
 }
 
 function updateReviewButton(s: Session): void {
-  (byId('import-json') as HTMLButtonElement).disabled = s.readOnly;
+  (byId('import-json') as HTMLButtonElement).disabled = s.readOnly || !!s.usb;
   const n = listChanges(s.original, s.bak, s.baseline).length;
   const button = byId('review') as HTMLButtonElement;
-  // A USB snapshot is not a .bak, so it is saved in its own format.
-  button.hidden = !!s.usb;
+  // A USB snapshot is not a .bak: it is written to the charger, or saved in its own format.
+  button.hidden = !!s.usb && s.readOnly;
+  byId('undo-write').hidden = !s.lastWrite?.length || !connection;
   byId('convert').hidden = !!s.usb;
   byId('save-usb').hidden = !s.usb;
   button.disabled = s.readOnly || s.fromDefaults === true || (n === 0 && s.invalid.size === 0 && !hasDraft());
-  button.textContent = n ? `Review and save (${n})` : 'Review and save';
+  const action = s.usb ? 'Review and write' : 'Review and save';
+  button.textContent = n ? `${action} (${n})` : action;
 }
 
 
@@ -995,10 +1117,9 @@ jsonInput.addEventListener('change', () => {
   if (f && session) void importJson(session, f);
 });
 byId('save-usb').addEventListener('click', () => {
-  if (!session?.usb) return;
-  const now = new Date().toISOString();
-  saveFile(exportSnapshot(session.usb, __APP_VERSION__, now), 'application/json', `${modelOf(session.usb)}-usb-backup-${now.slice(0, 10)}.json`);
+  if (session?.usb) saveUsbBackup(session);
 });
+byId('undo-write').addEventListener('click', () => { if (session) undoWriteDialog(session); });
 byId('export-json').addEventListener('click', () => { if (session) exportDialog(session); });
 byId('review').addEventListener('click', () => {
   if (!session) return;
@@ -1016,9 +1137,10 @@ document.addEventListener('drop', (e) => {
   if (!f) return;
   e.preventDefault();
   if (!isJson(f)) void openFile(f);
+  else if (session?.usb) notice('JSON files cannot be imported while a charger is connected yet.');
   else if (session && !session.readOnly) void importJson(session, f);
   else if (!session) void openUsbBackup(f);
   else notice('Open a .bak file first, then import the JSON into it.');
 });
-window.addEventListener('beforeunload', (e) => { if (hasUnsaved()) e.preventDefault(); });
+window.addEventListener('beforeunload', (e) => { if (writing || hasUnsaved()) e.preventDefault(); });
 render();

@@ -1,10 +1,10 @@
-// Reading a charger over USB (Modbus inside 64-byte HID reports). Browser-safe, no Node-only APIs.
+// Reading and writing a charger over USB (Modbus inside 64-byte HID reports). Browser-safe, no Node-only APIs.
 // Frame layout and addresses come from Junsi's "iCharger MODBUS Protocol (V2.1)"; see docs/usb.md.
 //
-// Nothing here can change a setting: the only write is "Select MEMORY", which picks the memory that the
-// next read returns. There is deliberately no general write function.
+// Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory() is the
+// one function that changes a setting. Every write goes through mayWrite(), which knows no other addresses.
 
-import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, parseBak, type Bak } from './bak.ts';
+import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, type Bak } from './bak.ts';
 import { layoutProblems } from './review.ts';
 
 export const USB_VENDOR = 0x0483;
@@ -16,11 +16,17 @@ const READ_HOLDING = 3;
 const READ_INPUT = 4;
 const WRITE = 0x10;
 const MAX_READ = 30; // registers in one report
+const MAX_WRITE = 28;
 
 const SYSTEM = 0x8400;
 const ORDER = 0x8800;
 const MEMORY = 0x8c00;
 const SELECT_MEMORY = 0x8001;
+const ORDER_LOCK = 0x8003;
+const GIVE_ORDER = 0x8004;
+const UNLOCK = 0x55aa;
+const LOCK = 0;
+const SAVE_MEMORY = 5; // stores the memory at 0x8C00 for good. 1 (run) and the others are not used.
 
 const SYSTEM_BYTES = 0xb4; // the block at 0x0200 of a .bak
 const ORDER_BYTES = 2 + MAX_MEMORIES; // the table at 0x0A00
@@ -67,11 +73,39 @@ const MODELS: ReadonlyMap<number, string> = new Map([[0xa6, 'DX8']]);
 /** 1109 is shown as 1.19 on the charger. */
 export const firmwareText = (v: number) => `${Math.floor(v / 1000)}.${Math.floor((v % 1000) / 100)}${v % 100}`;
 
+/** Firmware that writing was made for. Any other can be read only. */
+const WRITABLE: ReadonlyMap<number, readonly number[]> = new Map([[0xa6, [1109]]]);
+export const canWrite = (c: { deviceId: number; firmware: number }) => WRITABLE.get(c.deviceId)?.includes(c.firmware) ?? false;
+
+/** The only registers this program may ever write. */
+function mayWrite(address: number, values: readonly number[]): boolean {
+  if (address === SELECT_MEMORY) return values.length === 1 && values[0]! < MAX_MEMORIES;
+  if (address === ORDER_LOCK) return values.length === 1 && (values[0] === UNLOCK || values[0] === LOCK);
+  if (address === GIVE_ORDER) return values.length === 1 && values[0] === SAVE_MEMORY;
+  return address >= MEMORY && values.length > 0 && address + values.length <= MEMORY + MEMORY_BYTES / 2;
+}
+
+/** A write that did not end as it should. */
+export class WriteError extends Error {
+  /** What the charger holds now, when that is neither the old nor the new version. */
+  readonly found: Uint8Array | null;
+  /** False when the charger surely still holds the old version. */
+  readonly maybeChanged: boolean;
+  constructor(message: string, maybeChanged: boolean, found: Uint8Array | null = null) {
+    super(message);
+    this.maybeChanged = maybeChanged;
+    this.found = found;
+  }
+}
+
+const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+
 const s16 = (v: number) => (v >= 0x8000 ? v - 0x10000 : v);
 
 export class UsbCharger {
   private queue: Promise<unknown> = Promise.resolve();
   private failed: Error | null = null;
+  private busy = false;
   private readonly link: HidLink;
   private readonly timeoutMs: number;
 
@@ -79,6 +113,9 @@ export class UsbCharger {
     this.link = link;
     this.timeoutMs = timeoutMs;
   }
+
+  /** False once an answer was missed: connect again. */
+  get usable(): boolean { return this.failed === null; }
 
   /** One request at a time: replies carry no number that says which request they belong to. */
   private exchange(pdu: number[], isReply: (r: Uint8Array) => boolean): Promise<Uint8Array> {
@@ -122,9 +159,14 @@ export class UsbCharger {
     return Uint8Array.from(regs.flatMap((v) => [v & 0xff, v >> 8]));
   }
 
+  private async write(address: number, values: readonly number[]): Promise<void> {
+    if (values.length > MAX_WRITE || !mayWrite(address, values)) throw new Error(`Refused to write to 0x${address.toString(16)}`);
+    await this.exchange([WRITE, address >> 8, address & 0xff, 0, values.length, values.length * 2, ...values.flatMap((v) => [v >> 8, v & 0xff])],
+      (r) => r[3] === address >> 8 && r[4] === (address & 0xff) && r[6] === values.length);
+  }
+
   private async selectMemory(slot: number): Promise<void> {
-    await this.exchange([WRITE, SELECT_MEMORY >> 8, SELECT_MEMORY & 0xff, 0, 1, 2, slot >> 8, slot & 0xff],
-      (r) => r[3] === SELECT_MEMORY >> 8 && r[4] === (SELECT_MEMORY & 0xff));
+    await this.write(SELECT_MEMORY, [slot]);
     const [now] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
     if (now !== slot) throw new Error(`The charger did not select memory ${slot}`);
   }
@@ -147,17 +189,32 @@ export class UsbCharger {
     };
   }
 
+  private async assertIdle(): Promise<void> {
+    for (const n of [1, 2]) {
+      const c = await this.channel(n);
+      if (c.run !== 0 || c.currentA !== 0) throw new Error(`Channel ${n} is in use. Stop it and go back to the main screen of the charger first`);
+    }
+  }
+
+  /** Pull and write each select memories, so they never run at the same time. */
+  private async alone<T>(work: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new Error('The charger is still being read or written');
+    this.busy = true;
+    try { return await work(); } finally { this.busy = false; }
+  }
+
   /** Reads all settings and memories. Refused unless both channels are ready, because it selects each memory in turn. */
-  async pull(progress: (done: number, total: number) => void = () => {}): Promise<UsbSnapshot> {
+  pull(progress: (done: number, total: number) => void = () => {}): Promise<UsbSnapshot> {
+    return this.alone(() => this.pullAll(progress));
+  }
+
+  private async pullAll(progress: (done: number, total: number) => void): Promise<UsbSnapshot> {
     const info = await this.info();
     if (!info.model) throw new Error(`This model (ID ${info.deviceId}) is not known yet, so only its ID was read`);
     if (info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
       throw new Error(`This ${info.model} (firmware ${firmwareText(info.firmware)}) stores its memories in another layout`);
     }
-    for (const n of [1, 2]) {
-      const c = await this.channel(n);
-      if (c.run !== 0 || c.currentA !== 0) throw new Error(`Channel ${n} is in use. Stop it and go back to the main screen of the charger first`);
-    }
+    await this.assertIdle();
     const system = await this.readBytes(SYSTEM, SYSTEM_BYTES);
     const order = await this.readBytes(ORDER, ORDER_BYTES);
     const count = order[0]!;
@@ -178,6 +235,67 @@ export class UsbCharger {
     const snapshot = { deviceId: info.deviceId, firmware: info.firmware, hardware: info.hardware, system, order, memories };
     snapshotToBak(snapshot); // throws when the parts do not fit together
     return snapshot;
+  }
+
+  /**
+   * Replaces one user memory for good and checks the result. `expected` is what the charger should hold now; when it
+   * holds something else, nothing is written. A plain Error means that nothing was written, a WriteError says more.
+   */
+  writeMemory(slot: number, expected: Uint8Array, next: Uint8Array): Promise<void> {
+    return this.alone(() => this.replaceMemory(slot, expected, next));
+  }
+
+  private async replaceMemory(slot: number, expected: Uint8Array, next: Uint8Array): Promise<void> {
+    if (expected.length !== MEMORY_BYTES || next.length !== MEMORY_BYTES) throw new Error('A memory has another size than expected');
+    for (const m of [expected, next]) if ((m[0]! | (m[1]! << 8)) !== USER_MARKER) throw new Error('Built-in memories are not written');
+    const info = await this.info();
+    if (!canWrite(info) || info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
+      throw new Error('Writing is not supported for this charger or its firmware yet');
+    }
+    await this.assertIdle();
+    const count = (await this.readBytes(ORDER, 2))[0]!;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= count || count > MAX_MEMORIES) throw new Error(`The charger has no memory ${slot}`);
+    const [selected] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
+    let started = false; // from the first byte sent on, a failure is a WriteError
+    let ordered = false; // from here on the stored memory may have changed
+    try {
+      await this.selectMemory(slot);
+      if (!same(await this.readBytes(MEMORY, MEMORY_BYTES), expected)) {
+        throw new Error('This memory was changed on the charger since it was read. Connect again to get the current version');
+      }
+      started = true;
+      // Nothing is read between here and the order: a read could load the stored memory over the new bytes.
+      for (let at = 0; at < MEMORY_BYTES / 2; at += MAX_WRITE) {
+        const n = Math.min(MAX_WRITE, MEMORY_BYTES / 2 - at);
+        await this.write(MEMORY + at, Array.from({ length: n }, (_, i) => next[2 * (at + i)]! | (next[2 * (at + i) + 1]! << 8)));
+      }
+      await this.write(ORDER_LOCK, [UNLOCK]);
+      ordered = true;
+      try { await this.write(GIVE_ORDER, [SAVE_MEMORY]); } finally { if (!this.failed) await this.write(ORDER_LOCK, [LOCK]); }
+      const found = await this.stored(slot, count);
+      if (!same(found, next)) {
+        throw same(found, expected)
+          ? new WriteError('The charger did not store the change. It still holds the old version', false)
+          : new WriteError('The charger stored something else than was sent', true, found);
+      }
+    } catch (e) {
+      if (!started || e instanceof WriteError) throw e;
+      const found = this.failed ? null : await this.stored(slot, count).catch(() => null);
+      const old = found ? same(found, expected) : !ordered;
+      throw new WriteError((e as Error).message, !old, old ? null : found);
+    } finally {
+      if (!this.failed) await this.selectMemory(selected!).catch(() => {}); // the outcome above matters more
+    }
+  }
+
+  /** The memory as stored. Visiting another memory first makes sure that it is not just the copy that was written. */
+  private async stored(slot: number, count: number): Promise<Uint8Array> {
+    if (count > 1) {
+      await this.selectMemory(slot === 0 ? 1 : 0);
+      await this.readBytes(MEMORY, MEMORY_BYTES);
+    }
+    await this.selectMemory(slot);
+    return this.readBytes(MEMORY, MEMORY_BYTES);
   }
 }
 

@@ -4,10 +4,13 @@ import { ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, getField, listRecords } from
 import { FIELD_BY_KEY } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
-import { MEMORY_BYTES, UsbCharger, exportSnapshot, firmwareText, importSnapshot, snapshotToBak, type HidLink } from '../src/core/usb.ts';
+import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, snapshotToBak, type HidLink } from '../src/core/usb.ts';
 import { syntheticSetupBak } from './helpers.ts';
 
-/** A DX8 as far as reading goes, holding the synthetic backup. Records every write it receives. */
+/**
+ * A DX8 as far as reading and writing a memory goes, holding the synthetic backup. Records every write it receives.
+ * As described by Junsi, 0x8C00 is a copy: reading it loads the stored memory, and only order 5 stores the copy.
+ */
 class FakeCharger implements HidLink {
   bak = syntheticSetupBak();
   input = new Map<number, number>([[0, 0xa6], [7, 1109], [8, 1000], [9, 0xb4], [10, 0xc0]]);
@@ -17,6 +20,10 @@ class FakeCharger implements HidLink {
   silent = false;
   ignoreSelect = false;
   chatter = false; // log reports between the answers
+  copy = new Uint8Array(MEMORY_BYTES);
+  unlocked = false;
+  silentAfter = Infinity; // stops answering once it has received this many writes
+  onOrder: 'store' | 'ignore' | 'damage' = 'store';
 
   constructor() {
     for (const c of [0x100, 0x200]) {
@@ -30,7 +37,11 @@ class FakeCharger implements HidLink {
     if (a === 0x8001) return this.selected;
     if (a >= 0x8400 && a < 0x8400 + 90) return word(0x200 + (a - 0x8400) * 2);
     if (a >= 0x8800 && a < 0x8800 + 33) return word(ORDER_OFFSET + (a - 0x8800) * 2);
-    if (a >= 0x8c00 && a < 0x8c00 + 96) return word(RECORDS_OFFSET + this.selected * RECORD_SIZE + (a - 0x8c00) * 2);
+    if (a >= 0x8c00 && a < 0x8c00 + 96) {
+      const at = RECORDS_OFFSET + this.selected * RECORD_SIZE;
+      this.copy = this.bak.slice(at, at + MEMORY_BYTES);
+      return word(at + (a - 0x8c00) * 2);
+    }
     return null;
   }
 
@@ -48,11 +59,22 @@ class FakeCharger implements HidLink {
       this.replies.push(r);
     };
     if (fn === 0x10) {
-      assert.equal(q[0], 10);
-      assert.equal(count, 1);
-      const value = (q[8]! << 8) | q[9]!;
+      assert.equal(q[0], 8 + count * 2);
+      assert.equal(q[7], count * 2);
+      assert.ok(count <= 28, 'more registers than fit in a report');
+      const values = Array.from({ length: count }, (_, i) => (q[8 + 2 * i]! << 8) | q[9 + 2 * i]!);
+      const value = values[0]!;
       this.writes.push([address, value]);
       if (address === 0x8001 && !this.ignoreSelect) this.selected = value;
+      if (address === 0x8003) this.unlocked = value === 0x55aa;
+      if (address >= 0x8c00) values.forEach((v, i) => { this.copy[(address - 0x8c00 + i) * 2] = v & 0xff; this.copy[(address - 0x8c00 + i) * 2 + 1] = v >> 8; });
+      if (address === 0x8004) {
+        assert.equal(value, 5, 'an order that this program must never give');
+        if (!this.unlocked) { answer(fn | 0x80, 4); return; }
+        if (this.onOrder === 'damage') this.copy[0x62]! ^= 1;
+        if (this.onOrder !== 'ignore') this.bak.set(this.copy, RECORDS_OFFSET + this.selected * RECORD_SIZE);
+      }
+      if (this.writes.length >= this.silentAfter) { this.silent = true; return; }
       answer(fn, q[3]!, q[4]!, 0, count);
       return;
     }
@@ -150,6 +172,114 @@ test('USB: backup file round trip, and damaged files are refused', async () => {
 
 test('USB: a snapshot is never taken for a .bak that may be edited', async () => {
   assert.equal(isKnownCharger(snapshotToBak(await new UsbCharger(new FakeCharger()).pull())), false);
+});
+
+/** Memory 1 (the user memory of the synthetic backup) as it is and with another capacity. */
+function edit(fake: FakeCharger): { old: Uint8Array; next: Uint8Array; stored: () => Uint8Array } {
+  const at = RECORDS_OFFSET + RECORD_SIZE;
+  const stored = () => fake.bak.slice(at, at + MEMORY_BYTES);
+  const next = stored();
+  next[0x28] = 0x39; next[0x29] = 0x30;
+  return { old: stored(), next, stored };
+}
+
+test('USB write: one memory is replaced, everything else stays, and the selection is put back', async () => {
+  const fake = new FakeCharger();
+  const before = Uint8Array.from(fake.bak);
+  const { old, next } = edit(fake);
+  await new UsbCharger(fake).writeMemory(1, old, next);
+  before.set(next, RECORDS_OFFSET + RECORD_SIZE);
+  assert.deepEqual(fake.bak, before);
+  assert.deepEqual(fake.writes.map(([a]) => a), [0x8001, 0x8c00, 0x8c1c, 0x8c38, 0x8c54, 0x8003, 0x8004, 0x8003, 0x8001, 0x8001, 0x8001]);
+  assert.equal(fake.unlocked, false);
+  assert.equal(fake.selected, 2);
+});
+
+test('USB write: writing the old version back restores every byte', async () => {
+  const fake = new FakeCharger();
+  const before = Uint8Array.from(fake.bak);
+  const { old, next } = edit(fake);
+  const usb = new UsbCharger(fake);
+  await usb.writeMemory(1, old, next);
+  await usb.writeMemory(1, next, old);
+  assert.deepEqual(fake.bak, before);
+});
+
+test('USB write: refused before anything but the selection is written', async () => {
+  const refused = async (change: (f: FakeCharger) => void, message: RegExp, slot = 1) => {
+    const fake = new FakeCharger();
+    const { old, next } = edit(fake);
+    change(fake);
+    const before = Uint8Array.from(fake.bak);
+    await assert.rejects(new UsbCharger(fake).writeMemory(slot, old, next), (e: Error) => message.test(e.message) && !(e instanceof WriteError));
+    assert.deepEqual(fake.bak, before);
+    assert.ok(fake.writes.every(([a]) => a === 0x8001));
+  };
+  await refused((f) => f.input.set(0x137, 7), /Channel 1 is in use/);
+  await refused((f) => f.input.set(0x204, 100), /Channel 2 is in use/);
+  await refused((f) => { f.bak[RECORDS_OFFSET + RECORD_SIZE + 0x30]! ^= 1; }, /changed on the charger/);
+  await refused((f) => f.input.set(7, 1110), /not supported/);
+  await refused((f) => f.input.set(0, 0xa7), /not supported/);
+  await refused(() => {}, /has no memory 3/, 3);
+  await refused(() => {}, /changed on the charger/, 0); // another memory than the one that was edited
+});
+
+test('USB write: built-in memories are refused without a request', async () => {
+  const fake = new FakeCharger();
+  const builtIn = fake.bak.slice(RECORDS_OFFSET, RECORDS_OFFSET + MEMORY_BYTES);
+  const { old } = edit(fake);
+  await assert.rejects(new UsbCharger(fake).writeMemory(0, builtIn, builtIn), /Built-in/);
+  await assert.rejects(new UsbCharger(fake).writeMemory(1, old, builtIn), /Built-in/); // nor can one be made
+  assert.deepEqual(fake.writes, []);
+});
+
+test('USB write: a charger that ignores the order is noticed', async () => {
+  const fake = new FakeCharger();
+  fake.onOrder = 'ignore';
+  const { old, next, stored } = edit(fake);
+  await assert.rejects(new UsbCharger(fake).writeMemory(1, old, next), (e: WriteError) => /did not store/.test(e.message) && !e.maybeChanged && e.found === null);
+  assert.deepEqual(stored(), old);
+});
+
+test('USB write: a wrong result is reported with what was found, so that it can be put right', async () => {
+  const fake = new FakeCharger();
+  fake.onOrder = 'damage';
+  const { old, next, stored } = edit(fake);
+  const usb = new UsbCharger(fake);
+  let found: Uint8Array | null = null;
+  await assert.rejects(usb.writeMemory(1, old, next), (e: WriteError) => { found = e.found; return e.maybeChanged; });
+  assert.deepEqual(found, stored());
+  fake.onOrder = 'store';
+  await usb.writeMemory(1, found!, old);
+  assert.deepEqual(stored(), old);
+});
+
+test('USB write: a connection lost half way says whether the memory may have changed', async () => {
+  // Writes in order: select, four blocks, unlock, order, ...
+  for (let n = 2; n <= 7; n++) {
+    const fake = new FakeCharger();
+    const { old, next, stored } = edit(fake);
+    fake.silentAfter = n;
+    const usb = new UsbCharger(fake, 20);
+    await assert.rejects(usb.writeMemory(1, old, next), (e: WriteError) => e instanceof WriteError && e.maybeChanged === (n === 7) && e.found === null);
+    assert.equal(usb.usable, false);
+    assert.deepEqual(stored(), n === 7 ? next : old);
+  }
+});
+
+test('USB write: not while another read or write is going on', async () => {
+  const fake = new FakeCharger();
+  const { old, next } = edit(fake);
+  const usb = new UsbCharger(fake);
+  const pull = usb.pull();
+  await assert.rejects(usb.writeMemory(1, old, next), /still being read/);
+  await pull;
+});
+
+test('USB write: only for firmware it was made for', () => {
+  assert.equal(canWrite({ deviceId: 0xa6, firmware: 1109 }), true);
+  assert.equal(canWrite({ deviceId: 0xa6, firmware: 1110 }), false);
+  assert.equal(canWrite({ deviceId: 64, firmware: 1109 }), false);
 });
 
 test('USB: firmware as the charger shows it', () => {
