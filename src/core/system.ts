@@ -53,7 +53,7 @@ function inputSource(n: number): SystemField[] {
 
 // Ranges from the DX8 manual 1.0.2. Positions worked out from one DX8 (firmware 1.19); its owner found the
 // values read this way on the Temp. & Fans, Output Power and Input Limit screens (2026-12-23). Anti-sparking,
-// USB PD, language, temperature unit and beep tones: backups changing only those settings.
+// USB PD, language, temperature unit, beep tones and LCD screen: backups changing those settings.
 export const DX8_SYSTEM: readonly SystemField[] = [
   // The temperatures stay in Celsius in the file when the charger is set to Fahrenheit.
   f('Temp. & fans', 'temp_unit', 'Temperature unit', 0x200, 0, 1, { options: [{ value: 0, label: 'Celsius' }, { value: 1, label: 'Fahrenheit' }] }),
@@ -66,11 +66,15 @@ export const DX8_SYSTEM: readonly SystemField[] = [
   ...beep('alarm', 'Alarm tone', 0x21c, 0x224),
   ...beep('done', 'Done beeps', 0x21e, 0x226),
   f('Beep tone', 'done_beep_length', 'Done beep length', 0x216, 0, 3, { options: ['5 times', '30 seconds', '3 minutes', 'Always'].map((label, value) => ({ value, label })) }),
+  // Half the bar is the default of 16. The owner gave contrast's top, 32; brightness is taken to share it.
+  f('LCD screen', 'lcd_brightness', 'Brightness', 0x20e, 0, 32, { slider: true }),
+  f('LCD screen', 'lcd_contrast', 'Contrast', 0x20c, 0, 32, { slider: true }),
   f('Output power', 'ch1_charge_power_W', 'CH-1 charge power limit', 0x278, 5, 1100, { unit: 'W' }),
   f('Output power', 'ch1_discharge_power_W', 'CH-1 discharge power limit', 0x27c, 5, 45, { unit: 'W' }),
   f('Output power', 'ch2_charge_power_W', 'CH-2 charge power limit', 0x27a, 5, 1100, { unit: 'W' }),
   f('Output power', 'ch2_discharge_power_W', 'CH-2 discharge power limit', 0x27e, 5, 45, { unit: 'W' }),
-  f('Output power', 'partiality', 'Channel partiality', 0x280, 0, 2, { options: [{ value: 0, label: 'Same' }, { value: 1, label: 'CH-1' }, { value: 2, label: 'CH-2' }], writable: false }),
+  // 1 = CH-1 was seen. 2 only follows the charger's list order, so it is shown, not written.
+  f('Output power', 'partiality', 'Channel partiality', 0x280, 0, 1, { options: [{ value: 0, label: 'Same' }, { value: 1, label: 'CH-1' }, { value: 2, label: 'CH-2' }] }),
   f('Output power', 'anti_spark', 'Anti-sparking of output port', 0x294, 0, 1, { options: ON_OFF }),
   ...[1, 2, 3, 4].flatMap(inputSource),
   f('USB PD', 'usb_pd', 'USB PD', 0x208, 0, 1, { options: ON_OFF }),
