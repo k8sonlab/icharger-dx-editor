@@ -14,8 +14,8 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { addMemory, describeOffset, diffBytes, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
-import { FIELDS, FIELD_BY_KEY, parseFieldInput } from './core/fields.ts';
+import { addMemory, describeOffset, diffBytes, batteryType, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
+import { FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
 import { applyJson, exportJson } from './core/json.ts';
 
@@ -89,7 +89,7 @@ function main(argv: string[]): void {
         }
         const def = FIELD_BY_KEY.get(key);
         if (!def) throw new Error(`Unknown field "${key}". Fields: name, ${FIELDS.map((f) => f.key).join(', ')}`);
-        const value = parseFieldInput(def, text);
+        const value = parseFieldInput(fieldFor(def, batteryType(bak, slot)), text);
         if (Number.isNaN(value)) throw new Error(`${key}: "${text}" is not understood`);
         const have = getField(bak, slot, def);
         setField(bak, slot, key, value);
