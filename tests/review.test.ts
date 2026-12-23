@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addMemory, removeAddedMemory, getChoice, setChoice, formatChoice, EXTRA_CHOICE, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
+import { applyJson, exportJson } from '../src/core/json.ts';
 import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, isActive, appliesTo, fieldFor, parseFieldInput } from '../src/core/fields.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 import { syntheticBak } from './helpers.ts';
@@ -209,4 +210,18 @@ test('the earlier Stop when names are still accepted as input', () => {
   const stop = FIELD_BY_KEY.get('balance_charge_end_raw')!;
   const old = ['Cells balanced', 'End current reached', 'Either one (OR)', 'Both (AND)'];
   assert.deepEqual(old.map((name) => parseFieldInput(stop, name)), [0, 1, 2, 3]);
+});
+
+test('CSV and JSON import accept the cell names of the memory\'s battery type', () => {
+  const bytes = syntheticBak();
+  bytes[recordOffset(0) + FIELD_BY_KEY.get('battery_type')!.offset] = 8; // Pb
+  const cells = FIELD_BY_KEY.get('cells')!;
+  const viaCsv = parseBak(bytes);
+  applyCsv(viaCsv, 'slot,cells\n0,12S\n');
+  assert.equal(getField(viaCsv, 0, cells), 12);
+  const viaJson = parseBak(bytes);
+  const data = JSON.parse(exportJson(viaJson, { appVersion: 'test' }));
+  data.memories.find((m: { slot: number }) => m.slot === 0).settings.cells = '15S';
+  applyJson(viaJson, JSON.stringify(data));
+  assert.equal(getField(viaJson, 0, cells), 15);
 });

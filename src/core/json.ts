@@ -5,8 +5,8 @@
 // Raise FORMAT_VERSION when the layout changes in a way older code would read wrongly, and keep
 // reading the older versions here.
 
-import { FIELDS, FIELD_BY_KEY, parseFieldInput } from './fields.ts';
-import { getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
+import { FIELDS, FIELD_BY_KEY, fieldFor, parseFieldInput } from './fields.ts';
+import { batteryType, getDisplayName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 import { isKnownCharger } from './review.ts';
 import type { Change } from './csv.ts';
 
@@ -60,7 +60,7 @@ export function applyJson(bak: Bak, text: string): Change[] {
     for (const [key, value] of Object.entries(settings)) {
       const f = FIELD_BY_KEY.get(key);
       if (!f) throw new Error(`Slot ${slot}: unknown setting "${key}"`);
-      const want = typeof value === 'number' ? value : typeof value === 'string' ? parseFieldInput(f, value) : NaN;
+      const want = typeof value === 'number' ? value : typeof value === 'string' ? parseFieldInput(fieldFor(f, batteryType(bak, slot)), value) : NaN;
       if (Number.isNaN(want)) throw new Error(`Slot ${slot}, ${key}: "${String(value)}" is not a number`);
       const have = getField(bak, slot, f);
       if (Math.abs(want - have) <= 1e-9 || want === Number(have.toFixed(f.decimals))) continue;
