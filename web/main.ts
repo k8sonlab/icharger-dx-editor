@@ -186,7 +186,7 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
     const range = f.voltage && VOLTAGES[f.voltage][type as BatteryType];
     const volts = (mv: number) => (mv / 1000).toFixed(2);
     hint = `Not available for ${type} yet. Its position in the file is not known.`
-      + (range ? ` On the charger: ${volts(range.min)} to ${volts(range.max)} V, default ${volts(range.def)} V.` : '');
+      + (range ? ` On the charger${range.wholePack ? ', for the whole pack' : ''}: ${volts(range.min)} to ${volts(range.max)} V, default ${volts(range.def)} V.` : '');
   }
   else if (inactive) {
     const { value: only, not } = f.activeWhen!;

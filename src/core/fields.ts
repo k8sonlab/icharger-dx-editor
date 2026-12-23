@@ -66,7 +66,7 @@ const CONSTANT_VOLTAGE: readonly BatteryType[] = [...BALANCED, 'Pb']; // charged
 const PROGRAMS: readonly BatteryType[] = BATTERY_TYPES.filter((t) => t !== 'Power'); // Power only has voltage and current
 
 /** Charger range and default of a voltage, in mV. */
-export interface VoltageRange { min: number; max: number; def: number }
+export interface VoltageRange { min: number; max: number; def: number; wholePack?: boolean }
 export type VoltageUse = 'charge' | 'storage' | 'discharge';
 const mV = (min: number, max: number, def: number): VoltageRange => ({ min, max, def });
 
@@ -83,7 +83,7 @@ export const VOLTAGES: Record<VoltageUse, Partial<Record<BatteryType, VoltageRan
   discharge: {
     LiPo: mV(3000, 4100, 3500), LiIo: mV(2500, 4000, 3500), LiFe: mV(2000, 3500, 2500), LiHV: mV(3000, 4250, 3600),
     LTO: mV(1500, 2900, 1800), NiZn: mV(900, 1600, 1100), Pb: mV(1500, 2400, 1800),
-    NiMH: mV(100, 35000, 800), NiCd: mV(100, 35000, 800),
+    NiMH: { ...mV(100, 35000, 800), wholePack: true }, NiCd: { ...mV(100, 35000, 800), wholePack: true },
   },
 };
 const lipoRange = (use: VoltageUse) => ({ voltage: use, min: VOLTAGES[use].LiPo!.min, max: VOLTAGES[use].LiPo!.max });

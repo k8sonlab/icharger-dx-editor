@@ -235,3 +235,8 @@ test('every cell voltage has a range and default for each battery type that show
     assert.equal(f.min, VOLTAGES[f.voltage!].LiPo!.min);
   }
 });
+
+test('only the NiMH and NiCd discharge voltages are for the whole pack', () => {
+  const pack = Object.entries(VOLTAGES).flatMap(([use, byType]) => Object.entries(byType).filter(([, r]) => r.wholePack).map(([type]) => `${use} ${type}`));
+  assert.deepEqual(pack, ['discharge NiMH', 'discharge NiCd']);
+});
