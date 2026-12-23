@@ -5,7 +5,7 @@ import {
   BATTERY_TYPES, VOLTAGES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
   type BatteryType, type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, changeType, retypeProblem, batteryType, listRecords, moveInOrder, parseBak, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, deleteMemory, hasMemory, insertMemory, isBuiltIn, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, changeType, retypeProblem, batteryType, listRecords, moveInOrder, parseBak, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { convert, planConversion } from '../src/core/convert.ts';
 import { formatSystem, getSystem, systemProblem, systemSize, type SystemField } from '../src/core/system.ts';
@@ -38,10 +38,12 @@ interface Session {
   saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
 }
 
-/** One memory on the charger, before and after a write. */
+/** One memory on the charger, before and after a write. Undoing an add is a delete, and the other way round. */
 interface MemoryWrite {
-  slot: number; before: Uint8Array; after: Uint8Array;
-  add?: { before: Uint8Array; after: Uint8Array }; // a new memory: the charger's list without and with it
+  kind: 'edit' | 'add' | 'delete';
+  slot: number; name: string;
+  before: Uint8Array; after: Uint8Array; // the same for an add and a delete
+  order?: readonly number[]; // add and delete: the charger's list with this memory in it
 }
 
 let session: Session | null = null;
@@ -310,7 +312,7 @@ function memoryList(s: Session): HTMLElement {
   const list = el('ol', { class: 'memories' });
   s.bak.order.forEach((slot, pos) => {
     const r = records.get(slot)!;
-    const flag = slotInvalid(s, slot) ? 'needs fixing' : slot >= s.original.recordCount ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
+    const flag = slotInvalid(s, slot) ? 'needs fixing' : !hasMemory(s.original, slot) ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
     list.append(el('li', {
       'data-slot': slot, class: slot === s.slot && !s.setup ? 'selected' : undefined,
       onpointerdown: s.readOnly || s.usb ? undefined : (e: PointerEvent) => startReorder(e, e.currentTarget as HTMLElement, (to) => { moveInOrder(s.bak, slot, to); render(); }),
@@ -386,7 +388,7 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const inactive = !!parent && !isActive(f, getChoice(bak, slot, parent));
   if (otherChemistry) s.invalid.delete(stateKey); // the field cannot be edited, so nothing can be pending in it
   // A rejected entry stays editable, even if another setting has made the field unused since.
-  const builtInOverUsb = !!s.usb && listRecords(bak)[slot]!.builtIn;
+  const builtInOverUsb = !!s.usb && isBuiltIn(bak, slot);
   const locked = s.readOnly || builtInOverUsb || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
 
   let hint = f.options ? '' : rangeText(f);
@@ -475,7 +477,7 @@ function nameRow(s: Session): HTMLElement {
   const { slot, bak } = s;
   const { name, guessed } = getDisplayName(bak, slot);
   const before = getDisplayName(s.baseline, slot).name;
-  const builtIn = listRecords(bak)[slot]!.builtIn;
+  const builtIn = isBuiltIn(bak, slot);
   const stateKey = `${slot}:name`;
   const rejected = s.invalid.get(stateKey);
   const id = 'f-name';
@@ -645,7 +647,8 @@ function editor(s: Session): HTMLElement {
       el('h1', {}, getDisplayName(s.bak, slot).name || '(no name)'),
       el('div', { class: 'title-actions' },
       !s.readOnly && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
-      !s.readOnly && slot >= s.original.recordCount && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
+      !s.readOnly && !hasMemory(s.original, slot) && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
+      !s.readOnly && s.usb && hasMemory(s.original, slot) && !isBuiltIn(s.original, slot) && el('button', { type: 'button', id: 'delete-memory', onclick: () => deleteDialog(s, slot) }, 'Delete\u2026'),
       dirty && !s.readOnly && el('button', { type: 'button', id: 'undo-memory', onclick: () => {
         restoreBytes(s, recordOffset(slot), RECORD_SIZE);
         for (const k of [...s.invalid.keys()]) if (k.startsWith(`${slot}:`)) s.invalid.delete(k);
@@ -696,14 +699,14 @@ function moveDialog(s: Session, slot: number): void {
 
 function newMemoryDialog(s: Session, from: number): void {
   const dialog = byId('dialog') as HTMLDialogElement;
-  const records = listRecords(s.bak);
+  const records = new Map(listRecords(s.bak).map((r) => [r.slot, r]));
   const suggest = (slot: number) => {
-    const r = records[slot]!;
+    const r = records.get(slot)!;
     return (r.builtIn ? `New ${r.name}` : `${r.name} copy`).slice(0, NAME_MAX);
   };
-  const option = (slot: number) => el('option', { value: slot }, `${records[slot]!.name} (${batteryType(s.bak, slot)})`);
+  const option = (slot: number) => el('option', { value: slot }, `${records.get(slot)!.name} (${batteryType(s.bak, slot)})`);
   const group = (label: string, builtIn: boolean) => {
-    const slots = s.bak.order.filter((x) => records[x]!.builtIn === builtIn);
+    const slots = s.bak.order.filter((x) => records.get(x)!.builtIn === builtIn);
     return slots.length > 0 && el('optgroup', { label }, ...slots.map(option));
   };
   const name = el('input', { type: 'text', id: 'new-name', maxlength: NAME_MAX, spellcheck: 'false', autocomplete: 'off', value: suggest(from) });
@@ -717,8 +720,9 @@ function newMemoryDialog(s: Session, from: number): void {
     e.preventDefault();
     const src = Number(source.value);
     try {
-      const slot = addMemory(s.bak, src, name.value);
-      addMemory(s.baseline, src, name.value);
+      const taken = s.lastWrite?.filter((w) => w.kind === 'delete').map((w) => w.slot); // "Undo last write" needs that slot
+      const slot = addMemory(s.bak, src, name.value, taken);
+      addMemory(s.baseline, src, name.value, taken);
       s.baseline.bytes.set(s.bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), recordOffset(slot));
       s.slot = slot;
       s.tab = 'Setup';
@@ -741,21 +745,17 @@ function newMemoryDialog(s: Session, from: number): void {
 
 function removeMemory(s: Session, slot: number): void {
   if (!confirm(`Remove the new memory "${getDisplayName(s.bak, slot).name}"?`)) return;
-  dropAdded(s, slot);
-  render();
-}
-
-function dropAdded(s: Session, slot: number): void {
   removeAddedMemory(s.bak, s.original, slot);
-  removeAddedMemory(s.baseline, s.original, slot);
-  // Later new memories moved down by one, so their pending invalid values move with them.
+  const moved = removeAddedMemory(s.baseline, s.original, slot);
+  // Later new memories moved to another slot, so their pending invalid values move with them.
   s.invalid = new Map([...s.invalid].flatMap(([key, text]) => {
     const [at, field] = key.split(':') as [string, string];
     const n = Number(at);
     if (at === 'setup') return [[key, text] as [string, string]];
-    return n === slot ? [] : [[`${n > slot ? n - 1 : n}:${field}`, text] as [string, string]];
+    return n === slot ? [] : [[`${moved.get(n) ?? n}:${field}`, text] as [string, string]];
   }));
   s.slot = s.bak.order[0]!;
+  render();
 }
 
 // ---------- JSON export and import ----------
@@ -887,19 +887,22 @@ function reviewDialog(s: Session): void {
     return;
   }
   const slots = [...new Set(changes.map((c) => c.slot).filter((x): x is number => x !== null))];
-  const retyped = slots.some((x) => x < s.original.recordCount ? batteryType(s.original, x) !== batteryType(s.bak, x) : batteryType(s.baseline, x) !== batteryType(s.bak, x));
+  const retyped = slots.some((x) => hasMemory(s.original, x) ? batteryType(s.original, x) !== batteryType(s.bak, x) : batteryType(s.baseline, x) !== batteryType(s.bak, x));
   const added = s.bak.recordCount > s.original.recordCount;
   const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
   if (changes.some((c) => c.memory === 'Charger setup' && c.slot === null)) warn.unshift('Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
   if (retyped) warn.unshift('A changed battery type has not been tried on a charger yet. Afterwards, check that memory\u2019s type, cells, voltages and currents on the charger.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
-  const backup = s.usb && !s.backupOffered ? el('input', { type: 'checkbox', id: 'backup-first', checked: true }) : null;
+  const backup = backupOffer(s);
   const save = s.usb
     ? el('button', { type: 'button', class: 'primary', id: 'write', disabled: true, onclick: () => {
-      s.backupOffered = true;
-      if (backup?.checked) saveUsbBackup(s);
-      // New memories last and in slot order, because each goes into the charger's next free slot.
-      void writeMemories(s, [...slots].sort((a, b) => a - b).map((slot) => ({ slot, before: memoryBytes(s.original, slot), after: memoryBytes(s.bak, slot) })));
+      backup.take();
+      const writes = slots.map((slot): MemoryWrite => {
+        const after = memoryBytes(s.bak, slot);
+        const known = { slot, name: getDisplayName(s.bak, slot).name, after };
+        return hasMemory(s.original, slot) ? { ...known, kind: 'edit', before: memoryBytes(s.original, slot) } : { ...known, kind: 'add', before: after };
+      });
+      void writeMemories(s, [...writes.filter((w) => w.kind === 'edit'), ...writes.filter((w) => w.kind === 'add')]);
     } }, 'Write to charger')
     : el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
   dialog.replaceChildren(
@@ -911,7 +914,7 @@ function reviewDialog(s: Session): void {
       s.bak.charger.untried && el('li', {}, `No edited ${s.bak.charger.name} file has been restored on a charger yet.`),
       added && el('li', {}, `${s.bak.charger.untried ? 'Adding memories has not been tested on this charger yet. ' : ''}${s.usb ? 'Afterwards' : 'After restoring'}, check the whole memory list.`),
       ...warn.map((w) => el('li', {}, w)))] : []),
-    ...(backup ? [el('label', { class: 'ack', for: 'backup-first' }, backup, el('span', {}, 'Save a USB backup first. Without one, the old version is lost when this page closes.'))] : []),
+    ...backup.row,
     el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, s.usb
       ? 'No battery is connected, and I will check these values on the charger before I connect one.'
       : 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
@@ -927,34 +930,82 @@ function saveUsbBackup(s: Session): void {
   saveFile(exportSnapshot(s.usb!, __APP_VERSION__, now), 'application/json', `${modelOf(s.usb!)}-usb-backup-${now.slice(0, 19).replace(/:/g, '-')}.json`);
 }
 
-/** Records what the charger holds now, so that it is no longer listed as a change. */
-function nowStored(s: Session, w: MemoryWrite, undoing: boolean): void {
-  const usb = s.usb!;
-  const removed = w.add && undoing;
-  if (w.add) usb.order = Uint8Array.from(undoing ? w.add.before : w.add.after);
-  if (removed) usb.memories.length = w.slot;
-  else usb.memories[w.slot] = Uint8Array.from(w.after);
-  s.original = snapshotToBak(usb);
-  s.saved = Uint8Array.from(s.original.bytes);
-  if (removed) { dropAdded(s, w.slot); return; }
-  s.baseline.bytes.set(w.after, recordOffset(w.slot));
-  if (undoing) s.bak.bytes.set(w.after, recordOffset(w.slot));
+/** The offer of a backup, made once per connection. `take` runs when the person goes ahead. */
+function backupOffer(s: Session): { row: HTMLElement[]; take: () => void } {
+  if (!s.usb || s.backupOffered) return { row: [], take: () => {} };
+  const box = el('input', { type: 'checkbox', id: 'backup-first', checked: true });
+  return {
+    row: [el('label', { class: 'ack', for: 'backup-first' }, box, el('span', {}, 'Save a USB backup first. Without one, the old version is lost when this page closes.'))],
+    take: () => { s.backupOffered = true; if (box.checked) saveUsbBackup(s); },
+  };
 }
 
-/** Sends one write or takes it back. For a new memory it also works out the list, which grows with each one. */
-async function send(s: Session, usb: UsbCharger, w: MemoryWrite, undoing: boolean): Promise<void> {
-  if (undoing && w.add) return usb.removeAdded(w.add.before, w.add.after, w.before);
-  if (undoing || w.slot < s.original.recordCount) return usb.writeMemory(w.slot, w.before, w.after);
-  const before = Uint8Array.from(s.usb!.order);
-  w.add = { before, after: listWith(before, s.bak.order.filter((x) => x <= w.slot)) };
-  return usb.addMemory(w.add.before, w.add.after, w.after);
+/** Sends one write to the charger and then records what it holds, so that it is no longer listed as a change. */
+async function send(s: Session, charger: UsbCharger, w: MemoryWrite, undoing: boolean): Promise<void> {
+  const usb = s.usb!;
+  const list = usb.order;
+  const at = recordOffset(w.slot);
+  if (w.kind === 'edit') await charger.writeMemory(w.slot, w.before, w.after);
+  else if (w.kind === 'add') {
+    // A new memory is listed where it is on screen, next to the ones the charger has by now.
+    w.order ??= s.bak.order.filter((x) => x === w.slot || hasMemory(s.original, x));
+    const next = listWith(list, w.order);
+    await charger.addMemory(list, next, w.after);
+    usb.order = next;
+  } else {
+    w.order ??= [...s.original.order];
+    const next = listWith(list, s.original.order.filter((x) => x !== w.slot));
+    await charger.deleteMemory(list, next, w.before);
+    usb.order = next;
+  }
+  usb.memories[w.slot] = w.kind === 'delete' ? null : Uint8Array.from(w.after);
+  while (usb.memories.at(-1) === null) usb.memories.pop();
+  s.original = snapshotToBak(usb);
+  s.saved = Uint8Array.from(s.original.bytes);
+  if (w.kind === 'delete') {
+    const pos = s.bak.order.indexOf(w.slot);
+    for (const b of [s.bak, s.baseline]) { deleteMemory(b, w.slot); b.bytes.fill(0xff, at, at + RECORD_SIZE); } // like `original`
+    if (s.slot === w.slot) s.slot = s.bak.order[Math.min(pos, s.bak.recordCount - 1)]!;
+  } else if (!hasMemory(s.bak, w.slot)) { // a delete that is undone: back after the memory it followed
+    const before = w.order!.slice(0, w.order!.indexOf(w.slot)).filter((x) => hasMemory(s.bak, x)).at(-1);
+    const pos = before === undefined ? 0 : s.bak.order.indexOf(before) + 1;
+    const record = s.original.bytes.slice(at, at + RECORD_SIZE);
+    for (const b of [s.bak, s.baseline]) insertMemory(b, w.slot, record, pos);
+    s.slot = w.slot;
+  } else {
+    s.baseline.bytes.set(w.after, at);
+    if (undoing) s.bak.bytes.set(w.after, at);
+  }
+}
+
+function deleteDialog(s: Session, slot: number): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const { name } = getDisplayName(s.original, slot);
+  const memory = memoryBytes(s.original, slot);
+  const backup = backupOffer(s);
+  const changed = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);
+  dialog.replaceChildren(el('h2', { id: 'dialog-title' }, `Delete "${name}" from the charger?`),
+    el('p', {}, `${batteryType(s.original, slot)} memory at position ${String(s.original.order.indexOf(slot)).padStart(2, '0')}. "Undo last write" can bring it back while this page stays open.`),
+    ...(changed ? [el('p', { class: 'hint bad' }, 'Your unwritten changes to it will be lost.')] : []),
+    ...backup.row,
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      el('button', { type: 'button', class: 'primary', id: 'delete-now', onclick: () => {
+        backup.take();
+        forgetInvalid(s, [slot]);
+        void writeMemories(s, [{ kind: 'delete', slot, name, before: memory, after: memory }]);
+      } }, 'Delete')));
+  dialog.showModal();
+}
+
+function forgetInvalid(s: Session, slots: number[]): void {
+  for (const k of [...s.invalid.keys()]) if (slots.some((x) => k.startsWith(`${x}:`))) s.invalid.delete(k);
 }
 
 /** Writes the memories one by one, in the open dialog. Stops at the first that does not end well. */
 async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false): Promise<void> {
   const dialog = byId('dialog') as HTMLDialogElement;
-  const names = new Map(writes.map((w) => [w.slot, getDisplayName(s.bak, w.slot).name || '(no name)'])); // an undo can remove one
-  const name = (w: MemoryWrite) => names.get(w.slot)!;
+  const name = (w: MemoryWrite) => w.name || '(no name)';
+  const deleting = !undoing && writes.every((w) => w.kind === 'delete');
   const status = el('p', { role: 'status' }, 'Starting\u2026');
   const show = (title: string, body: Child[], ...buttons: Child[]) => {
     dialog.replaceChildren(el('h2', { id: 'dialog-title' }, title), ...body.filter((c): c is Node | string => !!c),
@@ -972,14 +1023,13 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   const stay = (e: Event) => e.preventDefault(); // Escape must not hide a write that is going on
   dialog.addEventListener('cancel', stay);
   writing = true;
-  show(undoing ? 'Putting back the old version' : 'Writing to the charger', [status, el('p', { class: 'hint' }, 'Do not unplug the cable or use the charger.')]);
+  show(undoing ? 'Putting back the old version' : deleting ? 'Deleting from the charger' : 'Writing to the charger', [status, el('p', { class: 'hint' }, 'Do not unplug the cable or use the charger.')]);
   const done: MemoryWrite[] = [];
   let failure: { at: MemoryWrite; error: Error } | null = null;
   for (const w of writes) {
     status.textContent = `${name(w)} (${done.length + 1} of ${writes.length})`;
     try {
       await send(s, mine.usb, w, undoing);
-      nowStored(s, w, undoing);
       done.push(w);
     } catch (error) { failure = { at: w, error: error as Error }; break; }
   }
@@ -992,24 +1042,25 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   if (connection !== mine) lostCharger(s);
   render();
 
-  const verified = done.length > 0 && el('p', {}, `${undoing ? 'Put back' : 'Written'} and read back without a difference: ${done.map(name).join(', ')}.`);
+  const verified = done.length > 0 && el('p', {}, `${undoing ? 'Put back' : deleting ? 'Deleted, and the list' : 'Written'} ${deleting ? 'was' : 'and'} read back without a difference: ${done.map(name).join(', ')}.`);
   if (!failure) {
-    show(undoing ? 'The old version is back' : 'Written to the charger', [verified, el('p', {}, 'Check the values on the charger before you connect a battery.')], closeButton('Done'));
+    show(undoing ? 'The old version is back' : deleting ? 'Deleted from the charger' : 'Written to the charger',
+      [verified, el('p', {}, deleting ? 'Check the list on the charger.' : 'Check the values on the charger before you connect a battery.')], closeButton('Done'));
     return;
   }
   const { at, error } = failure;
   const found = error instanceof WriteError ? error.found : null;
-  const outcome = at.add ? (error instanceof WriteError && error.maybeChanged
+  const outcome = at.kind !== 'edit' ? (error instanceof WriteError && error.maybeChanged
     ? 'The memory list may be damaged. Do not use the charger until you have checked every memory in its list.'
-    : `${name(at)} was not ${undoing ? 'removed' : 'added'}, and the list is as before.`)
+    : `${name(at)} was not ${at.kind === 'delete' ? 'deleted' : 'added'}, and the list is as before.`)
     : !(error instanceof WriteError) ? `${name(at)} was not written.`
     : !error.maybeChanged ? `${name(at)} still has its old version on the charger.`
       : `${name(at)} may be damaged on the charger. Do not use it until you have checked it there.`;
   const old = undoing ? at.after : at.before;
   show('The write was stopped', [verified, el('p', { class: 'hint bad', role: 'alert' }, `${error.message}. ${outcome}`)],
     closeButton('Close'),
-    found && !at.add && connection === mine && el('button', { type: 'button', class: 'primary', onclick: () => {
-      void writeMemories(s, [{ slot: at.slot, before: found, after: old }], true);
+    found && at.kind === 'edit' && connection === mine && el('button', { type: 'button', class: 'primary', onclick: () => {
+      void writeMemories(s, [{ ...at, before: found, after: old }], true);
     } }, 'Put the old version back'));
 }
 
@@ -1017,16 +1068,18 @@ function undoWriteDialog(s: Session): void {
   const writes = s.lastWrite;
   if (!writes?.length) return;
   const dialog = byId('dialog') as HTMLDialogElement;
-  const names = (added: boolean) => writes.filter((w) => !!w.add === added).map((w) => getDisplayName(s.original, w.slot).name).join(', ');
-  const edited = writes.some((w) => RECORD_CHANGED(s, w.slot) || slotInvalid(s, w.slot));
+  const names = (kind: MemoryWrite['kind']) => writes.filter((w) => w.kind === kind).map((w) => w.name).join(', ');
+  const edited = writes.some((w) => w.kind !== 'delete') && writes.some((w) => RECORD_CHANGED(s, w.slot) || slotInvalid(s, w.slot));
   dialog.replaceChildren(el('h2', { id: 'dialog-title' }, 'Undo last write'),
-    ...(names(false) ? [el('p', {}, `This writes the previous version back to the charger: ${names(false)}.`)] : []),
-    ...(names(true) ? [el('p', {}, `This removes the new memory from the charger: ${names(true)}.`)] : []),
+    ...(names('edit') ? [el('p', {}, `This writes the previous version back to the charger: ${names('edit')}.`)] : []),
+    ...(names('add') ? [el('p', {}, `This removes the new memory from the charger: ${names('add')}.`)] : []),
+    ...(names('delete') ? [el('p', {}, `This puts the deleted memory back on the charger: ${names('delete')}.`)] : []),
     ...(edited ? [el('p', { class: 'hint bad' }, 'You have changed this again since. Those unwritten changes will be lost.')] : []),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
       el('button', { type: 'button', class: 'primary', id: 'undo-now', onclick: () => {
-        for (const w of writes) for (const k of [...s.invalid.keys()]) if (k.startsWith(`${w.slot}:`)) s.invalid.delete(k);
-        void writeMemories(s, [...writes].reverse().map((w) => ({ slot: w.slot, before: w.after, after: w.before, add: w.add })), true); // the last one added goes first
+        forgetInvalid(s, writes.map((w) => w.slot));
+        const opposite = { edit: 'edit', add: 'delete', delete: 'add' } as const;
+        void writeMemories(s, [...writes].reverse().map((w) => ({ ...w, kind: opposite[w.kind], before: w.after, after: w.before })), true); // the last one added goes first
       } }, 'Put back')));
   dialog.showModal();
 }

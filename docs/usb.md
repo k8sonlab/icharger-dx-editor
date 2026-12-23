@@ -47,13 +47,20 @@ The sequence comes from Junsi's document. Tried on one DX8 (firmware 1.19, 2026-
 and restored. The other memories, the list and the setup stayed the same.
 
 ## Adding a memory
-`addMemory()` selects the slot after the last one, stores the memory there (order 5) and checks it. Only then does it write
+`addMemory()` selects the first free slot, stores the memory there (order 5) and checks it. Only then does it write
 the list at 0x8800, in blocks of 28 and 5 registers, store it with order 4 and read it back. If the charger holds any
-other list than the old or the new one, the old list is put back at once. `removeAdded()` writes the old list again; the
-memory's bytes stay in the free slot.
+other list than the old or the new one, the old list is put back at once. 
+
+## Deleting a memory
+Seen on the DX8 when a memory was deleted with its own menu (2026-12-23): the count went down, the entries after the
+deleted one moved up and the last entry became 0xFF. No other memory changed its slot, and the deleted one's bytes stayed
+where they were. So the slots in the list can have gaps. `deleteMemory()` writes the same list.
+
+Tried on the same DX8: a memory was added in the free slot, and another was deleted, put back and deleted again. A separate
+read showed the expected list, with all other memories and the setup unchanged. Restoring a `.bak` with a gap has not been tried.
 
 Tried on one DX8 (firmware 1.19, 2026-12-23): a copy was added as memory 22. A separate read showed it in the list, with
-the other 21 memories and the setup unchanged. `removeAdded()` has not been tried on a real charger.
+the other 21 memories and the setup unchanged.
 
 ## To check
 - A value written over USB, as shown on the charger's screen.

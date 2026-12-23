@@ -2,10 +2,10 @@
 // Frame layout and addresses come from Junsi's "iCharger MODBUS Protocol (V2.1)"; see docs/usb.md.
 //
 // Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory(),
-// addMemory() and removeAdded() change what is stored. Every write goes through mayWrite(), which knows no other
+// addMemory() and deleteMemory() change what is stored. Every write goes through mayWrite(), which knows no other
 // addresses.
 
-import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, type Bak } from './bak.ts';
+import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, validOrder, type Bak } from './bak.ts';
 import { layoutProblems } from './review.ts';
 
 export const USB_VENDOR = 0x0483;
@@ -54,7 +54,7 @@ export interface UsbSnapshot {
   hardware: number;
   system: Uint8Array;
   order: Uint8Array;
-  memories: Uint8Array[]; // by slot
+  memories: (Uint8Array | null)[]; // by slot; null where a memory was deleted
 }
 
 export interface ChannelStatus {
@@ -101,22 +101,32 @@ export class WriteError extends Error {
   }
 }
 
-/** The slots in a list block, in display order. Throws unless it names every memory exactly once. */
+/** The slots in a list block, in display order. Throws when it cannot be a list. */
 function listed(list: Uint8Array): number[] {
   const slots = Array.from(list.subarray(2, 2 + list[0]!));
-  if (list.length !== ORDER_BYTES || list[0]! < 1 || list[0]! > MAX_MEMORIES || [...slots].sort((a, b) => a - b).some((v, i) => v !== i)) {
+  if (list.length !== ORDER_BYTES || list[0]! < 1 || list[0]! > MAX_MEMORIES || !validOrder(slots)) {
     throw new Error('The memory list is damaged');
   }
   return slots;
 }
 
-/** `list` with another order. The bytes behind the last entry stay as they are. */
+/** `list` with another order. Entries that are no longer used become 0xFF, as on the charger; the rest stay as they are. */
 export function listWith(list: Uint8Array, order: readonly number[]): Uint8Array {
   const out = Uint8Array.from(list);
+  if (order.length < list[0]!) out.fill(0xff, 2 + order.length, 2 + list[0]!);
   out[0] = order.length;
   out.set(order, 2);
   listed(out);
   return out;
+}
+
+/** The one slot that `more` has and `less` has not, when that is the only difference. */
+function extraSlot(less: Uint8Array, more: Uint8Array): number {
+  const extra = listed(more).filter((s) => !listed(less).includes(s));
+  if (extra.length !== 1 || String(listed(more).filter((s) => s !== extra[0])) !== String(listed(less))) {
+    throw new Error('The new list changes more than one memory');
+  }
+  return extra[0]!;
 }
 
 const isUserMemory = (m: Uint8Array) => (m[0]! | (m[1]! << 8)) === USER_MARKER;
@@ -243,12 +253,13 @@ export class UsbCharger {
     const count = order[0]!;
     if (count > MAX_MEMORIES) throw new Error(`The charger reports ${count} memories, more than it can hold`);
     const [selected] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
-    const memories: Uint8Array[] = [];
+    const slots = listed(order).sort((a, b) => a - b);
+    const memories = Array.from({ length: slots.at(-1)! + 1 }, (): Uint8Array | null => null);
     try {
-      for (let slot = 0; slot < count; slot++) {
-        progress(slot, count);
+      for (const [n, slot] of slots.entries()) {
+        progress(n, count);
         await this.selectMemory(slot);
-        memories.push(await this.readBytes(MEMORY, MEMORY_BYTES));
+        memories[slot] = await this.readBytes(MEMORY, MEMORY_BYTES);
       }
     } finally {
       // Back to the memory that was selected; when the connection is gone there is nothing left to restore it on.
@@ -272,8 +283,7 @@ export class UsbCharger {
     if (expected.length !== MEMORY_BYTES || next.length !== MEMORY_BYTES) throw new Error('A memory has another size than expected');
     if (!isUserMemory(expected) || !isUserMemory(next)) throw new Error('Built-in memories are not written');
     await this.assertWritable();
-    const count = (await this.readBytes(ORDER, 2))[0]!;
-    if (!Number.isInteger(slot) || slot < 0 || slot >= count || count > MAX_MEMORIES) throw new Error(`The charger has no memory ${slot}`);
+    if (!listed(await this.readBytes(ORDER, ORDER_BYTES)).includes(slot)) throw new Error(`The charger has no memory ${slot}. Connect again to get the current list`);
     const [selected] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
     let started = false; // from the first byte sent on, a failure is a WriteError
     let ordered = false; // from here on the stored memory may have changed
@@ -284,7 +294,7 @@ export class UsbCharger {
       }
       started = true;
       await this.save(MEMORY, next, SAVE_MEMORY, () => { ordered = true; });
-      const found = await this.stored(slot, count);
+      const found = await this.stored(slot);
       if (!same(found, next)) {
         throw same(found, expected)
           ? new WriteError('The charger did not store the change. It still holds the old version', false)
@@ -292,7 +302,7 @@ export class UsbCharger {
       }
     } catch (e) {
       if (!started || e instanceof WriteError) throw e;
-      const found = this.failed ? null : await this.stored(slot, count).catch(() => null);
+      const found = this.failed ? null : await this.stored(slot).catch(() => null);
       const old = found ? same(found, expected) : !ordered;
       throw new WriteError((e as Error).message, !old, old ? null : found);
     } finally {
@@ -321,15 +331,13 @@ export class UsbCharger {
   }
 
   /**
-   * Adds a user memory in the next free slot. `before` is the list the charger should hold now, `after` the same list
-   * with the new slot in it. The memory is stored and checked first; until the list names it, the charger ignores it.
+   * Adds a user memory in a free slot. `before` is the list the charger should hold now, `after` the same list with the
+   * new slot in it. The memory is stored and checked first; until the list names it, the charger ignores it.
    */
   addMemory(before: Uint8Array, after: Uint8Array, memory: Uint8Array): Promise<void> {
     return this.alone(async () => {
-      const slot = listed(before).length;
-      if (!same(listWith(before, listed(after)), after) || String(listed(after).filter((s) => s !== slot)) !== String(listed(before))) {
-        throw new Error('The new list changes more than adding one memory');
-      }
+      const slot = extraSlot(before, after);
+      if (!same(listWith(before, listed(after)), after)) throw new Error('The new list changes more than one memory');
       if (memory.length !== MEMORY_BYTES || !isUserMemory(memory)) throw new Error('Only a memory of your own can be added');
       await this.assertWritable();
       await this.assertList(before);
@@ -338,7 +346,7 @@ export class UsbCharger {
         await this.selectMemory(slot);
         try {
           await this.save(MEMORY, memory, SAVE_MEMORY, () => {});
-          if (!same(await this.stored(slot, slot + 1), memory)) throw new Error('The charger did not store the new memory as sent');
+          if (!same(await this.stored(slot), memory)) throw new Error('The charger did not store the new memory as sent');
         } catch (e) { throw new WriteError((e as Error).message, false); } // not in the list, so not in use
         await this.saveList(before, after);
       } finally {
@@ -347,21 +355,26 @@ export class UsbCharger {
     });
   }
 
-  /** Takes back addMemory(): the list is as before, and the slot is free again. Refused when either was changed since. */
-  removeAdded(before: Uint8Array, after: Uint8Array, memory: Uint8Array): Promise<void> {
+  /**
+   * Takes one user memory off the list, as deleting it on the charger does: its bytes stay, but the slot is free.
+   * `before` is the list the charger should hold now, `memory` what is to be deleted. Refused when either was changed.
+   */
+  deleteMemory(before: Uint8Array, after: Uint8Array, memory: Uint8Array): Promise<void> {
     return this.alone(async () => {
-      const slot = listed(before).length;
-      if (String(listed(after).filter((s) => s !== slot)) !== String(listed(before)) || !isUserMemory(memory)) throw new Error('This is not the memory that was added');
+      const slot = extraSlot(after, before);
+      if (!same(listWith(before, listed(after)), after)) throw new Error('The new list changes more than one memory');
+      if (memory.length !== MEMORY_BYTES || !isUserMemory(memory)) throw new Error('Built-in memories cannot be deleted');
       await this.assertWritable();
-      await this.assertList(after);
+      await this.assertList(before);
+      const other = listed(after)[0]!;
       const [selected] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
       try {
         await this.selectMemory(slot);
-        if (!same(await this.readBytes(MEMORY, MEMORY_BYTES), memory)) throw new Error('This memory was changed on the charger since it was added');
-        await this.selectMemory(0); // not the one that goes
-        await this.saveList(after, before);
+        if (!same(await this.readBytes(MEMORY, MEMORY_BYTES), memory)) throw new Error('This memory was changed on the charger since it was read. Connect again to get the current version');
+        await this.selectMemory(other); // not the one that goes
+        await this.saveList(before, after);
       } finally {
-        if (!this.failed) await this.selectMemory(selected === slot ? 0 : selected!).catch(() => {});
+        if (!this.failed) await this.selectMemory(selected === slot ? other : selected!).catch(() => {});
       }
     });
   }
@@ -396,11 +409,9 @@ export class UsbCharger {
   }
 
   /** The memory as stored. Visiting another memory first makes sure that it is not just the copy that was written. */
-  private async stored(slot: number, count: number): Promise<Uint8Array> {
-    if (count > 1) {
-      await this.selectMemory(slot === 0 ? 1 : 0);
-      await this.readBytes(MEMORY, MEMORY_BYTES);
-    }
+  private async stored(slot: number): Promise<Uint8Array> {
+    await this.selectMemory(slot === 0 ? 1 : 0);
+    await this.readBytes(MEMORY, MEMORY_BYTES);
     await this.selectMemory(slot);
     return this.readBytes(MEMORY, MEMORY_BYTES);
   }
@@ -416,9 +427,9 @@ export function snapshotToBak(s: UsbSnapshot): Bak {
   const bytes = new Uint8Array(FILE_SIZE).fill(0xff);
   bytes.set(s.system, SYSTEM_OFFSET);
   bytes.set(s.order, ORDER_OFFSET);
-  s.memories.forEach((m, slot) => bytes.set(m, RECORDS_OFFSET + slot * RECORD_SIZE));
+  s.memories.forEach((m, slot) => { if (m) bytes.set(m, RECORDS_OFFSET + slot * RECORD_SIZE); });
   const bak = parseBak(bytes);
-  if (bak.recordCount !== s.memories.length) throw new Error('The memory list does not match the number of memories');
+  if (String([...bak.order].sort((a, b) => a - b)) !== String(s.memories.flatMap((m, slot) => (m ? [slot] : [])))) throw new Error('The memory list does not match the number of memories');
   const problems = layoutProblems(bak);
   if (problems.length) throw new Error(problems.join(' '));
   return bak;
@@ -426,7 +437,7 @@ export function snapshotToBak(s: UsbSnapshot): Bak {
 
 // ---------- USB backup file ----------
 const FORMAT = 'icharger-usb-backup';
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2; // 1 could not leave out a deleted memory; it is still written when there is none
 const toHex = (b: Uint8Array) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
 
 function fromHex(v: unknown, length: number, what: string): Uint8Array {
@@ -436,9 +447,9 @@ function fromHex(v: unknown, length: number, what: string): Uint8Array {
 
 export function exportSnapshot(s: UsbSnapshot, appVersion: string, created: string): string {
   return JSON.stringify({
-    format: FORMAT, formatVersion: FORMAT_VERSION, appVersion, created, charger: modelOf(s),
+    format: FORMAT, formatVersion: s.memories.includes(null) ? FORMAT_VERSION : 1, appVersion, created, charger: modelOf(s),
     deviceId: s.deviceId, firmware: s.firmware, hardware: s.hardware,
-    system: toHex(s.system), order: toHex(s.order), memories: s.memories.map(toHex),
+    system: toHex(s.system), order: toHex(s.order), memories: s.memories.map((m) => m && toHex(m)),
   }, null, 2) + '\n';
 }
 
@@ -446,7 +457,7 @@ export function importSnapshot(text: string): UsbSnapshot {
   let d: Record<string, unknown>;
   try { d = JSON.parse(text) as Record<string, unknown>; } catch { throw new Error('This is not a JSON file'); }
   if (d?.['format'] !== FORMAT) throw new Error('This is not a USB backup of this editor');
-  if (d['formatVersion'] !== FORMAT_VERSION) throw new Error('This USB backup was made by a newer version of the editor');
+  if (d['formatVersion'] !== 1 && d['formatVersion'] !== FORMAT_VERSION) throw new Error('This USB backup was made by a newer version of the editor');
   const num = (key: string) => {
     const v = d[key];
     if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 0xffff) throw new Error(`The backup is damaged: ${key}`);
@@ -456,7 +467,7 @@ export function importSnapshot(text: string): UsbSnapshot {
   const s: UsbSnapshot = {
     deviceId: num('deviceId'), firmware: num('firmware'), hardware: num('hardware'),
     system: fromHex(d['system'], SYSTEM_BYTES, 'system'), order: fromHex(d['order'], ORDER_BYTES, 'order'),
-    memories: d['memories'].map((m, i) => fromHex(m, MEMORY_BYTES, `memory ${i}`)),
+    memories: d['memories'].map((m, i) => (m === null ? null : fromHex(m, MEMORY_BYTES, `memory ${i}`))),
   };
   if (!MODELS.has(s.deviceId)) throw new Error('This USB backup is from a charger this editor does not know');
   snapshotToBak(s);

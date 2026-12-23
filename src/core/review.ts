@@ -3,7 +3,7 @@
 
 import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
-  batteryType, diffBytes, formatChoice, getDisplayName, getField, recordOffset, retypeProblem, type Bak,
+  batteryType, diffBytes, formatChoice, getDisplayName, getField, hasMemory, recordOffset, retypeProblem, validOrder, type Bak,
 } from './bak.ts';
 import { headerMatches } from './chargers.ts';
 import { formatSystem, getSystem, systemSize } from './system.ts';
@@ -14,8 +14,8 @@ export function layoutProblems(bak: Bak): string[] {
   const out: string[] = [];
   if (bak.bytes.length !== FILE_SIZE) out.push(`The file is ${bak.bytes.length} bytes, a DX8 backup is ${FILE_SIZE}.`);
   if (bak.recordCount === 0) out.push('The file holds no memories.');
-  if ([...bak.order].sort((a, b) => a - b).some((v, i) => v !== i)) out.push('The list order table is damaged or has another layout.');
-  for (let s = 0; s < bak.recordCount; s++) {
+  if (!validOrder(bak.order)) return [...out, 'The list order table is damaged or has another layout.'];
+  for (const s of bak.order) {
     const o = RECORDS_OFFSET + s * RECORD_SIZE;
     const marker = bak.bytes[o]! | (bak.bytes[o + 1]! << 8);
     if (marker !== 0 && marker !== USER_MARKER) { out.push(`Memory ${s} does not start with a known marker.`); break; }
@@ -69,18 +69,19 @@ const MERGED = new Set(FIELDS.flatMap((f) => (f.extraChoice ? [f.extraChoice.key
 export function listChanges(before: Bak, after: Bak, created: Bak = after): ReviewChange[] {
   const out: ReviewChange[] = [];
   const pos = (i: number) => `Position ${String(i).padStart(2, '0')}`;
-  const kept = after.order.filter((s) => s < before.recordCount); // memories that were already there
+  const kept = after.order.filter((s) => hasMemory(before, s)); // memories that were already there
+  for (const slot of before.order) if (!hasMemory(after, slot)) out.push({ slot: null, memory: getDisplayName(before, slot).name, label: 'Deleted', from: pos(before.order.indexOf(slot)), to: 'Not there' });
   for (const d of after.charger.system ?? []) {
     const from = getSystem(before.bytes, d);
     const to = getSystem(after.bytes, d);
     if (from !== to) out.push({ slot: null, memory: 'Charger setup', label: `${d.section}: ${d.label}`, from: formatSystem(d, from), to: formatSystem(d, to) });
   }
   for (const slot of after.order) {
-    if (slot >= before.recordCount) {
+    if (!hasMemory(before, slot)) {
       out.push({ slot, memory: getDisplayName(after, slot).name, label: 'New memory', from: 'Not there', to: `${pos(after.order.indexOf(slot))}: ${summary(after, slot)}` });
     }
     // A new memory is compared with how it was when added (`created`), so later edits to it are listed too.
-    const was = slot < before.recordCount ? before : created;
+    const was = hasMemory(before, slot) ? before : created;
     const memory = getDisplayName(after, slot).name;
     const oldName = getDisplayName(was, slot).name;
     if (oldName !== memory) out.push({ slot, memory, label: 'Name', from: oldName, to: memory });
@@ -109,8 +110,9 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
     }
   }
   // One move is one line. After several, name every memory whose position changed, so none is left out.
-  const moved = movedSlots(before.order, kept);
-  const shown = moved.length > 1 ? kept.filter((s, i) => before.order[i] !== s) : moved;
+  const start = before.order.filter((s) => hasMemory(after, s));
+  const moved = movedSlots(start, kept);
+  const shown = moved.length > 1 ? kept.filter((s, i) => start[i] !== s) : moved;
   for (const slot of shown) {
     out.push({
       slot: null, memory: getDisplayName(after, slot).name, label: 'Place in list',
@@ -131,14 +133,14 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     return bits | (f.bit === undefined ? 0xff : 1 << f.bit);
   }, 0);
   const known = (r: number, slot: number) => (r >= NAME_OFFSET && r < NAME_END ? 0xff : fieldBits(r, batteryType(after, slot)));
-  const added = after.recordCount - before.recordCount;
+  const added = after.order.filter((s) => !hasMemory(before, s));
   // A new memory may be a copy of an edited one that then changed type, so it can hold settings of another type.
   const retype: readonly string[] = after.charger.retype ?? [];
   const otherTypes = (r: number, slot: number) => (retype.includes(batteryType(after, slot)) ? retype.reduce((bits, t) => bits | fieldBits(r, t), 0) : 0);
   const system = new Set((after.charger.system ?? []).filter((d) => d.writable).flatMap((d) => Array.from({ length: systemSize(d) }, (_, i) => d.offset + i)));
   const out: number[] = [];
   // A new memory must be a user memory whose unknown bytes are those of one memory that was already there.
-  for (let slot = before.recordCount; slot < after.recordCount; slot++) {
+  for (const slot of added) {
     const at = recordOffset(slot);
     const odd = (source: number) => {
       const from = recordOffset(source);
@@ -146,25 +148,25 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
       for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if ((after.bytes[at + r]! ^ before.bytes[from + r]!) & ~(known(r, slot) | otherTypes(r, slot))) bad.push(at + r);
       return bad;
     };
-    let best = odd(0);
-    for (let s = 1; s < before.recordCount && best.length; s++) { const o = odd(s); if (o.length < best.length) best = o; }
+    let best = odd(before.order[0]!);
+    for (const s of before.order) { if (!best.length) break; const o = odd(s); if (o.length < best.length) best = o; }
     if ((after.bytes[at]! | (after.bytes[at + 1]! << 8)) !== USER_MARKER) out.push(at);
     out.push(...best);
   }
   // Only a user memory changes type, and only between types the charger profile allows.
-  for (let slot = 0; slot < before.recordCount; slot++) {
+  for (const slot of before.order) {
+    if (!hasMemory(after, slot)) { out.push(ORDER_OFFSET); continue; } // no edit takes a memory away
     const from = batteryType(before, slot);
     const to = batteryType(after, slot);
     if (from !== to && (retypeProblem(before, slot) || !retype.includes(to))) out.push(recordOffset(slot) + BATTERY_TYPE_OFFSET);
   }
   for (const { offset, a, b } of diffBytes(before.bytes, after.bytes)) {
     if (system.has(offset)) continue;
-    if (offset === ORDER_OFFSET && added >= 0 && after.bytes[offset] === after.recordCount) continue;
+    if (offset === ORDER_OFFSET && after.bytes[offset] === after.recordCount) continue;
     if (offset >= ORDER_OFFSET + 2 && offset < ORDER_OFFSET + 2 + after.recordCount) continue;
     const rel = offset - RECORDS_OFFSET;
-    if (rel >= 0 && rel < after.recordCount * RECORD_SIZE) {
-      if (rel >= before.recordCount * RECORD_SIZE || !((a ^ b) & ~known(rel % RECORD_SIZE, Math.floor(rel / RECORD_SIZE)))) continue;
-    }
+    const slot = Math.floor(rel / RECORD_SIZE);
+    if (rel >= 0 && hasMemory(after, slot) && (!hasMemory(before, slot) || !((a ^ b) & ~known(rel % RECORD_SIZE, slot)))) continue;
     out.push(offset);
   }
   return out;

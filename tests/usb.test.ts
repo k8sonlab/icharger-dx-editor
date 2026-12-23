@@ -172,7 +172,7 @@ test('USB: backup file round trip, and damaged files are refused', async () => {
   assert.deepEqual(importSnapshot(text), s);
   assert.throws(() => importSnapshot('{}'), /not a USB backup/);
   assert.throws(() => importSnapshot('nonsense'), /not a JSON file/);
-  assert.throws(() => importSnapshot(text.replace('"formatVersion": 1', '"formatVersion": 2')), /newer version/);
+  assert.throws(() => importSnapshot(text.replace('"formatVersion": 1', '"formatVersion": 3')), /newer version/);
   const d = JSON.parse(text);
   assert.throws(() => importSnapshot(JSON.stringify({ ...d, memories: d.memories.slice(1) })), /does not match|damaged/);
   assert.throws(() => importSnapshot(JSON.stringify({ ...d, system: d.system.slice(2) })), /damaged: system/);
@@ -319,8 +319,8 @@ test('USB add: taking it back restores the list', async () => {
   const { before, after, memory } = addition(fake);
   const usb = new UsbCharger(fake);
   await usb.addMemory(before, after, memory);
-  await assert.rejects(usb.removeAdded(before, after, fake.bak.slice(RECORDS_OFFSET + RECORD_SIZE, RECORDS_OFFSET + RECORD_SIZE + MEMORY_BYTES)), /changed on the charger/);
-  await usb.removeAdded(before, after, memory);
+  await assert.rejects(usb.deleteMemory(after, before, fake.bak.slice(RECORDS_OFFSET + RECORD_SIZE, RECORDS_OFFSET + RECORD_SIZE + MEMORY_BYTES)), /changed on the charger/);
+  await usb.deleteMemory(after, before, memory);
   assert.deepEqual(fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66), before);
   assert.equal((await usb.pull()).memories.length, 3);
 });
@@ -338,8 +338,8 @@ test('USB add: refused when the list changed, a channel is in use, or the list d
   await refused((f) => { f.bak.set([0, 1], ORDER_OFFSET + 2); }, /list was changed/);
   await refused((f) => f.input.set(0x137, 7), /in use/);
   await refused((f) => f.input.set(7, 1110), /not supported/);
-  await refused((_, a) => { a.after = listWith(a.before, [1, 3, 2, 0]); }, /more than adding/); // also moves two
-  await refused((_, a) => { a.after[60] = 1; }, /more than adding/);
+  await refused((_, a) => { a.after = listWith(a.before, [1, 3, 2, 0]); }, /more than one memory/); // also moves two
+  await refused((_, a) => { a.after[60] = 1; }, /more than one memory/);
   await refused((_, a) => { a.memory[0] = 0; a.memory[1] = 0; }, /your own/);
   await refused((f) => { f.ignoreSelect = true; }, /did not select/);
   assert.throws(() => listWith(new Uint8Array(66), [0, 0]), /damaged/);
@@ -379,6 +379,83 @@ test('USB add: a connection lost half way says whether the list may have changed
     await assert.rejects(new UsbCharger(fake, 20).addMemory(before, after, memory), (e: WriteError) => e instanceof WriteError && e.maybeChanged === (n === listOrder));
     assert.deepEqual(fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66), n === listOrder ? after : before);
   }
+});
+
+/** The synthetic charger after a fourth memory was added and memory 1 deleted with the charger's own menu. */
+async function withGap(): Promise<FakeCharger> {
+  const fake = new FakeCharger();
+  const { before, after, memory } = addition(fake);
+  await new UsbCharger(fake).addMemory(before, after, memory);
+  fake.bak.set([3, 0, 3, 0, 2, 0xff], ORDER_OFFSET);
+  fake.writes = [];
+  return fake;
+}
+
+test('USB gaps: a charger with a deleted memory is read, and only the listed slots', async () => {
+  const fake = await withGap();
+  const s = await new UsbCharger(fake).pull();
+  assert.deepEqual(fake.writes, [[0x8001, 0], [0x8001, 2], [0x8001, 3], [0x8001, 2]]);
+  assert.equal(s.memories.length, 4);
+  assert.equal(s.memories[1], null);
+  const bak = snapshotToBak(s);
+  assert.deepEqual(bak.order, [3, 0, 2]);
+  assert.deepEqual(listRecords(bak).map((r) => [r.slot, r.name]), [[0, 'LiPo'], [2, 'LiFe'], [3, 'USB_TEST']]);
+  const text = exportSnapshot(s, '0.0.0', 'x');
+  assert.match(text, /"formatVersion": 2/);
+  assert.deepEqual(importSnapshot(text), s);
+  const d = JSON.parse(text);
+  assert.throws(() => importSnapshot(JSON.stringify({ ...d, memories: [d.memories[0], null, null, d.memories[3]] })), /does not match/);
+});
+
+test('USB gaps: a memory can be written behind a gap, but not in it', async () => {
+  const fake = await withGap();
+  const usb = new UsbCharger(fake);
+  const old = (await usb.pull()).memories[3]!;
+  const next = Uint8Array.from(old);
+  next[0x28]! ^= 1;
+  await usb.writeMemory(3, old, next);
+  assert.deepEqual((await usb.pull()).memories[3], next);
+  const freed = fake.bak.slice(RECORDS_OFFSET + RECORD_SIZE, RECORDS_OFFSET + RECORD_SIZE + MEMORY_BYTES);
+  await assert.rejects(usb.writeMemory(1, freed, next), /has no memory 1/);
+});
+
+test('USB delete: the list ends up as the charger itself leaves it, and it can be undone', async () => {
+  // The list of a DX8 before and after its own menu deleted slot 21.
+  const hex = (t: string) => Uint8Array.from(Buffer.from(t.padEnd(132, 'f'), 'hex'));
+  const dx8 = hex('17000a11120d0e101415160f13000b0c010203040506070809');
+  assert.deepEqual(listWith(dx8, [...dx8.slice(2, 25)].filter((s) => s !== 21)), hex('16000a11120d0e1014160f13000b0c010203040506070809'));
+
+  const fake = new FakeCharger();
+  const whole = Uint8Array.from(fake.bak);
+  const before = fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66);
+  const memory = fake.bak.slice(RECORDS_OFFSET + RECORD_SIZE, RECORDS_OFFSET + RECORD_SIZE + MEMORY_BYTES);
+  const after = listWith(before, [0, 2]);
+  const usb = new UsbCharger(fake);
+  fake.selected = 1;
+  await usb.deleteMemory(before, after, memory);
+  assert.deepEqual([...fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 6)], [2, 0, 0, 2, 0xff, 0xff]);
+  assert.equal(fake.selected, 0, 'the deleted memory must not stay selected');
+  assert.ok(fake.writes.every(([address]) => address < 0x8c00), 'no memory is written');
+  await usb.addMemory(after, listWith(after, [1, 0, 2]), memory);
+  assert.deepEqual(fake.bak, whole);
+});
+
+test('USB delete: built-in or changed memories, and wrong lists, are refused', async () => {
+  const fake = new FakeCharger();
+  const whole = Uint8Array.from(fake.bak);
+  const list = fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66);
+  const at = (slot: number) => fake.bak.slice(RECORDS_OFFSET + slot * RECORD_SIZE, RECORDS_OFFSET + slot * RECORD_SIZE + MEMORY_BYTES);
+  const usb = new UsbCharger(fake);
+  await assert.rejects(usb.deleteMemory(list, listWith(list, [1, 2]), at(0)), /Built-in/);
+  await assert.rejects(usb.deleteMemory(list, listWith(list, [1, 2]), at(1)), /changed on the charger/); // says it is memory 1, but 0 goes
+  await assert.rejects(usb.deleteMemory(list, listWith(list, [2]), at(1)), /more than one memory/);
+  await assert.rejects(usb.deleteMemory(list, listWith(list, [2, 0]), at(1)), /more than one memory/);
+  const other = at(1);
+  other[0x28]! ^= 1;
+  await assert.rejects(usb.deleteMemory(list, listWith(list, [0, 2]), other), /changed on the charger/);
+  fake.input.set(0x137, 7);
+  await assert.rejects(usb.deleteMemory(list, listWith(list, [0, 2]), at(1)), /in use/);
+  assert.deepEqual(fake.bak, whole);
 });
 
 test('USB: firmware as the charger shows it', () => {

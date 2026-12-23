@@ -6,7 +6,7 @@
 // never written back; every byte not covered by a field or the name is left untouched.
 
 import { FIELDS, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
-import { batteryType, getDisplayName, isSameName, getField, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
+import { batteryType, getDisplayName, isSameName, getField, hasMemory, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 
 function quote(v: string): string {
   return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
@@ -79,8 +79,8 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
   for (const [n, row] of rows.slice(1).entries()) {
     const version = row[col('format_version')]?.trim();
     if (!unversioned && version !== '2' && version !== '3') throw new Error(`Row ${n + 2}: format_version "${version ?? ''}" is not supported; it must be 3`);
-    const slot = Number(row[col('slot')]);
-    if (!Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount) {
+    const slot = row[col('slot')]?.trim() ? Number(row[col('slot')]) : NaN;
+    if (!hasMemory(bak, slot)) {
       throw new Error(`Row ${n + 2}: invalid slot "${row[col('slot')]}"`);
     }
 

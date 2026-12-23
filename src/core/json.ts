@@ -6,7 +6,7 @@
 // reading the older versions here.
 
 import { FIELDS, FIELD_BY_KEY, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
-import { batteryType, getDisplayName, isSameName, getField, listRecords, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
+import { batteryType, getDisplayName, isSameName, getField, hasMemory, listRecords, setField, setName, setSystem, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 import { isKnownCharger } from './review.ts';
 import { getSystem, type SystemField } from './system.ts';
 import type { Change } from './csv.ts';
@@ -15,11 +15,11 @@ export const FORMAT = 'icharger-dx-memories';
 export const FORMAT_VERSION = 3; // 1 and 2 held the LiPo voltage under battery types whose own place was not known
 
 export function exportJson(bak: Bak, options: { appVersion: string; raw?: boolean }): string {
-  const records = listRecords(bak);
-  const memories = bak.order.filter((slot) => records[slot]).map((slot) => ({
+  const records = new Map(listRecords(bak).map((r) => [r.slot, r]));
+  const memories = bak.order.filter((slot) => records.has(slot)).map((slot) => ({
     slot,
-    builtIn: records[slot]!.builtIn,
-    name: records[slot]!.name,
+    builtIn: records.get(slot)!.builtIn,
+    name: records.get(slot)!.name,
     settings: Object.fromEntries(FIELDS.filter((f) => isExported(f, batteryType(bak, slot), bak.charger)).map((f) => [f.key, Number(getField(bak, slot, f).toFixed(f.decimals))])),
     ...(options.raw && {
       raw: Array.from(bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), (b) => b.toString(16).padStart(2, '0')).join(''),
@@ -58,7 +58,7 @@ export function applyJson(bak: Bak, text: string): Change[] {
   const seen = new Set<number>();
   for (const m of data['memories']) {
     const slot = isObject(m) ? m['slot'] : undefined;
-    if (!isObject(m) || typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= bak.recordCount || seen.has(slot)) {
+    if (!isObject(m) || typeof slot !== 'number' || !hasMemory(bak, slot) || seen.has(slot)) {
       throw new Error(`Invalid or repeated slot "${String(slot)}"`);
     }
     seen.add(slot);

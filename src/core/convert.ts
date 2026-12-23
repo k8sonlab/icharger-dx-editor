@@ -4,7 +4,7 @@
 // Nothing else (header, global settings, unknown bytes) crosses over. Browser-safe, no Node-only APIs.
 
 import { FIELDS, FIELD_BY_KEY, appliesTo, fieldFor, formatValue, isActive, valueProblem } from './fields.ts';
-import { MAX_MEMORIES, addMemory, batteryType, getChoice, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, type Bak } from './bak.ts';
+import { MAX_MEMORIES, addMemory, batteryType, getChoice, getDisplayName, getField, isBuiltIn, listRecords, moveInOrder, parseBak, setField, type Bak } from './bak.ts';
 import { isKnownCharger, layoutProblems, unexpectedChanges } from './review.ts';
 
 export interface Candidate {
@@ -38,7 +38,7 @@ function assertPair(source: Bak, target: Bak): void {
 function copyMemory(source: Bak, target: Bak, from: number): Candidate {
   const { name } = getDisplayName(source, from);
   const type = batteryType(source, from);
-  const found: Candidate = { slot: from, name, type, builtIn: listRecords(source)[from]!.builtIn, problems: [], notes: [] };
+  const found: Candidate = { slot: from, name, type, builtIn: isBuiltIn(source, from), problems: [], notes: [] };
   if (!(target.charger.types as readonly string[]).includes(type)) {
     found.problems.push(`The ${target.charger.name} has no ${type} battery type`);
     return found;
