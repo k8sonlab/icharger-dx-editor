@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, getField, listRecords } from '../src/core/bak.ts';
-import { FIELD_BY_KEY } from '../src/core/fields.ts';
+import { CHARGERS } from '../src/core/chargers.ts';
+import { FIELD_BY_KEY, fieldFor } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
 import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, type HidLink } from '../src/core/usb.ts';
@@ -150,8 +151,8 @@ test('USB: nothing is written while a channel is in use', async () => {
 
 test('USB: an unknown model or another layout is not pulled', async () => {
   const other = new FakeCharger();
-  other.input.set(0, 0xa7);
-  await assert.rejects(new UsbCharger(other).pull(), /ID 167\) is not known/);
+  other.input.set(0, 0xa5);
+  await assert.rejects(new UsbCharger(other).pull(), /ID 165\) is not known.*DX8, DX12/);
   const layout = new FakeCharger();
   layout.input.set(10, 0xc4);
   await assert.rejects(new UsbCharger(layout).pull(), /another layout/);
@@ -171,6 +172,68 @@ test('USB: after a missing answer the connection is not used again', async () =>
   await assert.rejects(usb.info(), /did not answer/);
   fake.silent = false;
   await assert.rejects(usb.info(), /did not answer/);
+});
+
+/** The same charger with the DX12's device ID. */
+function fakeDx12(): FakeCharger {
+  const fake = new FakeCharger();
+  fake.input.set(0, 0xa7);
+  return fake;
+}
+
+test('USB: a DX12 is read with its own limits, and keeps its model in a USB backup', async () => {
+  const s = await new UsbCharger(fakeDx12()).pull();
+  const text = exportSnapshot(s, '0.0.0', '2026-01-01T00:00:00.000Z');
+  assert.equal(JSON.parse(text).charger, 'DX12');
+  const bak = snapshotToBak(importSnapshot(text));
+  assert.equal(bak.charger.id, 'DX12');
+  assert.equal(isKnownCharger(bak), false);
+  assert.equal(fieldFor(FIELD_BY_KEY.get('cells')!, 'LiPo', bak.charger).max, 12);
+  assert.equal(bak.charger.system!.find((d) => d.key === 'ch1_charge_power_W')!.max, 1200);
+});
+
+test('USB: nothing but the selection is written to a firmware that writing was not tried on', async () => {
+  for (const c of CHARGERS.filter((x) => x.usb)) {
+    const fake = new FakeCharger();
+    fake.input.set(0, c.usb!.id);
+    fake.input.set(7, 1108);
+    const usb = new UsbCharger(fake);
+    const s = await usb.pull();
+    assert.equal(canWrite(s), false);
+    const { old, next } = edit(fake);
+    await assert.rejects(usb.writeMemory(1, old, next), /not supported for this charger/);
+    await assert.rejects(usb.writeSystem(s.system, s.system), /not supported for this charger/);
+    assert.ok(fake.writes.every(([a]) => a === 0x8001));
+  }
+});
+
+test('USB: the setup of a DX12 is written within its own limits', async () => {
+  for (const [watts, id] of [[1200, 0xa7], [1200, 0xa6], [1300, 0xa7]] as const) {
+    const fake = new FakeCharger();
+    fake.input.set(0, id);
+    const old = fake.bak.slice(0x200, 0x2b4);
+    const next = Uint8Array.from(old);
+    next[0x78] = watts & 0xff; next[0x79] = watts >> 8; // CH-1 charge power limit
+    const write = new UsbCharger(fake).writeSystem(old, next);
+    if (watts === 1200 && id === 0xa7) {
+      await write;
+      assert.deepEqual(fake.bak.slice(0x200, 0x2b4), next);
+    } else {
+      await assert.rejects(write, /CH-1 charge power limit: must be between/);
+      assert.deepEqual(fake.bak.slice(0x200, 0x2b4), old);
+    }
+  }
+});
+
+test('USB: every device ID belongs to one model', () => {
+  const ids = CHARGERS.flatMap((c) => (c.usb ? [c.usb.id] : []));
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('USB: all 12 cells of a DX12 are shown', async () => {
+  const fake = fakeDx12();
+  for (let n = 0; n < 12; n++) fake.input.set(0x100 + 11 + n, 3800 + n);
+  assert.deepEqual((await new UsbCharger(fake).channel(1)).cellsMV, Array.from({ length: 12 }, (_, n) => 3800 + n));
 });
 
 test('USB: channel values', async () => {
@@ -243,7 +306,7 @@ test('USB write: refused before anything but the selection is written', async ()
   await refused((f) => f.input.set(0x204, 100), /Channel 2 is in use/);
   await refused((f) => { f.bak[RECORDS_OFFSET + RECORD_SIZE + 0x30]! ^= 1; }, /changed on the charger/);
   await refused((f) => f.input.set(7, 1110), /not supported/);
-  await refused((f) => f.input.set(0, 0xa7), /not supported/);
+  await refused((f) => f.input.set(0, 0xa5), /not supported/);
   await refused(() => {}, /has no memory 3/, 3);
   await refused(() => {}, /changed on the charger/, 0); // another memory than the one that was edited
 });
@@ -510,7 +573,7 @@ test('USB setup: refused before anything is written', async () => {
   await refused((f) => f.input.set(0x204, 100), /Channel 2 is in use/);
   await refused((f) => { f.bak[0x2a0]! ^= 1; }, /changed on the charger/);
   await refused((f) => f.input.set(7, 1110), /not supported/);
-  await refused((f) => f.input.set(0, 0xa7), /not supported/);
+  await refused((f) => f.input.set(0, 0xa5), /not supported/);
   await refused((f) => f.input.set(9, 0xb8), /not supported/);
   await refused((_, a) => { a.next[0xa0]! ^= 1; }, /not known settings/);
   await refused((_, a) => { a.next.set([900 & 0xff, 900 >> 8], 0x04); }, /Fan on temperature: must be between/);

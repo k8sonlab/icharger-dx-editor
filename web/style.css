@@ -58,6 +58,7 @@ footer a { color: var(--accent); }
 .chargers dt { color: var(--soft); }
 .chargers dd { margin: 0; }
 .start .chargers ul { display: flex; flex-wrap: wrap; gap: .4rem; padding: 0; list-style: none; }
+.start .drop .chargers dd { text-align: left; }
 .chargers li { padding: .15rem .65rem; border: 1px dashed var(--line); border-radius: 999px; color: var(--soft); white-space: nowrap; }
 .chargers .ready li { border: 1px solid var(--accent); background: var(--pick); color: var(--ink); }
 .start ul { padding-left: 1.2rem; display: grid; gap: .4rem; }

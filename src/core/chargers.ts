@@ -15,6 +15,9 @@ export interface Charger {
   retype?: readonly BatteryType[]; // types a memory can be changed between; absent where that is not supported
   untried?: boolean; // editable, but no edited file has been restored on this charger yet: say so
   system?: readonly SystemField[]; // charger-wide settings; absent where their place is not known
+  // Over USB: the device ID in register 0, and the firmware (1109 = 1.19) that writing was tried with on a real
+  // charger; any other is view only. Absent until a real one was read.
+  usb?: { id: number; write: readonly number[] } | undefined;
   fields: ChargerFields; // limits and choices that differ from the table in fields.ts
 }
 
@@ -28,6 +31,7 @@ export const DX8: Charger = {
   system: DX8_SYSTEM,
   // Not Power: its memories hold settings this tool does not know.
   retype: BATTERY_TYPES.filter((t) => t !== 'Power'),
+  usb: { id: 0xa6, write: [1109] },
   fields: {}, // fields.ts is written from the DX8 manual
 };
 
@@ -48,6 +52,7 @@ export const DX12: Charger = {
   id: 'DX12', name: 'DX12',
   match: { header: [0x0e, 0x76, 0x55, 0x04, 0xe8, 0x03] },
   system: DX12_SYSTEM,
+  usb: { id: 0xa7, write: [1109] },
   fields: {
     cells: { ...cells(12), types: { Pb: { min: 0, max: 20, options: DX12_PB_CELLS } } },
     full_charge_mV: { types: { LiHV: { max: 4450 } } },
@@ -67,6 +72,7 @@ export const DX6: Charger = {
   match: { header: [0xd2, 0x75, 0x55, 0x04, 0xe8, 0x03] },
   untried: true,
   system: DX6_SYSTEM,
+  usb: undefined, // not the DX8's: its device ID is not known
   fields: {
     cells: { ...cells(6), types: { Pb: { min: 0, max: 12, options: DX12_PB_CELLS.slice(0, 13) } } },
     charge_current_A: { max: 32 },

@@ -6,8 +6,9 @@
 // knows no other addresses.
 
 import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, validOrder, type Bak } from './bak.ts';
+import { CHARGERS, type Charger } from './chargers.ts';
 import { layoutProblems } from './review.ts';
-import { DX8_SYSTEM, getSystem, systemProblem, systemSize } from './system.ts';
+import { getSystem, systemProblem, systemSize } from './system.ts';
 
 export const USB_VENDOR = 0x0483;
 export const USB_PRODUCT = 0x5751; // shared by several models, so the model is read from the charger
@@ -71,15 +72,13 @@ export interface ChannelStatus {
   cellsMV: number[]; // only the cells that are connected
 }
 
-/** Device ID -> model. Only models read from a real charger belong here. */
-const MODELS: ReadonlyMap<number, string> = new Map([[0xa6, 'DX8']]);
+/** The profile of a device ID, if a charger with it has been read before. */
+const chargerOf = (deviceId: number): Charger | undefined => CHARGERS.find((c) => c.usb?.id === deviceId);
 
 /** 1109 is shown as 1.19 on the charger. */
 export const firmwareText = (v: number) => `${Math.floor(v / 1000)}.${Math.floor((v % 1000) / 100)}${v % 100}`;
 
-/** Firmware that writing was made for. Any other can be read only. */
-const WRITABLE: ReadonlyMap<number, readonly number[]> = new Map([[0xa6, [1109]]]);
-export const canWrite = (c: { deviceId: number; firmware: number }) => WRITABLE.get(c.deviceId)?.includes(c.firmware) ?? false;
+export const canWrite = (c: { deviceId: number; firmware: number }) => chargerOf(c.deviceId)?.usb?.write.includes(c.firmware) ?? false;
 
 /** The only registers this program may ever write. */
 function mayWrite(address: number, values: readonly number[]): boolean {
@@ -136,9 +135,9 @@ function extraSlot(less: Uint8Array, more: Uint8Array): number {
  * Why `next` may not replace `old` as the charger setup, or null. Only bytes of writable settings may differ, and
  * unless an earlier version is put back, a changed setting must be within its limits.
  */
-function setupProblem(old: Uint8Array, next: Uint8Array, putBack: boolean): string | null {
+function setupProblem(charger: Charger, old: Uint8Array, next: Uint8Array, putBack: boolean): string | null {
   const known = new Set<number>();
-  for (const d of DX8_SYSTEM) {
+  for (const d of charger.system ?? []) {
     if (!d.writable) continue;
     const at = d.offset - SYSTEM_OFFSET;
     let changed = false;
@@ -232,7 +231,7 @@ export class UsbCharger {
 
   async info(): Promise<UsbInfo> {
     const r = await this.read(READ_INPUT, 0, 11); // 1 to 6 are the serial number, which is not kept
-    return { deviceId: r[0]!, model: MODELS.get(r[0]!) ?? null, firmware: r[7]!, hardware: r[8]!, systemBytes: r[9]!, memoryBytes: r[10]! };
+    return { deviceId: r[0]!, model: chargerOf(r[0]!)?.name ?? null, firmware: r[7]!, hardware: r[8]!, systemBytes: r[9]!, memoryBytes: r[10]! };
   }
 
   /** `channel` is 1 or 2. */
@@ -244,7 +243,7 @@ export class UsbCharger {
     return {
       run: r[55]!, error: r[56]!, inputV: r[5]! / 1000, outputV: r[6]! / 1000, currentA: s16(r[4]!) / 100,
       capacityMAh: ((r[8]! << 16) | r[7]!), internalC: s16(r[9]!) / 10, externalC: s16(r[10]!) / 10,
-      cellsMV: r.slice(11, 19).filter((v) => v > 0 && v < 6000),
+      cellsMV: r.slice(11, 27).filter((v) => v > 0 && v < 6000),
     };
   }
 
@@ -269,7 +268,7 @@ export class UsbCharger {
 
   private async pullAll(progress: (done: number, total: number) => void): Promise<UsbSnapshot> {
     const info = await this.info();
-    if (!info.model) throw new Error(`This model (ID ${info.deviceId}) is not known yet, so only its ID was read`);
+    if (!info.model) throw new Error(`This model (ID ${info.deviceId}) is not known yet, so only its ID was read. USB works with: ${CHARGERS.filter((c) => c.usb).map((c) => c.name).join(', ')}`);
     if (info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
       throw new Error(`This ${info.model} (firmware ${firmwareText(info.firmware)}) stores its memories in another layout`);
     }
@@ -346,9 +345,8 @@ export class UsbCharger {
     return this.alone(async () => {
       if (expected.length !== SYSTEM_BYTES || next.length !== SYSTEM_BYTES) throw new Error('The charger setup has another size than expected');
       const [old, wanted] = [Uint8Array.from(expected), Uint8Array.from(next)]; // the caller may go on editing
-      const problem = setupProblem(old, wanted, putBack);
+      const problem = setupProblem(await this.assertWritable(), old, wanted, putBack);
       if (problem) throw new Error(problem);
-      await this.assertWritable();
       if (!same(await this.readBytes(SYSTEM, SYSTEM_BYTES), old)) {
         throw new Error('The charger setup was changed on the charger since it was read. Connect again to get the current version');
       }
@@ -356,12 +354,14 @@ export class UsbCharger {
     });
   }
 
-  private async assertWritable(): Promise<void> {
+  private async assertWritable(): Promise<Charger> {
     const info = await this.info();
-    if (!canWrite(info) || info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
+    const charger = chargerOf(info.deviceId);
+    if (!charger || !canWrite(info) || info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
       throw new Error('Writing is not supported for this charger or its firmware yet');
     }
     await this.assertIdle();
+    return charger;
   }
 
   /** Sends a block and has it stored. `ordering` runs just before the point from which the stored bytes may change. */
@@ -481,7 +481,7 @@ export class UsbCharger {
   }
 }
 
-export const modelOf = (s: UsbSnapshot) => MODELS.get(s.deviceId) ?? 'Unknown charger';
+export const modelOf = (s: UsbSnapshot) => chargerOf(s.deviceId)?.name ?? 'Unknown charger';
 
 /**
  * The snapshot laid out like a .bak, so that the same forms and checks can show it. It is NOT a backup file:
@@ -492,7 +492,7 @@ export function snapshotToBak(s: UsbSnapshot): Bak {
   bytes.set(s.system, SYSTEM_OFFSET);
   bytes.set(s.order, ORDER_OFFSET);
   s.memories.forEach((m, slot) => { if (m) bytes.set(m, RECORDS_OFFSET + slot * RECORD_SIZE); });
-  const bak = parseBak(bytes);
+  const bak = parseBak(bytes, chargerOf(s.deviceId));
   if (String([...bak.order].sort((a, b) => a - b)) !== String(s.memories.flatMap((m, slot) => (m ? [slot] : [])))) throw new Error('The memory list does not match the number of memories');
   const problems = layoutProblems(bak);
   if (problems.length) throw new Error(problems.join(' '));
@@ -533,7 +533,7 @@ export function importSnapshot(text: string): UsbSnapshot {
     system: fromHex(d['system'], SYSTEM_BYTES, 'system'), order: fromHex(d['order'], ORDER_BYTES, 'order'),
     memories: d['memories'].map((m, i) => (m === null ? null : fromHex(m, MEMORY_BYTES, `memory ${i}`))),
   };
-  if (!MODELS.has(s.deviceId)) throw new Error('This USB backup is from a charger this editor does not know');
+  if (!chargerOf(s.deviceId)) throw new Error('This USB backup is from a charger this editor does not know');
   snapshotToBak(s);
   return s;
 }
