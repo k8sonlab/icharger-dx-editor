@@ -3,7 +3,7 @@
 
 import {
   FILE_SIZE, NAME_OFFSET, NAME_END, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, USER_MARKER,
-  diffBytes, getDisplayName, getField, type Bak,
+  diffBytes, getDisplayName, getField, recordOffset, type Bak,
 } from './bak.ts';
 import { BATTERY_TYPES, BATTERY_TYPE_OFFSET, FIELDS, FIELD_BY_KEY, formatValue } from './fields.ts';
 
@@ -47,10 +47,23 @@ function movedSlots(before: number[], after: number[]): number[] {
   return after.filter((s) => !kept.has(s));
 }
 
+/** The settings to check first on a new memory. */
+function summary(bak: Bak, slot: number): string {
+  const show = (key: string) => formatValue(FIELD_BY_KEY.get(key)!, getField(bak, slot, FIELD_BY_KEY.get(key)!));
+  const volts = getField(bak, slot, FIELD_BY_KEY.get('battery_type')!) === 0 ? `, ${show('full_charge_mV')} per cell` : '';
+  return `${show('battery_type')}, cells ${show('cells')}${volts}, charge ${show('charge_current_A')}, discharge ${show('discharge_current_A')}`;
+}
+
 /** Every edit between two versions of the same backup, in words. */
 export function listChanges(before: Bak, after: Bak): ReviewChange[] {
   const out: ReviewChange[] = [];
+  const pos = (i: number) => `Position ${String(i).padStart(2, '0')}`;
+  const kept = after.order.filter((s) => s < before.recordCount); // memories that were already there
   for (const slot of after.order) {
+    if (slot >= before.recordCount) {
+      out.push({ slot, memory: getDisplayName(after, slot).name, label: 'New memory', from: 'Not there', to: `${pos(after.order.indexOf(slot))}: ${summary(after, slot)}` });
+      continue;
+    }
     const memory = getDisplayName(after, slot).name;
     const oldName = getDisplayName(before, slot).name;
     if (oldName !== memory) out.push({ slot, memory, label: 'Name', from: oldName, to: memory });
@@ -63,10 +76,9 @@ export function listChanges(before: Bak, after: Bak): ReviewChange[] {
       }
     }
   }
-  const pos = (i: number) => `Position ${String(i).padStart(2, '0')}`;
   // One move is one line. After several, name every memory whose position changed, so none is left out.
-  const moved = movedSlots(before.order, after.order);
-  const shown = moved.length > 1 ? after.order.filter((s, i) => before.order[i] !== s) : moved;
+  const moved = movedSlots(before.order, kept);
+  const shown = moved.length > 1 ? kept.filter((s, i) => before.order[i] !== s) : moved;
   for (const slot of shown) {
     out.push({
       slot: null, memory: getDisplayName(after, slot).name, label: 'Place in list',
@@ -78,15 +90,34 @@ export function listChanges(before: Bak, after: Bak): ReviewChange[] {
 
 /** Offsets that changed although no known setting lives there. Must be empty before a file is saved. */
 export function unexpectedChanges(before: Bak, after: Bak): number[] {
-  const known = (offset: number): boolean => {
-    if (offset >= ORDER_OFFSET + 2 && offset < ORDER_OFFSET + 2 + before.recordCount) return true;
+  const fieldAt = (r: number) => FIELDS.some((f) => r >= f.offset && r < f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1));
+  const known = (r: number) => (r >= NAME_OFFSET && r < NAME_END) || fieldAt(r);
+  const added = after.recordCount - before.recordCount;
+  const out: number[] = [];
+  // A new memory must be a user memory whose unknown bytes are those of one memory that was already there.
+  for (let slot = before.recordCount; slot < after.recordCount; slot++) {
+    const at = recordOffset(slot);
+    const odd = (source: number) => {
+      const from = recordOffset(source);
+      const bad: number[] = [];
+      for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if (!known(r) && after.bytes[at + r] !== before.bytes[from + r]) bad.push(at + r);
+      return bad;
+    };
+    let best = odd(0);
+    for (let s = 1; s < before.recordCount && best.length; s++) { const o = odd(s); if (o.length < best.length) best = o; }
+    if ((after.bytes[at]! | (after.bytes[at + 1]! << 8)) !== USER_MARKER) out.push(at);
+    out.push(...best);
+  }
+  for (const { offset } of diffBytes(before.bytes, after.bytes)) {
+    if (offset === ORDER_OFFSET && added >= 0 && after.bytes[offset] === after.recordCount) continue;
+    if (offset >= ORDER_OFFSET + 2 && offset < ORDER_OFFSET + 2 + after.recordCount) continue;
     const rel = offset - RECORDS_OFFSET;
-    if (rel < 0 || rel >= before.recordCount * RECORD_SIZE) return false;
-    const r = rel % RECORD_SIZE;
-    if (r >= NAME_OFFSET && r < NAME_END) return true;
-    return FIELDS.some((f) => r >= f.offset && r < f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1));
-  };
-  return diffBytes(before.bytes, after.bytes).map((d) => d.offset).filter((o) => !known(o));
+    if (rel >= 0 && rel < after.recordCount * RECORD_SIZE) {
+      if (rel >= before.recordCount * RECORD_SIZE || known(rel % RECORD_SIZE)) continue;
+    }
+    out.push(offset);
+  }
+  return out;
 }
 
 /** Plain-language cautions about settings that are allowed but deserve a second look. */

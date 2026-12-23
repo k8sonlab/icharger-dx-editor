@@ -5,7 +5,7 @@ import {
   BATTERY_TYPES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem,
   type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { NAME_END, NAME_MAX, NAME_OFFSET, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -14,6 +14,7 @@ interface Session {
   fileName: string;
   original: Bak;
   bak: Bak;
+  baseline: Bak; // the file as opened, plus each added memory as it was when added: what "Undo" returns to
   readOnly: boolean; // unknown charger or firmware: look, but do not save
   slot: number;
   tab: Tab;
@@ -57,7 +58,7 @@ async function openFile(file: File): Promise<void> {
     if (problems.length) throw new Error(problems.join(' '));
     const bak = parseBak(bytes);
     session = {
-      fileName: file.name, original, bak, readOnly: !isKnownCharger(bak),
+      fileName: file.name, original, bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
       slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
     };
     if (session.readOnly) {
@@ -108,7 +109,7 @@ function startScreen(): HTMLElement {
 // ---------- editor ----------
 const RECORD_CHANGED = (s: Session, slot: number) => {
   const o = recordOffset(slot);
-  return !sameBytes(s.bak.bytes.subarray(o, o + RECORD_SIZE), s.original.bytes.subarray(o, o + RECORD_SIZE));
+  return !sameBytes(s.bak.bytes.subarray(o, o + RECORD_SIZE), s.baseline.bytes.subarray(o, o + RECORD_SIZE));
 };
 const batteryName = (s: Session, slot: number) => {
   const t = getField(s.bak, slot, FIELD_BY_KEY.get('battery_type')!);
@@ -128,7 +129,7 @@ function memoryList(s: Session): HTMLElement {
   const list = el('ol', { class: 'memories' });
   s.bak.order.forEach((slot, pos) => {
     const r = records.get(slot)!;
-    const flag = slotInvalid(s, slot) ? 'needs fixing' : RECORD_CHANGED(s, slot) ? 'edited' : '';
+    const flag = slotInvalid(s, slot) ? 'needs fixing' : slot >= s.original.recordCount ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
     list.append(el('li', {
       'data-slot': slot, class: slot === s.slot ? 'selected' : undefined, draggable: s.readOnly ? undefined : 'true',
       ondragstart: (e: DragEvent) => { dragged = slot; e.dataTransfer!.effectAllowed = 'move'; e.dataTransfer!.setData('text/plain', r.name); },
@@ -143,12 +144,15 @@ function memoryList(s: Session): HTMLElement {
       el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot ? 'true' : undefined, onclick: () => { s.slot = slot; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
         el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
         el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
-          el('span', { class: 'meta' }, batteryName(s, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'edited' ? 'edited' : 'bad' }, flag)))),
+          el('span', { class: 'meta' }, batteryName(s, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
       !s.readOnly && el('span', { class: 'move' },
         el('button', { type: 'button', class: 'up', disabled: pos === 0, 'aria-label': `Move ${r.name} up`, onclick: () => move(slot, pos - 1, 'up') }, '↑'),
         el('button', { type: 'button', class: 'down', disabled: pos === s.bak.order.length - 1, 'aria-label': `Move ${r.name} down`, onclick: () => move(slot, pos + 1, 'down') }, '↓'))));
   });
-  return el('nav', { class: 'side', 'aria-label': 'Memories' }, el('h2', {}, `Memories (${s.bak.recordCount})`), list);
+  return el('nav', { class: 'side', 'aria-label': 'Memories' },
+    el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
+      !s.readOnly && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
+    list);
 }
 
 const rangeText = (f: FieldDef): string => {
@@ -162,7 +166,7 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
   const id = `f-${f.key}`;
   const stateKey = `${slot}:${f.key}`;
   const value = getField(bak, slot, f);
-  const before = getField(s.original, slot, f);
+  const before = getField(s.baseline, slot, f);
   const rejected = s.invalid.get(stateKey);
   const otherChemistry = f.lipoOnly && batteryName(s, slot) !== 'LiPo';
   const parent = f.activeWhen && FIELD_BY_KEY.get(f.activeWhen.key)!;
@@ -222,13 +226,13 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
 
 /** Undo copies the original bytes back, so it also works for values the tool would not accept as new input. */
 function restoreBytes(s: Session, offset: number, length: number): void {
-  s.bak.bytes.set(s.original.bytes.subarray(offset, offset + length), offset);
+  s.bak.bytes.set(s.baseline.bytes.subarray(offset, offset + length), offset);
 }
 
 function nameRow(s: Session): HTMLElement {
   const { slot, bak } = s;
   const { name, guessed } = getDisplayName(bak, slot);
-  const before = getDisplayName(s.original, slot).name;
+  const before = getDisplayName(s.baseline, slot).name;
   const builtIn = listRecords(bak)[slot]!.builtIn;
   const stateKey = `${slot}:name`;
   const rejected = s.invalid.get(stateKey);
@@ -267,11 +271,15 @@ function editor(s: Session): HTMLElement {
   return el('section', { class: 'editor', 'aria-label': 'Memory settings' },
     el('div', { class: 'title' },
       el('h1', {}, getDisplayName(s.bak, slot).name || '(no name)'),
+      el('div', { class: 'title-actions' },
+      !s.readOnly && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
+      !s.readOnly && slot >= s.original.recordCount && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
       dirty && !s.readOnly && el('button', { type: 'button', onclick: () => {
         restoreBytes(s, recordOffset(slot), RECORD_SIZE);
         for (const k of [...s.invalid.keys()]) if (k.startsWith(`${slot}:`)) s.invalid.delete(k);
         render();
       } }, 'Undo changes to this memory')),
+    ),
     warn.length > 0 && el('ul', { class: 'cautions' }, ...warn.map((w) => el('li', {}, w))),
     el('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Settings' }, ...TABS.map((t, i) => el('button', {
       type: 'button', role: 'tab', id: `tab-${t}`, 'aria-selected': String(t === s.tab), 'aria-controls': 'panel', tabindex: t === s.tab ? '0' : '-1',
@@ -288,6 +296,65 @@ function editor(s: Session): HTMLElement {
         ...tabFields.filter((f) => (f.section ?? '') === sec).map((f) => fieldRow(s, f))))));
 }
 
+// ---------- adding and removing memories ----------
+function newMemoryDialog(s: Session, from: number): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const records = listRecords(s.bak);
+  const suggest = (slot: number) => {
+    const r = records[slot]!;
+    return (r.builtIn ? `New ${r.name}` : `${r.name} copy`).slice(0, NAME_MAX);
+  };
+  const option = (slot: number) => el('option', { value: slot }, `${records[slot]!.name} (${batteryName(s, slot)})`);
+  const group = (label: string, builtIn: boolean) => {
+    const slots = s.bak.order.filter((x) => records[x]!.builtIn === builtIn);
+    return slots.length > 0 && el('optgroup', { label }, ...slots.map(option));
+  };
+  const name = el('input', { type: 'text', id: 'new-name', maxlength: NAME_MAX, spellcheck: 'false', autocomplete: 'off', value: suggest(from) });
+  let typed = false;
+  name.addEventListener('input', () => { typed = true; });
+  const source = el('select', { id: 'new-source', onchange: () => { if (!typed) name.value = suggest(Number(source.value)); } },
+    group('Default templates (built-in)', true), group('Your memories', false));
+  source.value = String(from);
+  const problem = el('p', { class: 'hint bad', role: 'alert' });
+  dialog.replaceChildren(el('form', { class: 'new-memory', onsubmit: (e: Event) => {
+    e.preventDefault();
+    const src = Number(source.value);
+    try {
+      const slot = addMemory(s.bak, src, name.value);
+      addMemory(s.baseline, src, name.value);
+      s.baseline.bytes.set(s.bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), recordOffset(slot));
+      s.slot = slot;
+      s.tab = 'Setup';
+      dialog.close();
+      render();
+      document.querySelector<HTMLElement>('.selected .pick')?.focus();
+    } catch {
+      problem.textContent = `Enter 1 to ${NAME_MAX} plain characters, without accents or symbols outside ASCII.`;
+    }
+  } },
+    el('h2', { id: 'dialog-title' }, 'New memory'),
+    el('label', { for: 'new-source' }, 'Start from'), source,
+    el('p', { class: 'hint' }, 'All settings are copied. Built-in templates hold what your charger has stored in them.'),
+    el('label', { for: 'new-name' }, 'Name'), name, problem,
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), el('button', { type: 'submit', class: 'primary' }, 'Add memory'))));
+  dialog.showModal();
+  name.select();
+}
+
+function removeMemory(s: Session, slot: number): void {
+  if (!confirm(`Remove the new memory "${getDisplayName(s.bak, slot).name}"?`)) return;
+  removeAddedMemory(s.bak, s.original, slot);
+  removeAddedMemory(s.baseline, s.original, slot);
+  // Later new memories moved down by one, so their pending invalid values move with them.
+  s.invalid = new Map([...s.invalid].flatMap(([key, text]) => {
+    const [at, field] = key.split(':') as [string, string];
+    const n = Number(at);
+    return n === slot ? [] : [[`${n > slot ? n - 1 : n}:${field}`, text] as [string, string]];
+  }));
+  s.slot = s.bak.order[0]!;
+  render();
+}
+
 // ---------- review and download ----------
 function reviewDialog(s: Session): void {
   const dialog = byId('dialog') as HTMLDialogElement;
@@ -302,6 +369,7 @@ function reviewDialog(s: Session): void {
     return;
   }
   const slots = [...new Set(changes.map((c) => c.slot).filter((x): x is number => x !== null))];
+  const added = s.bak.recordCount > s.original.recordCount;
   const warn = slots.flatMap((x) => cautions(s.bak, x).map((w) => `${getDisplayName(s.bak, x).name}: ${w}`));
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
   const save = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
@@ -310,7 +378,9 @@ function reviewDialog(s: Session): void {
     el('div', { class: 'scroll' }, el('table', {},
       el('thead', {}, el('tr', {}, ...['Memory', 'Setting', 'Before', 'After'].map((h) => el('th', { scope: 'col' }, h)))),
       el('tbody', {}, ...changes.map((c) => el('tr', {}, ...[c.memory, c.label, c.from, c.to].map((t) => el('td', {}, t))))))),
-    ...(warn.length ? [el('ul', { class: 'cautions' }, ...warn.map((w) => el('li', {}, w)))] : []),
+    ...(warn.length || added ? [el('ul', { class: 'cautions' },
+      added && el('li', {}, 'Adding memories has not been tested on a charger yet. After restoring, check the whole memory list.'),
+      ...warn.map((w) => el('li', {}, w)))] : []),
     el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: close }, 'Keep editing'), save));
   dialog.showModal();

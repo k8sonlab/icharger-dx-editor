@@ -16,7 +16,8 @@ screen before connecting a battery.** Restoring a file made by this tool has not
 ## Web editor
 Online at <https://dx-editor.k8sonlab.eu> once published (not live yet).
 
-Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, review every
+Open a `.bak`, edit memories in forms that follow the charger's menus, reorder them, add new ones from
+a built-in template or an existing memory, review every
 change, and download a new file. Everything runs in the browser: the file is never uploaded, and the
 page's security policy blocks it from sending data. Files with an unknown header open view-only.
 
@@ -47,6 +48,7 @@ Needs Node.js >= 22.18 and no installed packages.
 node src/cli.ts show   private/orig.bak
 node src/cli.ts set    private/orig.bak private/edited.bak 13 charge_current_A=8.8 charge_mode=fast name=MyPack
 node src/cli.ts move   private/orig.bak private/moved.bak 13 0     # show memory 13 first in the list
+node src/cli.ts copy   private/orig.bak private/added.bak 0 MyNewPack   # new memory from memory 0
 node src/cli.ts export private/orig.bak memories.csv
 node src/cli.ts import private/orig.bak memories.csv private/edited.bak
 node src/cli.ts diff   private/orig.bak private/edited.bak

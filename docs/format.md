@@ -2,6 +2,11 @@
 
 All findings come from one DX8 on firmware 1.19. Other firmware versions have not been checked.
 
+Creating a memory on the charger (seen once, a copy of the built-in LiPo): the record is written after the last
+one, the count at 0x0A00 goes up by one, the new slot is listed right after its source, the marker is `AA 55`
+and the name is written in full. Header bytes 0x1B-0x1D also changed; their meaning is unknown and the tool
+leaves them alone. After a deletion the old record can stay in the file beyond the count.
+
 Status: partial. Derived from one 23,040-byte backup (checked against the owner's DX8_SAVE1.bak on 2026-11-08: 14 records, byte-identical CSV round trip). Little-endian. Erased flash reads 0xFF.
 Verify against your charger firmware (manual mentions v1.17); the layout may change between versions.
 

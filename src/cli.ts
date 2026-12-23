@@ -6,6 +6,7 @@
 //   node src/cli.ts import <in.bak> <edits.csv> <out.bak> [--force]
 //   node src/cli.ts set    <in.bak> <out.bak> <slot> key=value [key=value ...] [--force]
 //   node src/cli.ts move   <in.bak> <out.bak> <slot> <position> [--force]
+//   node src/cli.ts copy   <in.bak> <out.bak> <slot> <name> [--force]
 //   node src/cli.ts diff   <a.bak> <b.bak>
 //
 // Safety: never writes over the input file; refuses to overwrite any existing output
@@ -13,7 +14,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describeOffset, diffBytes, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
+import { addMemory, describeOffset, diffBytes, getDisplayName, listRecords, moveInOrder, parseBak, getField, setField, setName } from './core/bak.ts';
 import { FIELDS, FIELD_BY_KEY, parseFieldInput } from './core/fields.ts';
 import { applyCsv, exportCsv } from './core/csv.ts';
 
@@ -102,6 +103,16 @@ function main(argv: string[]): void {
       console.log(`wrote ${out}. Only the order table changed.`);
       break;
     }
+    case 'copy': {
+      const [inp, out, slotText, name] = rest;
+      if (!inp || !out || slotText === undefined || name === undefined) usage();
+      const bak = load(inp);
+      const slot = addMemory(bak, Number(slotText), name);
+      console.log(`added memory ${slot} "${name}" as a copy of memory ${slotText}`);
+      safeWrite(out, bak.bytes, [inp], force);
+      console.log(`wrote ${out}. Check the memory list on the charger before using a battery.`);
+      break;
+    }
     case 'diff': {
       const [a, b] = rest;
       if (!a || !b) usage();
@@ -122,7 +133,7 @@ function main(argv: string[]): void {
 }
 
 function usage(): never {
-  console.error('usage: show <in.bak> | export <in.bak> <out.csv> | import <in.bak> <edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | diff <a.bak> <b.bak>');
+  console.error('usage: show <in.bak> | export <in.bak> <out.csv> | import <in.bak> <edits.csv> <out.bak> [--force] | set <in.bak> <out.bak> <slot> key=value... [--force] | move <in.bak> <out.bak> <slot> <position> [--force] | copy <in.bak> <out.bak> <slot> <name> [--force] | diff <a.bak> <b.bak>');
   process.exit(2);
 }
 

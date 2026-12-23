@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
+import { addMemory, removeAddedMemory, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, parseFieldInput } from '../src/core/fields.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
@@ -108,4 +108,37 @@ test('no field loses precision in the CSV or on screen', () => {
   assert.equal(applyCsv(bak, exportCsv(bak)).length, 0);
   assert.equal(getField(bak, 0, limit), 12.345);
   assert.equal(formatValue(limit, 12), '12.0 V');
+});
+
+test('a new memory is a copy listed after its source, and removing it restores the file', () => {
+  const before = parseBak(syntheticBak());
+  const after = parseBak(syntheticBak());
+  const slot = addMemory(after, 1, 'LiPo_new'); // source has the lost first letter; the copy is written in full
+  assert.equal(slot, 3);
+  assert.deepEqual(after.order, [1, 3, 0, 2]);
+  const again = parseBak(after.bytes);
+  assert.equal(again.recordCount, 4);
+  assert.deepEqual(layoutProblems(again), []);
+  assert.deepEqual(getDisplayName(again, 3), { name: 'LiPo_new', guessed: false });
+  assert.equal(listRecords(again)[3]!.builtIn, false);
+  assert.equal(getField(again, 3, FIELD_BY_KEY.get('run_counter')!), 0);
+  assert.equal(getField(again, 3, FIELD_BY_KEY.get('charge_current_A')!), 8.9);
+  assert.deepEqual(unexpectedChanges(before, after), []);
+  assert.deepEqual(listChanges(before, after).map((c) => c.label), ['New memory']);
+  after.bytes[recordOffset(3) + 0xf0] = 1; // an unknown byte no existing memory has
+  assert.deepEqual(unexpectedChanges(before, after), [recordOffset(3) + 0xf0]);
+  addMemory(after, 0, 'Second');
+  removeAddedMemory(after, before, 3);
+  assert.equal(getDisplayName(after, 3).name, 'Second');
+  removeAddedMemory(after, before, 3);
+  assert.deepEqual(after.bytes, before.bytes);
+  assert.deepEqual(after.order, before.order);
+  assert.throws(() => removeAddedMemory(after, before, 1), /added since/);
+});
+
+test('a bad name adds nothing', () => {
+  const bak = parseBak(syntheticBak());
+  assert.throws(() => addMemory(bak, 0, ''), /Name/);
+  assert.deepEqual(bak.bytes, syntheticBak());
+  assert.equal(bak.recordCount, 3);
 });

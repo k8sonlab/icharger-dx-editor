@@ -164,6 +164,48 @@ export function moveInOrder(bak: Bak, slot: number, pos: number): void {
   for (let i = 0; i < order.length; i++) bak.bytes[ORDER_OFFSET + 2 + i] = order[i]!;
 }
 
+/**
+ * Adds a user memory as a copy of the one in `source`, the way the charger does it: the record goes after the
+ * last one, the count goes up, it is listed right after its source and its run counter starts at 0.
+ * Returns the new slot.
+ */
+export function addMemory(bak: Bak, source: number, name: string): number {
+  assertSlot(bak, source);
+  const slot = bak.recordCount;
+  if (slot >= MAX_MEMORIES) throw new Error(`The charger holds at most ${MAX_MEMORIES} memories`);
+  const to = recordOffset(slot);
+  const record = bak.bytes.slice(recordOffset(source), recordOffset(source) + RECORD_SIZE);
+  record[0] = USER_MARKER & 0xff;
+  record[1] = USER_MARKER >> 8;
+  record.fill(0, NAME_OFFSET, NAME_END);
+  const counter = FIELD_BY_KEY.get('run_counter')!.offset;
+  record.fill(0, counter, counter + 2);
+  const draft: Bak = { ...bak, bytes: Uint8Array.from(bak.bytes), recordCount: slot + 1 };
+  draft.bytes.set(record, to);
+  setName(draft, slot, name); // throws before anything in `bak` changes
+  bak.bytes.set(draft.bytes.subarray(to, to + RECORD_SIZE), to);
+  bak.recordCount = slot + 1;
+  bak.bytes[ORDER_OFFSET] = bak.recordCount;
+  bak.order = [...bak.order];
+  bak.order.splice(bak.order.indexOf(source) + 1, 0, slot);
+  bak.order.forEach((s, i) => { bak.bytes[ORDER_OFFSET + 2 + i] = s; });
+  return slot;
+}
+
+/** Takes back a memory added with addMemory. Bytes freed by it return to what `original` holds. */
+export function removeAddedMemory(bak: Bak, original: Bak, slot: number): void {
+  assertSlot(bak, slot);
+  if (slot < original.recordCount) throw new Error('Only a memory added since the file was opened can be removed');
+  const last = bak.recordCount - 1;
+  bak.bytes.copyWithin(recordOffset(slot), recordOffset(slot + 1), recordOffset(last + 1));
+  bak.bytes.set(original.bytes.subarray(recordOffset(last), recordOffset(last + 1)), recordOffset(last));
+  bak.order = bak.order.filter((s) => s !== slot).map((s) => (s > slot ? s - 1 : s));
+  bak.order.forEach((s, i) => { bak.bytes[ORDER_OFFSET + 2 + i] = s; });
+  bak.bytes[ORDER_OFFSET + 2 + last] = original.bytes[ORDER_OFFSET + 2 + last]!;
+  bak.recordCount = last;
+  bak.bytes[ORDER_OFFSET] = last;
+}
+
 export interface ByteDiff { offset: number; a: number; b: number }
 
 export function diffBytes(a: Uint8Array, b: Uint8Array): ByteDiff[] {

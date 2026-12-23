@@ -57,7 +57,10 @@ footer a { color: var(--accent); }
 
 .workspace { display: grid; grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr); gap: 1rem; padding: 1rem 1.25rem; align-items: start; }
 .side, .editor { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
-.side h2 { padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
+.side-head { display: flex; gap: .5rem; align-items: center; justify-content: space-between; padding: .5rem .6rem .5rem 1rem; border-bottom: 1px solid var(--line); }
+.title-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.new-memory { display: grid; gap: .5rem; }
+.new-memory input, .new-memory select { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); width: 100%; min-width: 0; }
 .memories { list-style: none; padding: .3rem; overflow-y: auto; max-height: calc(100dvh - 12rem); }
 .memories li { display: flex; align-items: center; border-radius: 6px; border-block: 2px solid transparent; }
 .memories li.over-above { border-top-color: var(--accent); }
