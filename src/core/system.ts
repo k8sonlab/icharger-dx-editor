@@ -73,8 +73,8 @@ export const DX8_SYSTEM: readonly SystemField[] = [
   f('Output power', 'ch1_discharge_power_W', 'CH-1 discharge power limit', 0x27c, 5, 45, { unit: 'W' }),
   f('Output power', 'ch2_charge_power_W', 'CH-2 charge power limit', 0x27a, 5, 1100, { unit: 'W' }),
   f('Output power', 'ch2_discharge_power_W', 'CH-2 discharge power limit', 0x27e, 5, 45, { unit: 'W' }),
-  // 1 = CH-1 was seen. 2 only follows the charger's list order, so it is shown, not written.
-  f('Output power', 'partiality', 'Channel partiality', 0x280, 0, 1, { options: [{ value: 0, label: 'Same' }, { value: 1, label: 'CH-1' }, { value: 2, label: 'CH-2' }] }),
+  // 1 = CH-1 was seen in a backup. 2 = CH-2 is the owner's call, from the charger's list order; no file has shown it.
+  f('Output power', 'partiality', 'Channel partiality', 0x280, 0, 2, { options: [{ value: 0, label: 'Same' }, { value: 1, label: 'CH-1' }, { value: 2, label: 'CH-2' }] }),
   f('Output power', 'anti_spark', 'Anti-sparking of output port', 0x294, 0, 1, { options: ON_OFF }),
   ...[1, 2, 3, 4].flatMap(inputSource),
   f('USB PD', 'usb_pd', 'USB PD', 0x208, 0, 1, { options: ON_OFF }),
