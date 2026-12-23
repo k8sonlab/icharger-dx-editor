@@ -16,10 +16,11 @@
     <div class="actions" id="actions" hidden>
       <!-- Filled from the open file: see render() in main.ts. -->
       <select id="convert" aria-label="Convert to another charger"></select>
-      <button type="button" id="close">Close file</button>
+      <button type="button" id="close">Close</button>
       <button type="button" id="export-json">Export JSON</button>
       <button type="button" id="import-json">Import JSON</button>
       <input type="file" id="json-file" accept=".json,application/json" hidden>
+      <button type="button" id="save-usb" class="primary" hidden>Save USB backup</button>
       <button type="button" id="review" class="primary">Review and save</button>
     </div>
     <select id="theme" aria-label="Light or dark mode">

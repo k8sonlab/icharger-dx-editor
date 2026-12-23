@@ -12,6 +12,8 @@ import { formatSystem, getSystem, systemProblem, systemSize, type SystemField } 
 import { CHARGERS, type Charger } from '../src/core/chargers.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
+import { openCharger, usbSupported } from './hid.ts';
+import { UsbCharger, exportSnapshot, firmwareText, importSnapshot, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -25,12 +27,17 @@ interface Session {
   slot: number;
   tab: Tab;
   setup?: boolean; // the charger setup is shown instead of the selected memory
+  usb?: UsbSnapshot; // read from a charger or a USB backup, so there is no .bak to save
+  live?: boolean; // the live values are shown
   source?: number; // the input source shown in the charger setup, 1 to 4
   invalid: Map<string, string>; // "slot:key" or "setup:key" -> rejected text, kept so the person can correct it
   saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
 }
 
 let session: Session | null = null;
+
+interface Connection { usb: UsbCharger; close(): Promise<void> }
+let connection: Connection | null = null; // the charger on the USB cable, while its session is open
 
 // ---------- small DOM helpers ----------
 type Child = Node | string | null | undefined | false;
@@ -69,6 +76,7 @@ async function openFile(file: File): Promise<void> {
     const problems = layoutProblems(original);
     if (problems.length) throw new Error(problems.join(' '));
     const bak = parseBak(bytes);
+    disconnect();
     session = {
       fileName: file.name, original, bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
       slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
@@ -91,9 +99,117 @@ async function openFile(file: File): Promise<void> {
 function closeFile(): void {
   if (hasUnsaved() && !confirm('Close the file and discard your unsaved changes?')) return;
   openRequest++;
+  disconnect();
   session = null;
   notice(null);
   render();
+}
+
+// ---------- a charger on the USB cable ----------
+function disconnect(): void {
+  const old = connection;
+  connection = null;
+  void old?.close().catch(() => {}); // it may be unplugged already
+}
+
+function showSnapshot(usb: UsbSnapshot, fileName: string, text: string): void {
+  const bak = snapshotToBak(usb);
+  session = {
+    fileName, usb, original: bak, bak, baseline: bak, readOnly: true,
+    slot: bak.order[0]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bak.bytes),
+  };
+  notice(text);
+  render();
+}
+
+async function connectUsb(): Promise<void> {
+  if (connection) return;
+  const request = ++openRequest;
+  const status = byId('usb-status');
+  let mine: Connection | null = null;
+  try {
+    const link = await openCharger(() => {
+      if (!mine || connection !== mine) return;
+      connection = null;
+      if (session) session.live = false;
+      notice('The charger was disconnected. What was read from it is still shown.');
+      render();
+    });
+    if (!link) return; // nothing was picked
+    if (request !== openRequest) { await link.close(); return; }
+    const usb = new UsbCharger(link);
+    mine = { usb, close: () => link.close() };
+    connection = mine;
+    const snapshot = await usb.pull((done, total) => { status.textContent = `Reading memory ${done} of ${total}\u2026`; });
+    if (connection !== mine) return;
+    showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, 'View only: read from the charger over USB. Changes cannot be written back yet.');
+    void pollLive(mine);
+  } catch (e) {
+    if (mine && connection === mine) disconnect();
+    if (request === openRequest) notice(`Could not read the charger. ${(e as Error).message}.`);
+    status.textContent = '';
+  }
+}
+
+async function openUsbBackup(file: File): Promise<void> {
+  const request = ++openRequest;
+  try {
+    if (file.size > 1_000_000) throw new Error('This file is too large to be a USB backup');
+    const usb = importSnapshot(await file.text());
+    if (request !== openRequest) return;
+    disconnect();
+    showSnapshot(usb, file.name, 'View only: this is a USB backup. It cannot be restored to a charger yet.');
+  } catch (e) {
+    if (request === openRequest) notice(`Could not open ${file.name}. ${(e as Error).message}.`);
+  }
+}
+
+const isJson = (f: File) => /\.json$/i.test(f.name);
+
+/** Refreshes the live values about once a second, for as long as this connection is open. */
+async function pollLive(mine: Connection): Promise<void> {
+  while (connection === mine) {
+    if (session?.live && !document.hidden) {
+      try {
+        const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
+        if (connection === mine) document.getElementById('live')?.replaceChildren(...liveChannels(channels));
+      } catch (e) {
+        if (connection !== mine) return;
+        disconnect();
+        if (session) session.live = false;
+        notice(`Live values stopped. ${(e as Error).message}.`);
+        render();
+        return;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+function liveChannels(channels: ChannelStatus[]): HTMLElement[] {
+  return channels.map((c, i) => {
+    // Only "ready" is documented, so the rest is told from the direction of the current.
+    const state = c.run === 0 ? 'Ready' : c.currentA > 0 ? 'Charging' : c.currentA < 0 ? 'Discharging' : `Status ${c.run}`;
+    const item = (label: string, value: string) => [el('dt', {}, label), el('dd', {}, value)];
+    const cells = c.cellsMV;
+    return el('section', { class: 'channel', 'aria-labelledby': `live-${i + 1}` },
+      el('h2', { id: `live-${i + 1}` }, `CH-${i + 1} `, el('span', { class: 'badge' }, state)),
+      el('dl', { class: 'live' },
+        ...item('Voltage', `${c.outputV.toFixed(2)} V`), ...item('Current', `${c.currentA.toFixed(2)} A`),
+        ...item('Capacity', `${c.capacityMAh} mAh`), ...item('Input', `${c.inputV.toFixed(2)} V`),
+        ...item('Temperature', `${c.internalC.toFixed(1)} \u00B0C`),
+        ...(c.run !== 0 && c.error ? item('Error code', String(c.error)) : []),
+        ...cells.flatMap((mv, n) => item(`Cell ${n + 1}`, `${(mv / 1000).toFixed(3)} V`)),
+        ...(cells.length > 1 ? item('Cell difference', `${Math.max(...cells) - Math.min(...cells)} mV`) : [])),
+      cells.length === 0 && el('p', { class: 'hint' }, 'No cells connected.'));
+  });
+}
+
+function liveView(): HTMLElement {
+  return el('section', { class: 'editor', 'aria-label': 'Live values' },
+    el('div', { class: 'title' }, el('h1', {}, 'Live values')),
+    el('p', { class: 'hint' }, 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
+    el('div', { id: 'live', class: 'channels' }, el('p', { class: 'hint' }, 'Reading\u2026')));
 }
 
 /** Text typed into the focused field that has not been stored yet; that happens when the field loses focus. */
@@ -115,9 +231,9 @@ function chargerList(): HTMLElement {
 }
 
 function startScreen(): HTMLElement {
-  const input = el('input', { type: 'file', id: 'file', accept: '.bak,.BAK', class: 'visually-hidden', onchange: () => {
+  const input = el('input', { type: 'file', id: 'file', accept: '.bak,.BAK,.json', class: 'visually-hidden', onchange: () => {
     const f = input.files?.[0];
-    if (f) void openFile(f);
+    if (f) void (isJson(f) ? openUsbBackup(f) : openFile(f));
   } });
   return el('section', { class: 'start' },
     el('h1', {}, 'Edit your battery memories'),
@@ -127,6 +243,13 @@ function startScreen(): HTMLElement {
       input,
       el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
       el('p', {}, 'or drop it anywhere on this page')),
+    el('div', { class: 'drop' },
+      el('button', { type: 'button', id: 'connect', class: 'primary', disabled: !usbSupported, onclick: (e: Event) => {
+        const button = e.currentTarget as HTMLButtonElement;
+        button.disabled = true;
+        void connectUsb().finally(() => { button.disabled = false; });
+      } }, 'Connect a DX8 over USB'),
+      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values. View only for now.' : 'Needs Chrome or Edge on a computer.')),
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
@@ -305,11 +428,12 @@ const listSetupChanges = (s: Session) => (s.bak.charger.system ?? []).some((d) =
 /** The two halves of a backup, for chargers whose setup is known. */
 function viewSwitch(s: Session): HTMLElement {
   const tab = (setup: boolean, id: string, label: string, flag?: Child) =>
-    el('button', { type: 'button', id, 'aria-current': !!s.setup === setup ? 'page' : undefined, onclick: () => { s.setup = setup; render(); byId(id).focus(); } }, label, flag);
+    el('button', { type: 'button', id, 'aria-current': !s.live && !!s.setup === setup ? 'page' : undefined, onclick: () => { s.setup = setup; s.live = false; render(); byId(id).focus(); } }, label, flag);
   return el('nav', { class: 'views', 'aria-label': 'Sections' },
     tab(false, 'memories-tab', 'Battery memories'),
     tab(true, 'setup', 'Charger setup',
-      [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')));
+      [...s.invalid.keys()].some((k) => k.startsWith('setup:')) ? el('b', { class: 'bad' }, 'needs fixing') : listSetupChanges(s) && el('b', { class: 'edited' }, 'edited')),
+    s.usb && connection && el('button', { type: 'button', id: 'live-tab', 'aria-current': s.live ? 'page' : undefined, onclick: () => { s.live = true; render(); byId('live-tab').focus(); } }, 'Live'));
 }
 
 function setupRow(s: Session, d: SystemField, unused = false, label: Child | Child[] = d.label): HTMLElement {
@@ -755,9 +879,9 @@ function render(): void {
   if (s) { // only the DX8 header is known so far; DX12 and DX6 need their own backups first
     const known = isKnownCharger(s.bak);
     const named = s.bak.charger.match.model !== undefined; // the file says which model it is
-    device.textContent = known || named ? s.bak.charger.name : 'Unrecognized charger';
-    device.className = known || named ? 'badge' : 'badge unknown';
-    device.title = named ? 'Named in the file' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
+    device.textContent = s.usb ? modelOf(s.usb) : known || named ? s.bak.charger.name : 'Unrecognized charger';
+    device.className = known || named || s.usb ? 'badge' : 'badge unknown';
+    device.title = s.usb ? 'Named by the charger over USB' : named ? 'Named in the file' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
     // Memories of a recognised file can be copied into a backup of any other charger that has a profile.
     const into = known || named ? CHARGERS.filter((c) => c.id !== s.bak.charger.id) : [];
     const later = ['DX6', 'DX12'];
@@ -768,7 +892,7 @@ function render(): void {
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';
   const setup = !!s.setup && !!s.bak.charger.system;
-  app.replaceChildren(...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));
+  app.replaceChildren(...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(s.live ? [liveView()] : setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));
   const list = document.querySelector('.memories');
   if (list) list.scrollTop = scroll;
   const tabs = document.querySelector<HTMLElement>('.tabs');
@@ -783,6 +907,10 @@ function updateReviewButton(s: Session): void {
   (byId('import-json') as HTMLButtonElement).disabled = s.readOnly;
   const n = listChanges(s.original, s.bak, s.baseline).length;
   const button = byId('review') as HTMLButtonElement;
+  // A USB snapshot is not a .bak, so it is saved in its own format.
+  button.hidden = !!s.usb;
+  byId('convert').hidden = !!s.usb;
+  byId('save-usb').hidden = !s.usb;
   button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0 && !hasDraft());
   button.textContent = n ? `Review and save (${n})` : 'Review and save';
 }
@@ -803,6 +931,11 @@ jsonInput.addEventListener('change', () => {
   jsonInput.value = ''; // so the same file can be chosen again
   if (f && session) void importJson(session, f);
 });
+byId('save-usb').addEventListener('click', () => {
+  if (!session?.usb) return;
+  const now = new Date().toISOString();
+  saveFile(exportSnapshot(session.usb, __APP_VERSION__, now), 'application/json', `${modelOf(session.usb)}-usb-backup-${now.slice(0, 10)}.json`);
+});
 byId('export-json').addEventListener('click', () => { if (session) exportDialog(session); });
 byId('review').addEventListener('click', () => {
   if (!session) return;
@@ -819,8 +952,9 @@ document.addEventListener('drop', (e) => {
   const f = e.dataTransfer?.files[0];
   if (!f) return;
   e.preventDefault();
-  if (!/\.json$/i.test(f.name)) void openFile(f);
+  if (!isJson(f)) void openFile(f);
   else if (session && !session.readOnly) void importJson(session, f);
+  else if (!session) void openUsbBackup(f);
   else notice('Open a .bak file first, then import the JSON into it.');
 });
 window.addEventListener('beforeunload', (e) => { if (hasUnsaved()) e.preventDefault(); });
