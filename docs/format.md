@@ -10,7 +10,7 @@ leaves them alone. After a deletion the old record can stay in the file beyond t
 Status: partial. Derived from one 23,040-byte backup (checked against the owner's DX8_SAVE1.bak on 2026-11-08: 14 records, byte-identical CSV round trip). Little-endian. Erased flash reads 0xFF.
 Verify against your charger firmware (manual mentions v1.17); the layout may change between versions.
 
-## 406 Duo and 4010 Duo (view only)
+## 406 Duo and 4010 Duo
 From one backup of each (2026-12-23). Size, order table, record layout, name handling and field offsets match the DX8 as far as checked: built-in memories hold the same defaults, and cell counts, capacities and currents agree with the memory names.
 
 - The model name is null-terminated ASCII at 0x0E0A (`406DUO`, `4010DUO`), followed at 0x0E1A by what looks like the firmware build date.
@@ -19,7 +19,8 @@ From one backup of each (2026-12-23). Size, order table, record layout, name han
 - Limits differ from the DX8 (40 A, more or fewer cells). Those from the manuals (406DUO V1.2.0, 4010DUO V2.5, at icharger.pl) are in the profiles. Both backups hold things their manual lacks (LiHV, cycle mode 4), so their firmware is newer.
 - Each model is a profile in `src/core/chargers.ts` (how to recognise it, type numbers, limits that differ).
 - Conversion into a DX8 (`src/core/convert.ts`) adds copies of the DX8's own memories and writes only known settings into them.
-- Not checked by a one-setting diff or a restore on either charger.
+- The u16 at 0x0E00 (also at 0x0002) reads as the firmware version: 2109 in both 2.19 backups (builds `Jul  9 2020 16:43:26` on the 406, `16:14:34` on the 4010) and 2108 in the older 406 one (`Dec 12 2016`, taken to be 2.18).
+- Editable, on those three builds only. Not checked by a one-setting diff or a restore on either charger.
 
 ## File map
 | Offset | Size | Content |

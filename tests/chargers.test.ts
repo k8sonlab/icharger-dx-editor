@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { FIELD_BY_KEY, fieldFor, formatValue } from '../src/core/fields.ts';
 import { RECORDS_OFFSET, addMemory, batteryType, getField, moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
 import { CHARGERS, detectCharger } from '../src/core/chargers.ts';
-import { isKnownCharger, layoutProblems } from '../src/core/review.ts';
+import { isKnownCharger, layoutProblems, unexpectedChanges } from '../src/core/review.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
-import { exportJson } from '../src/core/json.ts';
+import { applyJson, exportJson } from '../src/core/json.ts';
 import { syntheticBak, syntheticDuoBak } from './helpers.ts';
 
 test('the charger is told apart by the name in the file', () => {
@@ -28,11 +28,32 @@ test('Duo battery type numbers are read in the Duo order', () => {
   assert.match(formatValue(type, getField(parseBak(bytes), 0, type)), /^Unknown/);
 });
 
-test('a Duo backup can be exported but never changed', () => {
-  const bytes = syntheticDuoBak();
+test('a Duo backup can be edited, and only its own export goes back in', () => {
+  const bak = parseBak(syntheticDuoBak());
+  assert.equal(isKnownCharger(bak), true);
+  const json = exportJson(bak, { appVersion: 't' });
+  assert.equal(JSON.parse(json).model, '4010DUO');
+  setField(bak, 0, 'charge_current_A', 40);
+  assert.equal(getField(bak, 0, FIELD_BY_KEY.get('charge_current_A')!), 40);
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticDuoBak()), bak), []);
+  assert.throws(() => applyJson(parseBak(syntheticDuoBak('406DUO')), json), /does not match/);
+  // Back into the same model: nothing changes, and an edited value arrives.
+  const same = parseBak(syntheticDuoBak());
+  assert.deepEqual(applyJson(same, exportJson(same, { appVersion: 't' })), []);
+  assert.deepEqual(same.bytes, syntheticDuoBak());
+  applyJson(same, exportJson(bak, { appVersion: 't' }));
+  assert.equal(getField(same, 0, FIELD_BY_KEY.get('charge_current_A')!), 40);
+  assert.deepEqual(same.bytes, bak.bytes);
+});
+
+test('both 406 Duo firmware builds can be edited', () => {
+  for (const build of ['Dec 12 2016 11:51:14', 'Jul  9 2020 16:43:26']) assert.equal(isKnownCharger(parseBak(syntheticDuoBak('406DUO', build))), true);
+});
+
+test('a Duo with another firmware is never changed', () => {
+  const bytes = syntheticDuoBak('406DUO', 'Jan  1 2030 00:00:00');
   const bak = parseBak(bytes);
   assert.equal(isKnownCharger(bak), false);
-  assert.equal(JSON.parse(exportJson(bak, { appVersion: 't' })).model, '4010DUO');
   assert.deepEqual(applyCsv(bak, exportCsv(bak)), []);
   for (const write of [
     () => setField(bak, 0, 'charge_current_A', 1),

@@ -61,9 +61,9 @@ function assertSlot(bak: Bak, slot: number): void {
   }
 }
 
-/** Every writer calls this: a view-only charger's file is never changed. */
+/** Every writer calls this: a view-only file is never changed. */
 function assertEditable(bak: Bak): void {
-  if (bak.charger.viewOnly) throw new Error(`${bak.charger.name} backups can be viewed but not changed yet`);
+  if (bak.charger.viewOnly) throw new Error(`This ${bak.charger.name} backup is from a firmware the tool has not seen, so it can be viewed but not changed`);
 }
 
 function nameStart(bak: Bak, slot: number): number {

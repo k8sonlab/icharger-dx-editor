@@ -24,6 +24,7 @@ import { applyJson, exportJson } from './core/json.ts';
 function load(path: string) {
   const bak = parseBak(new Uint8Array(readFileSync(path)));
   for (const w of bak.warnings) console.warn(`warning: ${w}`);
+  if (bak.charger.untried && !bak.charger.viewOnly) console.warn(`warning: no edited ${bak.charger.name} file has been restored on a charger yet`);
   return bak;
 }
 
@@ -45,7 +46,7 @@ function main(argv: string[]): void {
   switch (cmd) {
     case 'show': {
       const bak = load(rest[0] ?? usage());
-      if (bak.charger.viewOnly) console.log(`charger: ${bak.charger.name} (view only)`);
+      if (bak.charger.viewOnly || bak.charger.untried) console.log(`charger: ${bak.charger.name} (${bak.charger.viewOnly ? 'view only' : 'editing not tried on a charger yet'})`);
       console.log(`records: ${bak.recordCount}, display order: [${bak.order.join(', ')}]`);
       for (const r of listRecords(bak)) {
         const vals = FIELDS.map((f) => `${f.key}=${getField(bak, r.slot, f).toFixed(f.decimals)}`).join(' ');

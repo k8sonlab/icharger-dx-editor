@@ -8,8 +8,10 @@ export interface Charger {
   name: string; // as shown to people
   // How a backup is recognised. `build` narrows a profile to one firmware, so list it before the general one.
   match: { model?: string; build?: string; header?: readonly number[] };
+  builds?: readonly string[]; // firmware builds this profile may write to; any other opens view only
   types: readonly BatteryType[]; // battery type byte -> type
-  viewOnly: boolean; // recognised, but nothing is written until a restore has been tried on the charger
+  viewOnly: boolean; // recognised, but nothing is written
+  untried?: boolean; // editable, but no edited file has been restored on this charger yet: say so
   fields: ChargerFields; // limits and choices that differ from the table in fields.ts
 }
 
@@ -41,17 +43,21 @@ const DUO_FIELDS: ChargerFields = {
 // memories in one backup of each.
 const DUO = {
   types: ['LiPo', 'LiIo', 'LiFe', 'NiMH', 'NiCd', 'Pb', 'NiZn', 'LiHV'] as const,
-  viewOnly: true,
+  viewOnly: false,
+  untried: true,
 };
 
 export const CHARGERS: readonly Charger[] = [
   DX8,
   {
     id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, ...DUO,
+    // One entry per accepted firmware, as written at 0x0E1A in its backups: 2.18, then 2.19.
+    builds: ['Dec 12 2016 11:51:14', 'Jul  9 2020 16:43:26'],
     fields: { ...DUO_FIELDS, cells: { ...cells(6), types: { Pb: { min: 0, ...cells(12) } } } },
   },
   {
     id: '4010DUO', name: '4010 Duo', match: { model: '4010DUO' }, ...DUO,
+    builds: ['Jul  9 2020 16:14:34'], // 2.19
     fields: {
       ...DUO_FIELDS,
       // The manual's feature list says 10S for lithium, its setup page 8S.
@@ -73,7 +79,9 @@ function textAt(bytes: Uint8Array, at: number, length: number): string {
 export function detectCharger(bytes: Uint8Array): Charger {
   const model = textAt(bytes, 0x0e0a, 16); // the Duo models write their name here
   const build = textAt(bytes, 0x0e1a, 24); // and here what looks like the firmware's build date
-  return CHARGERS.find((c) => c.match.model === model && (!c.match.build || c.match.build === build)) ?? DX8;
+  const found = CHARGERS.find((c) => c.match.model === model && (!c.match.build || c.match.build === build));
+  if (!found) return DX8;
+  return found.builds && !found.builds.includes(build) ? { ...found, viewOnly: true } : found;
 }
 
 /** False when the file does not carry the header this profile was verified with. */

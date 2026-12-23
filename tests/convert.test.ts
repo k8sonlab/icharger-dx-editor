@@ -42,7 +42,7 @@ test('a value above the DX8 limit stops the memory', () => {
 
 test('only an editable backup can be converted into', () => {
   const source = duo(100);
-  assert.throws(() => planConversion(source, parseBak(syntheticDuoBak('406DUO'))), /can edit/);
+  assert.throws(() => planConversion(source, parseBak(syntheticDuoBak('406DUO'))), /not available yet/);
   assert.throws(() => planConversion(parseBak(syntheticBak()), parseBak(syntheticBak())), /Both files/);
 });
 

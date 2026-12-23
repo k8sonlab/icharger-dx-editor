@@ -26,10 +26,12 @@ export function syntheticBak(): Uint8Array {
 }
 
 /** The same memories as a Duo writes them: its name in the file, another header and its own type numbers. */
-export function syntheticDuoBak(model = '4010DUO'): Uint8Array {
+export function syntheticDuoBak(model = '4010DUO', build = model === '406DUO' ? 'Dec 12 2016 11:51:14' : 'Jul  9 2020 16:14:34'): Uint8Array {
   const b = syntheticBak();
   b.fill(0xff, 0, 0x200);
   for (let i = 0; i < model.length; i++) b[0x0e0a + i] = model.charCodeAt(i);
   b[0x0e0a + model.length] = 0;
+  for (let i = 0; i < build.length; i++) b[0x0e1a + i] = build.charCodeAt(i);
+  b[0x0e1a + build.length] = 0;
   return b;
 }

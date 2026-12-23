@@ -38,7 +38,7 @@ export function applyJson(bak: Bak, text: string): Change[] {
   if (!isObject(data) || data['format'] !== FORMAT || !Array.isArray(data['memories'])) throw new Error('This is not a memory export from this editor');
   const version = data['formatVersion'];
   if (version !== 1 && version !== FORMAT_VERSION) throw new Error(`Format version ${String(data['formatVersion'])} is not supported; it may come from a newer editor`);
-  if (data['model'] !== 'DX8' || !isKnownCharger(bak)) throw new Error(`Exported for "${String(data['model'])}", which does not match the open DX8 backup`);
+  if (data['model'] !== bak.charger.id || !isKnownCharger(bak)) throw new Error(`Exported for "${String(data['model'])}", which does not match the open ${bak.charger.name} backup`);
   const changes: Change[] = [];
   const seen = new Set<number>();
   for (const m of data['memories']) {
