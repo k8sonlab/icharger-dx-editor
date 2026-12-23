@@ -63,7 +63,7 @@ Tried on one DX8 (firmware 1.19, 2026-12-23): a copy was added as memory 22. A s
 the other 21 memories and the setup unchanged.
 
 ## To check
-- A value written over USB, as shown on the charger's screen.
-- Writing from the browser with a real charger; the try above used the same code from Node.js.
+- A changed value (not only a name) as shown on the charger's screen, and changing one from the browser. The tries above ran
+  the same code from Node.js; from the browser, a memory was deleted on a real DX8.
 - Selected input source: register 0x8417 (23) should match 0x22E in a `.bak`. Change it once to confirm.
 - DX12: its device ID and block sizes.
