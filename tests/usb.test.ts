@@ -4,7 +4,7 @@ import { ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, getField, listRecords } from
 import { FIELD_BY_KEY } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
-import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, snapshotToBak, type HidLink } from '../src/core/usb.ts';
+import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, type HidLink } from '../src/core/usb.ts';
 import { syntheticSetupBak } from './helpers.ts';
 
 /**
@@ -21,6 +21,8 @@ class FakeCharger implements HidLink {
   ignoreSelect = false;
   chatter = false; // log reports between the answers
   copy = new Uint8Array(MEMORY_BYTES);
+  listCopy = new Uint8Array(66);
+  onList: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the list does, then 'store'
   unlocked = false;
   silentAfter = Infinity; // stops answering once it has received this many writes
   onOrder: 'store' | 'ignore' | 'damage' = 'store';
@@ -36,6 +38,7 @@ class FakeCharger implements HidLink {
     const word = (at: number) => this.bak[at]! | (this.bak[at + 1]! << 8);
     if (a === 0x8001) return this.selected;
     if (a >= 0x8400 && a < 0x8400 + 90) return word(0x200 + (a - 0x8400) * 2);
+    if (a >= 0x8800 && a < 0x8800 + 33) this.listCopy = this.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66);
     if (a >= 0x8800 && a < 0x8800 + 33) return word(ORDER_OFFSET + (a - 0x8800) * 2);
     if (a >= 0x8c00 && a < 0x8c00 + 96) {
       const at = RECORDS_OFFSET + this.selected * RECORD_SIZE;
@@ -68,9 +71,15 @@ class FakeCharger implements HidLink {
       if (address === 0x8001 && !this.ignoreSelect) this.selected = value;
       if (address === 0x8003) this.unlocked = value === 0x55aa;
       if (address >= 0x8c00) values.forEach((v, i) => { this.copy[(address - 0x8c00 + i) * 2] = v & 0xff; this.copy[(address - 0x8c00 + i) * 2 + 1] = v >> 8; });
-      if (address === 0x8004) {
-        assert.equal(value, 5, 'an order that this program must never give');
-        if (!this.unlocked) { answer(fn | 0x80, 4); return; }
+      if (address >= 0x8800 && address < 0x8c00) values.forEach((v, i) => { this.listCopy[(address - 0x8800 + i) * 2] = v & 0xff; this.listCopy[(address - 0x8800 + i) * 2 + 1] = v >> 8; });
+      if (address === 0x8004) assert.ok(value === 4 || value === 5, 'an order that this program must never give');
+      if (address === 0x8004 && !this.unlocked) { answer(fn | 0x80, 4); return; }
+      if (address === 0x8004 && value === 4) {
+        const does = this.onList.shift() ?? 'store';
+        if (does === 'damage') this.listCopy[2]! ^= 1;
+        if (does !== 'ignore') this.bak.set(this.listCopy, ORDER_OFFSET);
+      }
+      if (address === 0x8004 && value === 5) {
         if (this.onOrder === 'damage') this.copy[0x62]! ^= 1;
         if (this.onOrder !== 'ignore') this.bak.set(this.copy, RECORDS_OFFSET + this.selected * RECORD_SIZE);
       }
@@ -280,6 +289,96 @@ test('USB write: only for firmware it was made for', () => {
   assert.equal(canWrite({ deviceId: 0xa6, firmware: 1109 }), true);
   assert.equal(canWrite({ deviceId: 0xa6, firmware: 1110 }), false);
   assert.equal(canWrite({ deviceId: 64, firmware: 1109 }), false);
+});
+
+/** A copy of memory 1 with another name, listed right after it. */
+function addition(fake: FakeCharger): { before: Uint8Array; after: Uint8Array; memory: Uint8Array } {
+  const before = fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66);
+  const memory = fake.bak.slice(RECORDS_OFFSET + RECORD_SIZE, RECORDS_OFFSET + RECORD_SIZE + MEMORY_BYTES);
+  memory.set(Buffer.from('USB_TEST\0'), 2);
+  return { before, after: listWith(before, [1, 3, 0, 2]), memory };
+}
+
+test('USB add: the memory goes in the next slot and in the list, and nothing else changes', async () => {
+  const fake = new FakeCharger();
+  const expected = Uint8Array.from(fake.bak);
+  const { before, after, memory } = addition(fake);
+  const usb = new UsbCharger(fake);
+  await usb.addMemory(before, after, memory);
+  expected.set(memory, RECORDS_OFFSET + 3 * RECORD_SIZE);
+  expected.set([4, 0, 1, 3, 0, 2], ORDER_OFFSET);
+  assert.deepEqual(fake.bak, expected);
+  assert.equal(fake.selected, 2);
+  assert.equal(fake.unlocked, false);
+  const bak = snapshotToBak(await usb.pull());
+  assert.deepEqual(bak.order.map((s) => listRecords(bak)[s]!.name), ['LiPo_test', 'USB_TEST', 'LiPo', 'LiFe']);
+});
+
+test('USB add: taking it back restores the list', async () => {
+  const fake = new FakeCharger();
+  const { before, after, memory } = addition(fake);
+  const usb = new UsbCharger(fake);
+  await usb.addMemory(before, after, memory);
+  await assert.rejects(usb.removeAdded(before, after, fake.bak.slice(RECORDS_OFFSET + RECORD_SIZE, RECORDS_OFFSET + RECORD_SIZE + MEMORY_BYTES)), /changed on the charger/);
+  await usb.removeAdded(before, after, memory);
+  assert.deepEqual(fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66), before);
+  assert.equal((await usb.pull()).memories.length, 3);
+});
+
+test('USB add: refused when the list changed, a channel is in use, or the list does more than add one', async () => {
+  const refused = async (change: (f: FakeCharger, a: ReturnType<typeof addition>) => void, message: RegExp) => {
+    const fake = new FakeCharger();
+    const a = addition(fake);
+    change(fake, a);
+    const stored = Uint8Array.from(fake.bak);
+    await assert.rejects(new UsbCharger(fake).addMemory(a.before, a.after, a.memory), (e: Error) => message.test(e.message) && !(e instanceof WriteError));
+    assert.deepEqual(fake.bak, stored);
+    assert.ok(fake.writes.every(([address]) => address === 0x8001));
+  };
+  await refused((f) => { f.bak.set([0, 1], ORDER_OFFSET + 2); }, /list was changed/);
+  await refused((f) => f.input.set(0x137, 7), /in use/);
+  await refused((f) => f.input.set(7, 1110), /not supported/);
+  await refused((_, a) => { a.after = listWith(a.before, [1, 3, 2, 0]); }, /more than adding/); // also moves two
+  await refused((_, a) => { a.after[60] = 1; }, /more than adding/);
+  await refused((_, a) => { a.memory[0] = 0; a.memory[1] = 0; }, /your own/);
+  await refused((f) => { f.ignoreSelect = true; }, /did not select/);
+  assert.throws(() => listWith(new Uint8Array(66), [0, 0]), /damaged/);
+});
+
+test('USB add: a memory that was not stored well never gets into the list', async () => {
+  const fake = new FakeCharger();
+  fake.onOrder = 'damage';
+  const { before, after, memory } = addition(fake);
+  await assert.rejects(new UsbCharger(fake).addMemory(before, after, memory), (e: WriteError) => /did not store/.test(e.message) && !e.maybeChanged);
+  assert.deepEqual(fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66), before);
+});
+
+test('USB add: a wrong list is replaced by the old one at once', async () => {
+  for (const [onList, message, maybeChanged] of [
+    [['ignore'], /did not store the new list/, false],
+    [['damage'], /old list was put back/, false],
+    [['damage', 'ignore'], /another list/, true],
+  ] as const) {
+    const fake = new FakeCharger();
+    fake.onList = [...onList];
+    const { before, after, memory } = addition(fake);
+    await assert.rejects(new UsbCharger(fake).addMemory(before, after, memory), (e: WriteError) => message.test(e.message) && e.maybeChanged === maybeChanged);
+    assert.equal(String(fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66)) === String(before), !maybeChanged);
+  }
+});
+
+test('USB add: a connection lost half way says whether the list may have changed', async () => {
+  const whole = new FakeCharger();
+  const a = addition(whole);
+  await new UsbCharger(whole).addMemory(a.before, a.after, a.memory);
+  const listOrder = whole.writes.findIndex(([address, value]) => address === 0x8004 && value === 4) + 1;
+  for (let n = 2; n <= listOrder; n++) {
+    const fake = new FakeCharger();
+    fake.silentAfter = n;
+    const { before, after, memory } = addition(fake);
+    await assert.rejects(new UsbCharger(fake, 20).addMemory(before, after, memory), (e: WriteError) => e instanceof WriteError && e.maybeChanged === (n === listOrder));
+    assert.deepEqual(fake.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66), n === listOrder ? after : before);
+  }
 });
 
 test('USB: firmware as the charger shows it', () => {

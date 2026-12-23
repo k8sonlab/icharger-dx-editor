@@ -1,8 +1,9 @@
 // Reading and writing a charger over USB (Modbus inside 64-byte HID reports). Browser-safe, no Node-only APIs.
 // Frame layout and addresses come from Junsi's "iCharger MODBUS Protocol (V2.1)"; see docs/usb.md.
 //
-// Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory() is the
-// one function that changes a setting. Every write goes through mayWrite(), which knows no other addresses.
+// Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory(),
+// addMemory() and removeAdded() change what is stored. Every write goes through mayWrite(), which knows no other
+// addresses.
 
 import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, type Bak } from './bak.ts';
 import { layoutProblems } from './review.ts';
@@ -26,6 +27,7 @@ const ORDER_LOCK = 0x8003;
 const GIVE_ORDER = 0x8004;
 const UNLOCK = 0x55aa;
 const LOCK = 0;
+const SAVE_LIST = 4; // stores the list at 0x8800 for good
 const SAVE_MEMORY = 5; // stores the memory at 0x8C00 for good. 1 (run) and the others are not used.
 
 const SYSTEM_BYTES = 0xb4; // the block at 0x0200 of a .bak
@@ -81,7 +83,8 @@ export const canWrite = (c: { deviceId: number; firmware: number }) => WRITABLE.
 function mayWrite(address: number, values: readonly number[]): boolean {
   if (address === SELECT_MEMORY) return values.length === 1 && values[0]! < MAX_MEMORIES;
   if (address === ORDER_LOCK) return values.length === 1 && (values[0] === UNLOCK || values[0] === LOCK);
-  if (address === GIVE_ORDER) return values.length === 1 && values[0] === SAVE_MEMORY;
+  if (address === GIVE_ORDER) return values.length === 1 && (values[0] === SAVE_MEMORY || values[0] === SAVE_LIST);
+  if (address >= ORDER && address < MEMORY) return values.length > 0 && address + values.length <= ORDER + ORDER_BYTES / 2;
   return address >= MEMORY && values.length > 0 && address + values.length <= MEMORY + MEMORY_BYTES / 2;
 }
 
@@ -97,6 +100,26 @@ export class WriteError extends Error {
     this.found = found;
   }
 }
+
+/** The slots in a list block, in display order. Throws unless it names every memory exactly once. */
+function listed(list: Uint8Array): number[] {
+  const slots = Array.from(list.subarray(2, 2 + list[0]!));
+  if (list.length !== ORDER_BYTES || list[0]! < 1 || list[0]! > MAX_MEMORIES || [...slots].sort((a, b) => a - b).some((v, i) => v !== i)) {
+    throw new Error('The memory list is damaged');
+  }
+  return slots;
+}
+
+/** `list` with another order. The bytes behind the last entry stay as they are. */
+export function listWith(list: Uint8Array, order: readonly number[]): Uint8Array {
+  const out = Uint8Array.from(list);
+  out[0] = order.length;
+  out.set(order, 2);
+  listed(out);
+  return out;
+}
+
+const isUserMemory = (m: Uint8Array) => (m[0]! | (m[1]! << 8)) === USER_MARKER;
 
 const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -247,12 +270,8 @@ export class UsbCharger {
 
   private async replaceMemory(slot: number, expected: Uint8Array, next: Uint8Array): Promise<void> {
     if (expected.length !== MEMORY_BYTES || next.length !== MEMORY_BYTES) throw new Error('A memory has another size than expected');
-    for (const m of [expected, next]) if ((m[0]! | (m[1]! << 8)) !== USER_MARKER) throw new Error('Built-in memories are not written');
-    const info = await this.info();
-    if (!canWrite(info) || info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
-      throw new Error('Writing is not supported for this charger or its firmware yet');
-    }
-    await this.assertIdle();
+    if (!isUserMemory(expected) || !isUserMemory(next)) throw new Error('Built-in memories are not written');
+    await this.assertWritable();
     const count = (await this.readBytes(ORDER, 2))[0]!;
     if (!Number.isInteger(slot) || slot < 0 || slot >= count || count > MAX_MEMORIES) throw new Error(`The charger has no memory ${slot}`);
     const [selected] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
@@ -264,14 +283,7 @@ export class UsbCharger {
         throw new Error('This memory was changed on the charger since it was read. Connect again to get the current version');
       }
       started = true;
-      // Nothing is read between here and the order: a read could load the stored memory over the new bytes.
-      for (let at = 0; at < MEMORY_BYTES / 2; at += MAX_WRITE) {
-        const n = Math.min(MAX_WRITE, MEMORY_BYTES / 2 - at);
-        await this.write(MEMORY + at, Array.from({ length: n }, (_, i) => next[2 * (at + i)]! | (next[2 * (at + i) + 1]! << 8)));
-      }
-      await this.write(ORDER_LOCK, [UNLOCK]);
-      ordered = true;
-      try { await this.write(GIVE_ORDER, [SAVE_MEMORY]); } finally { if (!this.failed) await this.write(ORDER_LOCK, [LOCK]); }
+      await this.save(MEMORY, next, SAVE_MEMORY, () => { ordered = true; });
       const found = await this.stored(slot, count);
       if (!same(found, next)) {
         throw same(found, expected)
@@ -286,6 +298,101 @@ export class UsbCharger {
     } finally {
       if (!this.failed) await this.selectMemory(selected!).catch(() => {}); // the outcome above matters more
     }
+  }
+
+  private async assertWritable(): Promise<void> {
+    const info = await this.info();
+    if (!canWrite(info) || info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
+      throw new Error('Writing is not supported for this charger or its firmware yet');
+    }
+    await this.assertIdle();
+  }
+
+  /** Sends a block and has it stored. `ordering` runs just before the point from which the stored bytes may change. */
+  private async save(address: number, bytes: Uint8Array, order: number, ordering: () => void): Promise<void> {
+    // Nothing is read between here and the order: a read could load the stored block over the new bytes.
+    for (let at = 0; at < bytes.length / 2; at += MAX_WRITE) {
+      const n = Math.min(MAX_WRITE, bytes.length / 2 - at);
+      await this.write(address + at, Array.from({ length: n }, (_, i) => bytes[2 * (at + i)]! | (bytes[2 * (at + i) + 1]! << 8)));
+    }
+    await this.write(ORDER_LOCK, [UNLOCK]);
+    ordering();
+    try { await this.write(GIVE_ORDER, [order]); } finally { if (!this.failed) await this.write(ORDER_LOCK, [LOCK]); }
+  }
+
+  /**
+   * Adds a user memory in the next free slot. `before` is the list the charger should hold now, `after` the same list
+   * with the new slot in it. The memory is stored and checked first; until the list names it, the charger ignores it.
+   */
+  addMemory(before: Uint8Array, after: Uint8Array, memory: Uint8Array): Promise<void> {
+    return this.alone(async () => {
+      const slot = listed(before).length;
+      if (!same(listWith(before, listed(after)), after) || String(listed(after).filter((s) => s !== slot)) !== String(listed(before))) {
+        throw new Error('The new list changes more than adding one memory');
+      }
+      if (memory.length !== MEMORY_BYTES || !isUserMemory(memory)) throw new Error('Only a memory of your own can be added');
+      await this.assertWritable();
+      await this.assertList(before);
+      const [selected] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
+      try {
+        await this.selectMemory(slot);
+        try {
+          await this.save(MEMORY, memory, SAVE_MEMORY, () => {});
+          if (!same(await this.stored(slot, slot + 1), memory)) throw new Error('The charger did not store the new memory as sent');
+        } catch (e) { throw new WriteError((e as Error).message, false); } // not in the list, so not in use
+        await this.saveList(before, after);
+      } finally {
+        if (!this.failed) await this.selectMemory(selected!).catch(() => {});
+      }
+    });
+  }
+
+  /** Takes back addMemory(): the list is as before, and the slot is free again. Refused when either was changed since. */
+  removeAdded(before: Uint8Array, after: Uint8Array, memory: Uint8Array): Promise<void> {
+    return this.alone(async () => {
+      const slot = listed(before).length;
+      if (String(listed(after).filter((s) => s !== slot)) !== String(listed(before)) || !isUserMemory(memory)) throw new Error('This is not the memory that was added');
+      await this.assertWritable();
+      await this.assertList(after);
+      const [selected] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
+      try {
+        await this.selectMemory(slot);
+        if (!same(await this.readBytes(MEMORY, MEMORY_BYTES), memory)) throw new Error('This memory was changed on the charger since it was added');
+        await this.selectMemory(0); // not the one that goes
+        await this.saveList(after, before);
+      } finally {
+        if (!this.failed) await this.selectMemory(selected === slot ? 0 : selected!).catch(() => {});
+      }
+    });
+  }
+
+  private async assertList(expected: Uint8Array): Promise<void> {
+    if (!same(await this.readBytes(ORDER, ORDER_BYTES), expected)) {
+      throw new Error('The memory list was changed on the charger since it was read. Connect again to get the current version');
+    }
+  }
+
+  /** Replaces the list. If the charger ends up with any other list than these two, the old one is put back at once. */
+  private async saveList(old: Uint8Array, next: Uint8Array): Promise<void> {
+    let ordered = false;
+    let reason = 'The charger stored another list than was sent';
+    try { await this.save(ORDER, next, SAVE_LIST, () => { ordered = true; }); } catch (e) {
+      reason = (e as Error).message;
+      if (this.failed) throw new WriteError(reason, ordered);
+    }
+    let found: Uint8Array | null = null;
+    try {
+      found = await this.readBytes(ORDER, ORDER_BYTES);
+      if (same(found, next)) return;
+      if (same(found, old)) throw new WriteError('The charger did not store the new list', false);
+      await this.save(ORDER, old, SAVE_LIST, () => {});
+      found = await this.readBytes(ORDER, ORDER_BYTES);
+    } catch (e) {
+      if (e instanceof WriteError) throw e;
+      throw new WriteError(reason, true, found);
+    }
+    if (same(found, old)) throw new WriteError(`${reason}, so the old list was put back`, false);
+    throw new WriteError(reason, true, found);
   }
 
   /** The memory as stored. Visiting another memory first makes sure that it is not just the copy that was written. */

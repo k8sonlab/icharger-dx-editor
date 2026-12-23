@@ -30,7 +30,8 @@ Live values, by register offset: 4 current (10 mA, signed), 5 input and 6 output
 ## Safety
 - Reading writes only 0x8001, the memory selection. It is put back afterwards.
 - `mayWrite()` lists every register and value that can be written: the memory selection, the 96 registers of the
-  selected memory, the order lock, and order 5. Starting a channel, the charger setup and the order table are not in it.
+  selected memory, the 33 of the memory list, the order lock, and orders 4 and 5. Starting a channel and the charger
+  setup are not in it.
 - Writing needs a model and firmware listed in `WRITABLE`.
 - A pull is refused unless both channels are ready and without current.
 - After a missing answer the connection is dropped, so that a late reply is never taken for another one.
@@ -44,6 +45,15 @@ visit another memory, select this one again, read it and compare all 192 bytes; 
 
 The sequence comes from Junsi's document. Tried on one DX8 (firmware 1.19, 2026-12-23): one capacity was changed, read back
 and restored. The other memories, the list and the setup stayed the same.
+
+## Adding a memory
+`addMemory()` selects the slot after the last one, stores the memory there (order 5) and checks it. Only then does it write
+the list at 0x8800, in blocks of 28 and 5 registers, store it with order 4 and read it back. If the charger holds any
+other list than the old or the new one, the old list is put back at once. `removeAdded()` writes the old list again; the
+memory's bytes stay in the free slot.
+
+Tried on one DX8 (firmware 1.19, 2026-12-23): a copy was added as memory 22. A separate read showed it in the list, with
+the other 21 memories and the setup unchanged. `removeAdded()` has not been tried on a real charger.
 
 ## To check
 - A value written over USB, as shown on the charger's screen.

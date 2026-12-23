@@ -14,7 +14,7 @@ import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
-import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
+import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -39,7 +39,10 @@ interface Session {
 }
 
 /** One memory on the charger, before and after a write. */
-interface MemoryWrite { slot: number; before: Uint8Array; after: Uint8Array }
+interface MemoryWrite {
+  slot: number; before: Uint8Array; after: Uint8Array;
+  add?: { before: Uint8Array; after: Uint8Array }; // a new memory: the charger's list without and with it
+}
 
 let session: Session | null = null;
 let writing = false; // a memory is being written: no live values, and no leaving the page unasked
@@ -160,7 +163,7 @@ async function connectUsb(): Promise<void> {
     if (connection !== mine) return;
     const editable = canWrite(snapshot);
     showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, editable
-      ? 'Connected over USB. You can edit your own memories and write them to the charger. Built-in memories, the list and the charger setup are view only for now.'
+      ? 'Connected over USB. You can add memories, edit your own and write them to the charger. Built-in memories, the order of the list and the charger setup are view only for now.'
       : 'View only: writing over USB has not been tried with this firmware.', !editable);
     void pollLive(mine);
   } catch (e) {
@@ -286,7 +289,7 @@ function startScreen(): HTMLElement {
         button.disabled = true;
         void connectUsb().finally(() => { button.disabled = false; });
       } }, 'Connect a DX8 over USB'),
-      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values. Edit your own memories and write them back.' : 'Needs Chrome or Edge on a computer.')),
+      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values. Add or edit your own memories and write them back.' : 'Needs Chrome or Edge on a computer.')),
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
@@ -322,7 +325,7 @@ function memoryList(s: Session): HTMLElement {
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
-      !s.readOnly && !s.usb && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
+      !s.readOnly && el('button', { type: 'button', id: 'new-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, s.slot) }, 'New memory')),
     list);
 }
 
@@ -641,7 +644,7 @@ function editor(s: Session): HTMLElement {
     el('div', { class: 'title' },
       el('h1', {}, getDisplayName(s.bak, slot).name || '(no name)'),
       el('div', { class: 'title-actions' },
-      !s.readOnly && !s.usb && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
+      !s.readOnly && el('button', { type: 'button', id: 'copy-memory', disabled: s.bak.recordCount >= MAX_MEMORIES, onclick: () => newMemoryDialog(s, slot) }, 'Copy'),
       !s.readOnly && slot >= s.original.recordCount && el('button', { type: 'button', id: 'remove-memory', onclick: () => removeMemory(s, slot) }, 'Remove new memory'),
       dirty && !s.readOnly && el('button', { type: 'button', id: 'undo-memory', onclick: () => {
         restoreBytes(s, recordOffset(slot), RECORD_SIZE);
@@ -738,6 +741,11 @@ function newMemoryDialog(s: Session, from: number): void {
 
 function removeMemory(s: Session, slot: number): void {
   if (!confirm(`Remove the new memory "${getDisplayName(s.bak, slot).name}"?`)) return;
+  dropAdded(s, slot);
+  render();
+}
+
+function dropAdded(s: Session, slot: number): void {
   removeAddedMemory(s.bak, s.original, slot);
   removeAddedMemory(s.baseline, s.original, slot);
   // Later new memories moved down by one, so their pending invalid values move with them.
@@ -748,7 +756,6 @@ function removeMemory(s: Session, slot: number): void {
     return n === slot ? [] : [[`${n > slot ? n - 1 : n}:${field}`, text] as [string, string]];
   }));
   s.slot = s.bak.order[0]!;
-  render();
 }
 
 // ---------- JSON export and import ----------
@@ -891,7 +898,8 @@ function reviewDialog(s: Session): void {
     ? el('button', { type: 'button', class: 'primary', id: 'write', disabled: true, onclick: () => {
       s.backupOffered = true;
       if (backup?.checked) saveUsbBackup(s);
-      void writeMemories(s, slots.map((slot) => ({ slot, before: memoryBytes(s.original, slot), after: memoryBytes(s.bak, slot) })));
+      // New memories last and in slot order, because each goes into the charger's next free slot.
+      void writeMemories(s, [...slots].sort((a, b) => a - b).map((slot) => ({ slot, before: memoryBytes(s.original, slot), after: memoryBytes(s.bak, slot) })));
     } }, 'Write to charger')
     : el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
   dialog.replaceChildren(
@@ -901,7 +909,7 @@ function reviewDialog(s: Session): void {
       el('tbody', {}, ...changes.map((c) => el('tr', {}, ...[c.memory, c.label, c.from, c.to].map((t) => el('td', {}, t))))))),
     ...(warn.length || added || s.bak.charger.untried ? [el('ul', { class: 'cautions' },
       s.bak.charger.untried && el('li', {}, `No edited ${s.bak.charger.name} file has been restored on a charger yet.`),
-      added && el('li', {}, `${s.bak.charger.untried ? 'Adding memories has not been tested on this charger yet. ' : ''}After restoring, check the whole memory list.`),
+      added && el('li', {}, `${s.bak.charger.untried ? 'Adding memories has not been tested on this charger yet. ' : ''}${s.usb ? 'Afterwards' : 'After restoring'}, check the whole memory list.`),
       ...warn.map((w) => el('li', {}, w)))] : []),
     ...(backup ? [el('label', { class: 'ack', for: 'backup-first' }, backup, el('span', {}, 'Save a USB backup first. Without one, the old version is lost when this page closes.'))] : []),
     el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, s.usb
@@ -920,15 +928,33 @@ function saveUsbBackup(s: Session): void {
 }
 
 /** Records what the charger holds now, so that it is no longer listed as a change. */
-function nowStored(s: Session, slot: number, bytes: Uint8Array): void {
-  s.usb!.memories[slot] = Uint8Array.from(bytes);
-  for (const b of [s.original.bytes, s.baseline.bytes, s.saved]) b.set(bytes, recordOffset(slot));
+function nowStored(s: Session, w: MemoryWrite, undoing: boolean): void {
+  const usb = s.usb!;
+  const removed = w.add && undoing;
+  if (w.add) usb.order = Uint8Array.from(undoing ? w.add.before : w.add.after);
+  if (removed) usb.memories.length = w.slot;
+  else usb.memories[w.slot] = Uint8Array.from(w.after);
+  s.original = snapshotToBak(usb);
+  s.saved = Uint8Array.from(s.original.bytes);
+  if (removed) { dropAdded(s, w.slot); return; }
+  s.baseline.bytes.set(w.after, recordOffset(w.slot));
+  if (undoing) s.bak.bytes.set(w.after, recordOffset(w.slot));
+}
+
+/** Sends one write or takes it back. For a new memory it also works out the list, which grows with each one. */
+async function send(s: Session, usb: UsbCharger, w: MemoryWrite, undoing: boolean): Promise<void> {
+  if (undoing && w.add) return usb.removeAdded(w.add.before, w.add.after, w.before);
+  if (undoing || w.slot < s.original.recordCount) return usb.writeMemory(w.slot, w.before, w.after);
+  const before = Uint8Array.from(s.usb!.order);
+  w.add = { before, after: listWith(before, s.bak.order.filter((x) => x <= w.slot)) };
+  return usb.addMemory(w.add.before, w.add.after, w.after);
 }
 
 /** Writes the memories one by one, in the open dialog. Stops at the first that does not end well. */
 async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false): Promise<void> {
   const dialog = byId('dialog') as HTMLDialogElement;
-  const name = (w: MemoryWrite) => getDisplayName(s.original, w.slot).name || '(no name)';
+  const names = new Map(writes.map((w) => [w.slot, getDisplayName(s.bak, w.slot).name || '(no name)'])); // an undo can remove one
+  const name = (w: MemoryWrite) => names.get(w.slot)!;
   const status = el('p', { role: 'status' }, 'Starting\u2026');
   const show = (title: string, body: Child[], ...buttons: Child[]) => {
     dialog.replaceChildren(el('h2', { id: 'dialog-title' }, title), ...body.filter((c): c is Node | string => !!c),
@@ -937,9 +963,9 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   };
   const closeButton = (label: string) => el('button', { type: 'button', class: 'primary', onclick: () => dialog.close() }, label);
   const mine = connection;
-  // The last look before anything is sent: only known settings of user memories that were already there.
+  // The last look before anything is sent: only known settings, and new memories made from one that was there.
   const problem = !mine ? 'The charger is not connected.'
-    : !undoing && (unexpectedChanges(s.original, s.bak).length || layoutProblems(parseBak(s.bak.bytes)).length || s.bak.recordCount !== s.original.recordCount)
+    : !undoing && (unexpectedChanges(s.original, s.bak).length || layoutProblems(parseBak(s.bak.bytes)).length || s.bak.recordCount < s.original.recordCount)
       ? 'A safety check found a change outside the known settings. Please report this problem.' : null;
   if (!mine || problem) { show('Nothing was written', [el('p', {}, problem)], closeButton('Close')); return; }
 
@@ -952,36 +978,37 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   for (const w of writes) {
     status.textContent = `${name(w)} (${done.length + 1} of ${writes.length})`;
     try {
-      await mine.usb.writeMemory(w.slot, w.before, w.after);
-      nowStored(s, w.slot, w.after);
+      await send(s, mine.usb, w, undoing);
+      nowStored(s, w, undoing);
       done.push(w);
     } catch (error) { failure = { at: w, error: error as Error }; break; }
   }
   writing = false;
   dialog.removeEventListener('cancel', stay);
   if (undoing) {
-    for (const w of done) s.bak.bytes.set(w.after, recordOffset(w.slot));
     s.lastWrite = s.lastWrite?.filter((w) => !done.some((d) => d.slot === w.slot));
   } else if (done.length) s.lastWrite = done;
   if (connection === mine && !mine.usb.usable) disconnect();
   if (connection !== mine) lostCharger(s);
   render();
 
-  const names = done.map(name).join(', ');
-  const verified = done.length > 0 && el('p', {}, `${undoing ? 'Put back' : 'Written'} and read back without a difference: ${names}.`);
+  const verified = done.length > 0 && el('p', {}, `${undoing ? 'Put back' : 'Written'} and read back without a difference: ${done.map(name).join(', ')}.`);
   if (!failure) {
     show(undoing ? 'The old version is back' : 'Written to the charger', [verified, el('p', {}, 'Check the values on the charger before you connect a battery.')], closeButton('Done'));
     return;
   }
   const { at, error } = failure;
   const found = error instanceof WriteError ? error.found : null;
-  const outcome = !(error instanceof WriteError) ? `${name(at)} was not written.`
+  const outcome = at.add ? (error instanceof WriteError && error.maybeChanged
+    ? 'The memory list may be damaged. Do not use the charger until you have checked every memory in its list.'
+    : `${name(at)} was not ${undoing ? 'removed' : 'added'}, and the list is as before.`)
+    : !(error instanceof WriteError) ? `${name(at)} was not written.`
     : !error.maybeChanged ? `${name(at)} still has its old version on the charger.`
       : `${name(at)} may be damaged on the charger. Do not use it until you have checked it there.`;
   const old = undoing ? at.after : at.before;
   show('The write was stopped', [verified, el('p', { class: 'hint bad', role: 'alert' }, `${error.message}. ${outcome}`)],
     closeButton('Close'),
-    found && connection === mine && el('button', { type: 'button', class: 'primary', onclick: () => {
+    found && !at.add && connection === mine && el('button', { type: 'button', class: 'primary', onclick: () => {
       void writeMemories(s, [{ slot: at.slot, before: found, after: old }], true);
     } }, 'Put the old version back'));
 }
@@ -990,15 +1017,16 @@ function undoWriteDialog(s: Session): void {
   const writes = s.lastWrite;
   if (!writes?.length) return;
   const dialog = byId('dialog') as HTMLDialogElement;
-  const names = writes.map((w) => getDisplayName(s.original, w.slot).name).join(', ');
+  const names = (added: boolean) => writes.filter((w) => !!w.add === added).map((w) => getDisplayName(s.original, w.slot).name).join(', ');
   const edited = writes.some((w) => RECORD_CHANGED(s, w.slot) || slotInvalid(s, w.slot));
   dialog.replaceChildren(el('h2', { id: 'dialog-title' }, 'Undo last write'),
-    el('p', {}, `This writes the previous version back to the charger: ${names}.`),
+    ...(names(false) ? [el('p', {}, `This writes the previous version back to the charger: ${names(false)}.`)] : []),
+    ...(names(true) ? [el('p', {}, `This removes the new memory from the charger: ${names(true)}.`)] : []),
     ...(edited ? [el('p', { class: 'hint bad' }, 'You have changed this again since. Those unwritten changes will be lost.')] : []),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
       el('button', { type: 'button', class: 'primary', id: 'undo-now', onclick: () => {
         for (const w of writes) for (const k of [...s.invalid.keys()]) if (k.startsWith(`${w.slot}:`)) s.invalid.delete(k);
-        void writeMemories(s, writes.map((w) => ({ slot: w.slot, before: w.after, after: w.before })), true);
+        void writeMemories(s, [...writes].reverse().map((w) => ({ slot: w.slot, before: w.after, after: w.before, add: w.add })), true); // the last one added goes first
       } }, 'Put back')));
   dialog.showModal();
 }
