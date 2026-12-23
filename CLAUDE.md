@@ -12,6 +12,7 @@ A browser editor in `web/` uses the same core. It is published to GitHub Pages; 
 - Byte-identical round trip is the invariant. Never rewrite bytes the tool does not understand.
 - Never write over the input file. Writers produce a new file.
 - Never commit real backups (`*.bak`, `private/`). They hold a serial-like string and the owner's memory names. Tests use synthetic data from `tests/helpers.ts`; the real-file test auto-skips unless `private/DX8_SAVE1.bak` exists.
+- The one exception is `web/defaults/`: a defaults backup for trying the editor, with the header after the identifying bytes zeroed and everything past the record count erased (deleted memories stay there). Clean any new one the same way. It is never saved as `.bak`.
 - Safety-relevant fields (currents, voltages, cell count) are range-checked on write. Fields with `confidence: low` are read-only until verified on the real charger.
 - Zero runtime dependencies. Requires Node >= 22.18 (runs `.ts` directly via type stripping). Tests use `node:test`.
 

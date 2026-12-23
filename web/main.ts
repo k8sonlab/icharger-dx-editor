@@ -10,6 +10,7 @@ import { applyJson, exportJson } from '../src/core/json.ts';
 import { convert, planConversion } from '../src/core/convert.ts';
 import { formatSystem, getSystem, systemProblem, systemSize, type SystemField } from '../src/core/system.ts';
 import { CHARGERS, type Charger } from '../src/core/chargers.ts';
+import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
@@ -26,6 +27,7 @@ interface Session {
   tab: Tab;
   setup?: boolean; // the charger setup is shown instead of the selected memory
   source?: number; // the input source shown in the charger setup, 1 to 4
+  fromDefaults?: boolean; // started from the bundled defaults, not from the person's own backup
   invalid: Map<string, string>; // "slot:key" or "setup:key" -> rejected text, kept so the person can correct it
   saved: Uint8Array; // bytes at the last download, for the "unsaved changes" prompt
 }
@@ -103,6 +105,21 @@ const hasDraft = () => {
 };
 const hasUnsaved = () => session !== null && (hasDraft() || session.invalid.size > 0 || !sameBytes(session.bak.bytes, session.saved));
 
+const DEFAULTS_NOTICE = 'This is a try-out with DX8 defaults, so it cannot be saved as a .bak. To make a file for your charger, open a backup from it.';
+
+/** Opens the bundled DX8 defaults, to try the editor without a backup at hand. */
+function openDefaults(): void {
+  openRequest++;
+  const bytes = dx8Defaults();
+  const bak = parseBak(bytes);
+  session = {
+    fileName: 'DX8-defaults.bak', original: parseBak(bytes), bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
+    slot: bak.order[0]!, tab: 'Setup', fromDefaults: true, invalid: new Map(), saved: Uint8Array.from(bytes),
+  };
+  notice(DEFAULTS_NOTICE);
+  render();
+}
+
 // ---------- start screen ----------
 const SUPPORTED = ['DX8'];
 const EXPERIMENTAL = ['406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
@@ -126,7 +143,9 @@ function startScreen(): HTMLElement {
     el('div', { class: 'drop' },
       input,
       el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
-      el('p', {}, 'or drop it anywhere on this page')),
+      el('p', {}, 'or drop it anywhere on this page'),
+      el('button', { type: 'button', onclick: openDefaults }, 'Try it with DX8 defaults'),
+      el('p', { class: 'hint' }, 'No backup at hand? Look around with a blank DX8.')),
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
@@ -751,6 +770,7 @@ function saveFile(data: BlobPart, type: string, name: string): void {
 }
 
 function download(s: Session): boolean {
+  if (s.fromDefaults) return false;
   const stray = unexpectedChanges(s.original, s.bak);
   if (stray.length || layoutProblems(parseBak(s.bak.bytes)).length) {
     byId('dialog').append(el('p', { class: 'hint bad', role: 'alert' }, 'The file was not saved: a safety check found a change outside the known settings. Please report this problem.'));
@@ -825,7 +845,7 @@ function updateReviewButton(s: Session): void {
   (byId('import-json') as HTMLButtonElement).disabled = s.readOnly;
   const n = listChanges(s.original, s.bak, s.baseline).length;
   const button = byId('review') as HTMLButtonElement;
-  button.disabled = s.readOnly || (n === 0 && s.invalid.size === 0 && !hasDraft());
+  button.disabled = s.readOnly || s.fromDefaults === true || (n === 0 && s.invalid.size === 0 && !hasDraft());
   button.textContent = n ? `Review and save (${n})` : 'Review and save';
 }
 
