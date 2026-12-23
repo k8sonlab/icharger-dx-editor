@@ -42,6 +42,7 @@ button:disabled { opacity: .5; cursor: default; }
 .notice { padding: .7rem 1.25rem; background: var(--bad-bg); color: var(--bad); }
 main { flex: 1; min-height: 0; }
 footer { padding: .8rem 1.25rem; color: var(--soft); font-size: .85rem; }
+footer a { color: var(--accent); }
 
 .start { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem; display: grid; gap: 1rem; }
 .start h1 { font-size: 1.9rem; }
@@ -110,8 +111,11 @@ td:last-child { font-weight: 600; }
 .ack { display: flex; gap: .6rem; align-items: baseline; }
 .buttons { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
 
-@media (max-width: 760px) {
-  .menu-items { right: auto; left: 0; }
+@media (max-width: 860px) {
+  /* The button can be on either side here, so the menu spans the page below the header. */
+  .top { position: relative; }
+  .menu { position: static; }
+  .menu-items { left: 1.25rem; right: 1.25rem; width: auto; top: calc(100% + .3rem); }
   .workspace { grid-template-columns: minmax(0, 1fr); padding: .75rem; }
   .memories { max-height: 32dvh; }
   .row { grid-template-columns: minmax(0, 1fr); }

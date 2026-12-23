@@ -35,6 +35,7 @@ Set `ingress.enabled=true` and `ingress.hosts` to expose it. All settings: `char
 
 ### GitHub Pages
 In Settings > Pages set the source to "GitHub Actions", then run the workflow "Publish to GitHub Pages".
+To publish from a branch other than `main`, first allow it in Settings > Environments > github-pages.
 
 ## Releases
 ```
@@ -44,6 +45,10 @@ The release workflow runs all checks, then publishes the container image (amd64 
 chart to ghcr.io and creates a GitHub release with the static site as a zip. Tags with a suffix, such
 as `v0.2.0-rc.1`, become pre-releases. New ghcr.io packages start private: make them public in the
 package settings if others should pull them.
+
+To release a test branch, open Actions > Release > "Run workflow" and pick the branch. That publishes
+a pre-release such as `v0.1.0-test-1a2b3c4` (the short commit) and leaves `latest` alone. GitHub shows the button only once the
+workflow is on `main`.
 
 ## Command line
 Needs Node.js >= 22.18 and no installed packages.
@@ -81,4 +86,5 @@ docs/       file format notes and field map
 ```
 
 ## License
-None chosen yet.
+Copyright (C) 2026 V. Aretakis. Licensed under the GNU Affero General Public License, version 3 only
+(AGPL-3.0-only), see `LICENSE`. The charger manual in this repository belongs to Junsi and is not covered.
