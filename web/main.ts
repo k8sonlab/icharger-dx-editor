@@ -546,7 +546,7 @@ function reviewDialog(s: Session): void {
       el('tbody', {}, ...changes.map((c) => el('tr', {}, ...[c.memory, c.label, c.from, c.to].map((t) => el('td', {}, t))))))),
     ...(warn.length || added || s.bak.charger.untried ? [el('ul', { class: 'cautions' },
       s.bak.charger.untried && el('li', {}, `No edited ${s.bak.charger.name} file has been restored on a charger yet.`),
-      added && el('li', {}, 'Adding memories has not been tested on a charger yet. After restoring, check the whole memory list.'),
+      added && el('li', {}, `${s.bak.charger.untried ? 'Adding memories has not been tested on this charger yet. ' : ''}After restoring, check the whole memory list.`),
       ...warn.map((w) => el('li', {}, w)))] : []),
     el('label', { class: 'ack', for: 'ack' }, check, el('span', {}, 'I will keep my original backup, and check these values on the charger before I connect a battery.')),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: close }, 'Keep editing'), save));
