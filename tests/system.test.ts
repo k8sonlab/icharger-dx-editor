@@ -47,13 +47,21 @@ test('refuses out of range, read-only and unmapped bytes', () => {
   const bak = parseBak(syntheticSetupBak());
   assert.throws(() => setSystem(bak, 'input1_current_A', 66), /between/);
   assert.throws(() => setSystem(bak, 'partiality', 1), /read-only/);
-  bak.bytes[0x208] = 1;
-  assert.throws(() => setSystem(bak, 'temp_shut_down_C', 70), /temperature unit/);
+  assert.throws(() => setSystem(bak, 'language', 2), /between/);
   const stray = parseBak(syntheticSetupBak());
   stray.bytes[0x280] = 1;
   stray.bytes[0x20c] = 1;
   assert.deepEqual(unexpectedChanges(parseBak(syntheticSetupBak()), stray), [0x20c, 0x280]);
   assert.match(describeOffset(0x202), /temp_shut_down_C/);
+});
+
+test('the switches and language sit where the single-setting backups put them', () => {
+  const bak = parseBak(syntheticSetupBak());
+  setSystem(bak, 'anti_spark', 1);
+  setSystem(bak, 'usb_pd', 1);
+  setSystem(bak, 'language', 1);
+  assert.deepEqual([bak.bytes[0x294], bak.bytes[0x208], bak.bytes[0x228]], [1, 1, 1]);
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticSetupBak()), bak), []);
 });
 
 test('the Duos have no charger setup', () => {

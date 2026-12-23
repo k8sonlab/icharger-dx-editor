@@ -187,8 +187,6 @@ export function setSystem(bak: Bak, key: string, value: number): void {
   const def = bak.charger.system?.find((d) => d.key === key);
   if (!def) throw new Error(`Unknown setting "${key}" for ${bak.charger.name}`);
   if (!def.writable) throw new Error(`Setting "${key}" is read-only`);
-  const need = def.onlyIf && bak.charger.system!.find((d) => d.key === def.onlyIf!.key)!;
-  if (need && readRaw(bak.bytes, need.offset, need.kind) !== def.onlyIf!.value) throw new Error(`Setting "${key}" cannot be changed with this ${need.label.toLowerCase()}`);
   const problem = systemProblem(def, value);
   if (problem) throw new Error(`Setting "${key}": ${problem}`);
   const raw = Math.round(value / def.scale);

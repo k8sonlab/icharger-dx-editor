@@ -72,10 +72,11 @@ Header byte 0x1B went from 0x00 to 0x0F in every backup saved after a charger-si
 ## Charger setup (global block, DX8)
 Offsets from the start of the file, u16 little-endian unless noted. The table is `src/core/system.ts`. Worked out from one DX8 state, the manual's ranges and the defaults in the Duo files; the owner found the values read this way on the Temp. & Fans, Output Power and Input Limit screens. Writing them has not been restore-tested.
 
-- 0x202 shut down temperature, 0x204 fan on temperature, 0x206 power reduce temperature (stored positive: 100 = -10 C), all in 0.1 C. 0x208 temperature unit (0 Celsius; read-only). 0x20A fan off delay in minutes.
+- 0x202 shut down temperature, 0x204 fan on temperature, 0x206 power reduce temperature (stored positive: 100 = -10 C), all in 0.1 C. 0x20A fan off delay in minutes.
 - Four input sources of 18 bytes at 0x230, 0x242, 0x254, 0x266: low voltage limit (0.1 V), current limit (0.1 A), charge power (W), regenerative on/off, regen voltage (0.1 V), regen current (0.1 A), regen power (W), regen capacity (u32 mAh, 0 = Ignore).
 - 0x278/0x27A CH-1/CH-2 charge power limit, 0x27C/0x27E CH-1/CH-2 discharge power limit (W; which pair is which channel is inferred). 0x280 partiality (0 Same; read-only).
-- Not located: beep tones, LCD screen, USB PD, language, the selected input source, output anti-spark.
+- 0x294 anti-sparking of output port, 0x208 USB PD (on/off), 0x228 language (0 English, 1 German; Chinese 1 and 2 are presumably 2 and 3). One backup each, one setting changed.
+- Not located: beep tones, LCD screen, temperature unit, the selected input source.
 
 ## Not known
 - Checksum: none seen, not proven absent.

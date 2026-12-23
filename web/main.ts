@@ -309,9 +309,7 @@ function setupRow(s: Session, d: SystemField): HTMLElement {
   const value = getSystem(s.bak.bytes, d);
   const before = getSystem(s.baseline.bytes, d);
   const rejected = s.invalid.get(stateKey);
-  const need = d.onlyIf && s.bak.charger.system!.find((o) => o.key === d.onlyIf!.key)!;
-  const blocked = !!need && getSystem(s.bak.bytes, need) !== d.onlyIf!.value;
-  const locked = s.readOnly || !d.writable || blocked;
+  const locked = s.readOnly || !d.writable;
   const range = `${d.min} to ${d.max}${d.unit ? ` ${d.unit}` : ''}${d.zeroMeans ? `, or 0 for ${d.zeroMeans}` : ''}`;
   const restore = () => restoreBytes(s, d.offset, systemSize(d));
   const store = (v: number, text: string) => {
@@ -320,14 +318,14 @@ function setupRow(s: Session, d: SystemField): HTMLElement {
     else { s.invalid.delete(stateKey); setSystem(s.bak, d.key, v); }
     refreshKeepingFocus(id);
   };
-  const hint = !d.writable ? 'Can be viewed but not changed here yet.' : blocked ? `Cannot be changed with this ${need!.label.toLowerCase()}.` : d.options ? '' : range;
+  const hint = !d.writable ? 'Can be viewed but not changed here yet.' : d.options ? '' : range;
   let control: HTMLElement;
   if (d.options?.[0]?.label === 'Off' && value <= 1) {
     control = el('input', { id, type: 'checkbox', checked: value === 1, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store((e.target as HTMLInputElement).checked ? 1 : 0, '') });
   } else if (d.options) {
     control = el('select', { id, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store(Number((e.target as HTMLSelectElement).value), '') },
       !d.options.some((o) => o.value === value) && el('option', { value, disabled: true }, String(value)),
-      ...d.options.map((o) => el('option', { value: o.value }, o.label)));
+      ...d.options.map((o) => el('option', { value: o.value, disabled: o.value > d.max }, o.label + (o.value > d.max ? ' (not verified)' : ''))));
     (control as HTMLSelectElement).value = String(value);
   } else {
     const shown = rejected ?? value.toFixed(d.decimals);
@@ -363,7 +361,7 @@ function setupEditor(s: Session): HTMLElement {
   const sections = [...new Set(fields.map((d) => d.section))];
   return el('section', { class: 'editor', 'aria-label': 'Charger setup' },
     el('div', { class: 'title' }, el('h1', {}, 'Charger setup')),
-    el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Beep tone, LCD screen, USB PD and language are not shown yet.'),
+    el('p', { class: 'hint' }, 'Settings from the System Menu, for the whole charger. Temperatures are in Celsius. Beep tone and LCD screen are not shown yet.'),
     el('div', { id: 'panel' }, ...sections.map((sec) => el('fieldset', {},
       el('legend', {}, sec),
       ...fields.filter((d) => d.section === sec).map((d) => setupRow(s, d))))));

@@ -15,16 +15,15 @@ export interface SystemField {
   zeroMeans?: string; // 0 is also allowed and means this
   options?: readonly { value: number; label: string }[];
   writable: boolean; // false while the position rests on a value that many bytes could hold
-  onlyIf?: { key: string; value: number }; // can only be changed while another setting has this value
 }
 
-type Extra = Partial<Pick<SystemField, 'unit' | 'zeroMeans' | 'options' | 'writable' | 'onlyIf' | 'kind' | 'scale' | 'decimals'>>;
+type Extra = Partial<Pick<SystemField, 'unit' | 'zeroMeans' | 'options' | 'writable' | 'kind' | 'scale' | 'decimals'>>;
 const f = (section: string, key: string, label: string, offset: number, min: number, max: number, extra: Extra = {}): SystemField =>
   ({ key, section, label, offset, min, max, kind: 'u16', scale: 1, decimals: 0, writable: true, ...extra });
 
 const ON_OFF = [{ value: 0, label: 'Off' }, { value: 1, label: 'On' }];
 const tenths = { scale: 0.1, decimals: 1 };
-const celsius = { unit: '°C', onlyIf: { key: 'temp_unit', value: 0 } }; // how Fahrenheit is stored is not known
+const celsius = { unit: '°C' }; // where the Celsius/Fahrenheit choice is kept is not known
 
 /** One of the four input sources: 18 bytes each. */
 function inputSource(n: number): SystemField[] {
@@ -44,9 +43,9 @@ function inputSource(n: number): SystemField[] {
 }
 
 // Ranges from the DX8 manual 1.0.2. Positions worked out from one DX8 (firmware 1.19); its owner found the
-// values read this way on the Temp. & Fans, Output Power and Input Limit screens (2026-12-23).
+// values read this way on the Temp. & Fans, Output Power and Input Limit screens (2026-12-23). Anti-sparking,
+// USB PD and language: one backup each, changing only that setting.
 export const DX8_SYSTEM: readonly SystemField[] = [
-  f('Temp. & fans', 'temp_unit', 'Temperature unit', 0x208, 0, 1, { options: [{ value: 0, label: 'Celsius' }, { value: 1, label: 'Fahrenheit' }], writable: false }),
   f('Temp. & fans', 'temp_shut_down_C', 'Shut down temperature', 0x202, 65, 80, { ...tenths, ...celsius }),
   f('Temp. & fans', 'temp_power_reduce_C', 'Power reduce', 0x206, -20, -5, { ...celsius, scale: -0.1, decimals: 1 }),
   f('Temp. & fans', 'fan_on_temp_C', 'Fan on temperature', 0x204, 30, 50, { ...tenths, ...celsius }),
@@ -56,7 +55,11 @@ export const DX8_SYSTEM: readonly SystemField[] = [
   f('Output power', 'ch2_charge_power_W', 'CH-2 charge power limit', 0x27a, 5, 1100, { unit: 'W' }),
   f('Output power', 'ch2_discharge_power_W', 'CH-2 discharge power limit', 0x27e, 5, 45, { unit: 'W' }),
   f('Output power', 'partiality', 'Channel partiality', 0x280, 0, 2, { options: [{ value: 0, label: 'Same' }, { value: 1, label: 'CH-1' }, { value: 2, label: 'CH-2' }], writable: false }),
+  f('Output power', 'anti_spark', 'Anti-sparking of output port', 0x294, 0, 1, { options: ON_OFF }),
   ...[1, 2, 3, 4].flatMap(inputSource),
+  f('USB PD', 'usb_pd', 'USB PD', 0x208, 0, 1, { options: ON_OFF }),
+  // 1 = German was seen. The Chinese numbers only follow the charger's list order, so they are shown, not written.
+  f('Language', 'language', 'Language', 0x228, 0, 1, { options: ['English', 'German', 'Chinese 1', 'Chinese 2'].map((label, value) => ({ value, label })) }),
 ];
 
 export const systemSize = (def: SystemField): number => (def.kind === 'u32' ? 4 : 2);
