@@ -5,7 +5,7 @@ import {
   BATTERY_TYPES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem,
   type FieldDef, type Tab,
 } from '../src/core/fields.ts';
-import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
+import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, EXTRA_CHOICE, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
@@ -172,12 +172,13 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
   const { slot, bak } = s;
   const id = `f-${f.key}`;
   const stateKey = `${slot}:${f.key}`;
-  const value = getField(bak, slot, f);
-  const before = getField(s.baseline, slot, f);
+  const value = getChoice(bak, slot, f);
+  const before = getChoice(s.baseline, slot, f);
+  const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
   const rejected = s.invalid.get(stateKey);
   const otherChemistry = f.lipoOnly && batteryName(s, slot) !== 'LiPo';
   const parent = f.activeWhen && FIELD_BY_KEY.get(f.activeWhen.key)!;
-  const inactive = !!parent && getField(bak, slot, parent) !== f.activeWhen!.value;
+  const inactive = !!parent && getChoice(bak, slot, parent) !== f.activeWhen!.value;
   if (otherChemistry) s.invalid.delete(stateKey); // the field cannot be edited, so nothing can be pending in it
   // A rejected entry stays editable, even if another setting has made the field unused since.
   const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
@@ -188,8 +189,14 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
   else if (!f.writable) hint = 'Can be viewed but not changed here yet.';
   const problem = rejected === undefined ? '' : `Enter ${f.options ? 'one of the choices' : rangeText(f)}.`;
 
+  const restore = (d: FieldDef) => restoreBytes(s, recordOffset(slot) + d.offset, d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1);
+  const restoreField = () => { restore(f); if (merged) restore(merged); };
+
   const store = (v: number, text: string) => {
-    if (valueProblem(f, v)) s.invalid.set(stateKey, text);
+    if (merged) {
+      if (v === before) restoreField(); // the exact bytes, whatever is stored behind the extra choice
+      else setChoice(bak, slot, f, v);
+    } else if (valueProblem(f, v)) s.invalid.set(stateKey, text);
     else { s.invalid.delete(stateKey); setField(bak, slot, f.key, v); }
     refreshKeepingFocus(id);
   };
@@ -198,10 +205,11 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
   if (otherChemistry) {
     control = el('input', { id, type: 'text', value: 'Unknown', disabled: true, 'aria-describedby': `${id}-hint` });
   } else if (f.options) {
-    const known = findOption(f, value);
+    const known = value === EXTRA_CHOICE && f.extraChoice ? { value } : findOption(f, value);
     control = el('select', { id, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store(Number((e.target as HTMLSelectElement).value), '') },
       !known && el('option', { value: String(value), disabled: true }, formatValue(f, value)),
-      ...f.options.map((o) => el('option', { value: String(o.value), disabled: o.unverified }, o.label + (o.unverified ? ' (not verified)' : ''))));
+      ...f.options.map((o) => el('option', { value: String(o.value), disabled: o.unverified }, o.label + (o.unverified ? ' (not verified)' : ''))),
+      f.extraChoice && el('option', { value: String(EXTRA_CHOICE) }, f.extraChoice.label));
     (control as HTMLSelectElement).value = String(known?.value ?? value);
   } else {
     const unit = f.display?.unit ?? f.unit;
@@ -219,16 +227,16 @@ function fieldRow(s: Session, f: FieldDef): HTMLElement {
       }),
       unit && el('span', { class: 'unit' }, unit));
   }
-  const changed = value !== before;
+  const changed = value !== before || (!!merged && getField(bak, slot, merged) !== getField(s.baseline, slot, merged));
   return el('div', { class: `row${changed ? ' changed' : ''}${locked ? ' locked' : ''}` },
     el('label', { for: id }, f.label),
     el('div', { class: 'control' }, control,
       value === 0 && f.zeroMeans && rejected === undefined && el('span', { class: 'zero' }, f.zeroMeans),
       el('p', { id: `${id}-hint`, class: problem ? 'hint bad' : 'hint' }, problem || hint),
-      changed && el('p', { class: 'was' }, `Was ${formatValue(f, before)}. `,
+      changed && el('p', { class: 'was' }, `Was ${formatChoice(s.baseline, slot, f)}. `,
         el('button', { type: 'button', id: `${id}-undo`, class: 'link', 'aria-label': `Undo change to ${f.label}`, onclick: () => {
           s.invalid.delete(stateKey);
-          restoreBytes(s, recordOffset(slot) + f.offset, f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1);
+          restoreField();
           refreshKeepingFocus(id);
         } }, 'Undo'))));
 }
@@ -272,7 +280,7 @@ function nameRow(s: Session): HTMLElement {
 
 function editor(s: Session): HTMLElement {
   const { slot } = s;
-  const tabFields = FIELDS.filter((f) => f.tab === s.tab);
+  const tabFields = FIELDS.filter((f) => f.tab === s.tab && !FIELDS.some((o) => o.extraChoice?.key === f.key));
   const sections = [...new Set(tabFields.map((f) => f.section ?? ''))];
   const warn = cautions(s.bak, slot);
   const dirty = RECORD_CHANGED(s, slot) || slotInvalid(s, slot);

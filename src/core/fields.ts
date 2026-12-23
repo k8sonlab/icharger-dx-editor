@@ -12,6 +12,7 @@ export interface FieldOption {
   value: number; // in the same units as getField()
   label: string;
   unverified?: boolean; // shown when a file holds it, but never written
+  alias?: string; // shorter name also accepted as input
 }
 
 export interface FieldDef {
@@ -30,6 +31,9 @@ export interface FieldDef {
   zeroMeans?: string; // 0 is also allowed and means this (for example 'Off')
   options?: readonly FieldOption[]; // a choice instead of a free number
   activeWhen?: { key: string; value: number }; // the charger only uses it while another field has this value
+  // An on/off field the charger shows as one more choice in this list, not as a setting of its own.
+  // Choosing it sets that field to 1 and stores `store` here, which is what the charger was seen to do.
+  extraChoice?: { key: string; label: string; store: number };
   confidence: Confidence;
   writable: boolean; // low-confidence fields are read-only until verified on the charger
   lipoOnly?: boolean; // LiPo slot of a per-chemistry table; only editable on LiPo records
@@ -84,7 +88,8 @@ export const FIELDS: readonly FieldDef[] = [
   },
   {
     key: 'charge_mode', tab: 'Charge', label: 'Charge mode',
-    offset: 0x47, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 3, options: named(['Slow', 'Normal', 'Fast', 'User']),
+    offset: 0x47, kind: 'u8', scale: 1, decimals: 0, min: 0, max: 3, options: ['Slow', 'Normal', 'Fast', 'User'].map((name, value) => ({ value, label: `${name} Balance`, alias: name })),
+    extraChoice: { key: 'not_balance', label: 'Not Balance', store: 3 },
     confidence: 'high', writable: true,
     notes: 'Diffs: Normal 1, Slow 0, Fast 2, User 3. Not Balance leaves this byte at User and sets flag +0x41 = 1 (not exposed).',
   },
@@ -306,7 +311,7 @@ export function findOption(def: FieldDef, value: number): FieldOption | undefine
 export function parseFieldInput(def: FieldDef, text: string): number {
   const t = text.trim().toLowerCase();
   if (t === '') return NaN;
-  const named = def.options?.find((o) => o.label.toLowerCase() === t);
+  const named = def.options?.find((o) => o.label.toLowerCase() === t || o.alias?.toLowerCase() === t);
   if (named) return named.value;
   if (def.zeroMeans?.toLowerCase() === t) return 0;
   return Number(/^-?\d+,\d+$/.test(t) ? t.replace(',', '.') : t); // spreadsheets in many countries write 8,9

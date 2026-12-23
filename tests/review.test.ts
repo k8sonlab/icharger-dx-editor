@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMemory, removeAddedMemory, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
+import { addMemory, removeAddedMemory, getChoice, setChoice, formatChoice, EXTRA_CHOICE, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, parseFieldInput } from '../src/core/fields.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
@@ -51,7 +51,7 @@ test('lists every edit in words and finds no stray bytes', () => {
   const text = listChanges(before, after).map((c) => `${c.label}|${c.from}|${c.to}`);
   assert.deepEqual(text, [
     'Name|LiPo_test|Pack',
-    'Charge: Charge mode|Normal|Fast',
+    'Charge: Charge mode|Normal Balance|Fast Balance',
     'Charge: Cell voltage|4.20 V|4.15 V',
     'Charge, Safety: Safety timer|Off|60 min',
     'Place in list|Position 02|Position 00',
@@ -150,4 +150,26 @@ test('edits to a new memory are listed in the review', () => {
   const after = parseBak(created.bytes);
   setField(after, 3, 'charge_safety_timer_min', 60);
   assert.deepEqual(listChanges(before, after, created).map((c) => c.label), ['New memory', 'Charge, Safety: Safety timer']);
+});
+
+test('charge mode and balancing are one list, as on the charger', () => {
+  const before = parseBak(syntheticBak());
+  const after = parseBak(syntheticBak());
+  const mode = FIELD_BY_KEY.get('charge_mode')!;
+  const flag = FIELD_BY_KEY.get('not_balance')!;
+  const lines = () => listChanges(before, after).map((c) => `${c.label}|${c.from}|${c.to}`);
+  setChoice(after, 0, mode, EXTRA_CHOICE);
+  assert.equal(getField(after, 0, flag), 1);
+  assert.equal(getField(after, 0, mode), 3);
+  assert.equal(formatChoice(after, 0, mode), 'Not Balance');
+  assert.deepEqual(lines(), ['Charge: Charge mode|Normal Balance|Not Balance']);
+  setChoice(after, 0, mode, 2);
+  assert.equal(getField(after, 0, flag), 0);
+  assert.equal(getChoice(after, 0, mode), 2);
+  assert.deepEqual(unexpectedChanges(before, after), []);
+  assert.equal(parseFieldInput(mode, 'fast'), 2);
+  assert.equal(parseFieldInput(mode, 'User Balance'), 3);
+  setField(before, 0, 'not_balance', 1);
+  setField(after, 0, 'not_balance', 1);
+  assert.deepEqual(lines(), ['Charge: Charge mode|Not Balance (stored as Normal Balance)|Not Balance (stored as Fast Balance)']);
 });
