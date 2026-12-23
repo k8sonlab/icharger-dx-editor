@@ -18,6 +18,7 @@ From one backup of each (2026-12-23). Size, order table, record layout, name han
 - 0x0000-0x01FF holds another table than the DX8 header. Not decoded.
 - Limits differ from the DX8 (40 A, more or fewer cells). Those from the manuals (406DUO V1.2.0, 4010DUO V2.5, at icharger.pl) are in the profiles. Both backups hold things their manual lacks (LiHV, cycle mode 4), so their firmware is newer.
 - Each model is a profile in `src/core/chargers.ts` (how to recognise it, type numbers, limits that differ).
+- Conversion into a DX8 (`src/core/convert.ts`) adds copies of the DX8's own memories and writes only known settings into them.
 - Not checked by a one-setting diff or a restore on either charger.
 
 ## File map

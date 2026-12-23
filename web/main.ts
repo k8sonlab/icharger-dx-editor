@@ -7,6 +7,7 @@ import {
 } from '../src/core/fields.ts';
 import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
+import { convert, planConversion } from '../src/core/convert.ts';
 import { CHARGERS } from '../src/core/chargers.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
@@ -452,6 +453,58 @@ async function importJson(s: Session, file: File): Promise<void> {
   reviewDialog(s);
 }
 
+// ---------- converting into another charger's backup ----------
+/** Asks for a backup of the target charger, then which memories to add to it. */
+function convertDialog(s: Session): void {
+  const dialog = byId('dialog') as HTMLDialogElement;
+  const body = el('div', {});
+  const input = el('input', { type: 'file', id: 'target', accept: '.bak,.BAK', onchange: async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      if (file.size > 1_000_000) throw new Error('This file is too large to be a DX8 backup');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (session !== s) return; // the file was closed meanwhile
+      body.replaceChildren(chooseMemories(s, file.name, bytes));
+    } catch (e) {
+      body.replaceChildren(el('p', { class: 'hint bad', role: 'alert' }, `${(e as Error).message}. Nothing was changed.`));
+    }
+  } });
+  dialog.replaceChildren(
+    el('h2', { id: 'dialog-title' }, `Copy ${s.bak.charger.name} memories to a DX8`),
+    el('p', {}, 'Choose a backup saved by your DX8. The memories are added to a copy of it; its own memories and settings stay.'),
+    el('label', { for: 'target' }, 'DX8 backup'), input, body,
+    el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel')));
+  dialog.showModal();
+}
+
+function chooseMemories(s: Session, fileName: string, bytes: Uint8Array): HTMLElement {
+  const target = parseBak(bytes);
+  const plan = planConversion(s.bak, target);
+  const boxes = plan.map((c) => el('input', { type: 'checkbox', value: c.slot, checked: !c.builtIn && !c.problems.length, disabled: c.problems.length > 0 }));
+  const problem = el('p', { class: 'hint bad', role: 'alert' });
+  return el('form', { onsubmit: (e: Event) => {
+    e.preventDefault();
+    if (hasUnsaved() && !confirm('Discard your unsaved changes and open the DX8 file?')) return;
+    try {
+      const bak = convert(s.bak, target, boxes.filter((b) => b.checked).map((b) => Number(b.value)));
+      openRequest++;
+      session = {
+        fileName, original: target, bak, baseline: parseBak(bak.bytes), readOnly: false,
+        slot: bak.order[target.recordCount]!, tab: 'Setup', invalid: new Map(), saved: Uint8Array.from(bytes),
+      };
+      (byId('dialog') as HTMLDialogElement).close();
+      notice(`These are your DX8 memories with ${bak.recordCount - target.recordCount} added from the other charger. Check them, then use Review and save.`);
+      render();
+    } catch (err) { problem.textContent = (err as Error).message; }
+  } },
+    el('div', { class: 'scroll' }, el('ul', { class: 'pick-list' }, ...plan.map((c, i) => el('li', {},
+      el('label', {}, boxes[i]!, ` ${c.name} (${c.type}${c.builtIn ? ', built-in' : ''})`),
+      ...(c.problems.length ? c.problems : c.notes).map((t) => el('p', { class: c.problems.length ? 'hint bad' : 'hint' }, t)))))),
+    problem,
+    el('div', { class: 'buttons' }, el('button', { type: 'submit', class: 'primary' }, 'Add to the DX8 backup')));
+}
+
 // ---------- review and download ----------
 function reviewDialog(s: Session): void {
   const dialog = byId('dialog') as HTMLDialogElement;
@@ -544,9 +597,12 @@ function render(): void {
     device.textContent = known || named ? s.bak.charger.name : 'Unrecognized charger';
     device.className = known || named ? 'badge' : 'badge unknown';
     device.title = named ? 'Named in the file. It opens view only' : known ? 'Recognized from the file header' : 'This file header is not a known charger, so it opens view only';
-    // Every charger but the one this file is from. None can be chosen until its file format is worked out.
-    byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'), el('optgroup', { label: 'Not available yet' },
-      ...['DX6', 'DX8', 'DX12'].filter((m) => !(known && m === 'DX8')).map((m) => el('option', { value: m, disabled: true }, m))));
+    // A view-only file can be copied into a DX8 backup. Other directions need the target to be editable.
+    const into = named ? ['DX8'] : [];
+    const later = ['DX6', 'DX8', 'DX12'].filter((m) => !into.includes(m) && !(known && m === 'DX8'));
+    byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'),
+      ...into.map((m) => el('option', { value: m }, m)),
+      el('optgroup', { label: 'Not available yet' }, ...later.map((m) => el('option', { value: m, disabled: true }, m))));
   }
   if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
   app.className = 'workspace';
@@ -568,6 +624,11 @@ function updateReviewButton(s: Session): void {
 
 
 byId('close').addEventListener('click', closeFile);
+byId('convert').addEventListener('change', (e) => {
+  const select = e.target as HTMLSelectElement;
+  if (session && select.value === 'DX8') convertDialog(session);
+  select.value = ''; // so it can be chosen again
+});
 const jsonInput = byId('json-file') as HTMLInputElement;
 byId('import-json').addEventListener('click', () => jsonInput.click());
 jsonInput.addEventListener('change', () => {

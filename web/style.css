@@ -134,3 +134,7 @@ td:last-child { font-weight: 600; }
   .row > label { padding-top: 0; }
   .control input.wide { width: 100%; }
 }
+
+.pick-list { list-style: none; margin: 0; padding: 0; }
+.pick-list li { padding: .25rem 0; }
+.pick-list .hint { margin: .1rem 0 0 1.6rem; }
