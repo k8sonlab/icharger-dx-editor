@@ -39,6 +39,7 @@ export interface FieldDef {
   confidence: Confidence;
   writable: boolean; // low-confidence fields are read-only until verified on the charger
   lipoOnly?: boolean; // LiPo slot of a per-chemistry table; only editable on LiPo records
+  voltage?: VoltageUse; // which VOLTAGES table holds its range for each battery type
   notes?: string;
 }
 
@@ -63,6 +64,29 @@ const BALANCED: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO',
 const WITH_STORAGE: readonly BatteryType[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO'];
 const CONSTANT_VOLTAGE: readonly BatteryType[] = [...BALANCED, 'Pb']; // charged to a voltage, then down to an end current
 const PROGRAMS: readonly BatteryType[] = BATTERY_TYPES.filter((t) => t !== 'Power'); // Power only has voltage and current
+
+/** Charger range and default of a voltage, in mV. */
+export interface VoltageRange { min: number; max: number; def: number }
+export type VoltageUse = 'charge' | 'storage' | 'discharge';
+const mV = (min: number, max: number, def: number): VoltageRange => ({ min, max, def });
+
+// Per cell, from the DX8 manual 1.0.2. NiMH and NiCd discharge is the one exception: it is for the whole pack.
+export const VOLTAGES: Record<VoltageUse, Partial<Record<BatteryType, VoltageRange>>> = {
+  charge: {
+    LiPo: mV(3850, 4350, 4200), LiIo: mV(3750, 4350, 4100), LiFe: mV(3300, 3800, 3600), LiHV: mV(3900, 4400, 4350),
+    LTO: mV(2500, 3100, 2850), NiZn: mV(1200, 2000, 1900), Pb: mV(2000, 2600, 2400),
+  },
+  storage: {
+    LiPo: mV(3700, 3900, 3850), LiIo: mV(3600, 3800, 3750), LiFe: mV(3100, 3400, 3300), LiHV: mV(3750, 4100, 3900),
+    LTO: mV(2400, 2600, 2500),
+  },
+  discharge: {
+    LiPo: mV(3000, 4100, 3500), LiIo: mV(2500, 4000, 3500), LiFe: mV(2000, 3500, 2500), LiHV: mV(3000, 4250, 3600),
+    LTO: mV(1500, 2900, 1800), NiZn: mV(900, 1600, 1100), Pb: mV(1500, 2400, 1800),
+    NiMH: mV(100, 35000, 800), NiCd: mV(100, 35000, 800),
+  },
+};
+const lipoRange = (use: VoltageUse) => ({ voltage: use, min: VOLTAGES[use].LiPo!.min, max: VOLTAGES[use].LiPo!.max });
 
 const named = (labels: readonly string[]): FieldOption[] => labels.map((label, value) => ({ value, label }));
 const ON_OFF = named(['Off', 'On']);
@@ -127,7 +151,7 @@ export const FIELDS: readonly FieldDef[] = [
   },
   {
     key: 'full_charge_mV', tab: 'Charge', label: 'Cell voltage',
-    offset: 0x50, kind: 'u16', scale: 1, decimals: 0, min: 3850, max: 4350, unit: 'mV', display: CELL_VOLTS,
+    offset: 0x50, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('charge'), unit: 'mV', display: CELL_VOLTS,
     types: CONSTANT_VOLTAGE,
     confidence: 'high', writable: true, lipoOnly: true,
     notes: 'Part of a per-chemistry table (+0x50 full: LiPo, LiIo, LiFe; +0x56 storage: LiPo, LiIo, LiFe). This slot is the LiPo value.',
@@ -237,7 +261,7 @@ export const FIELDS: readonly FieldDef[] = [
   },
   {
     key: 'storage_mV', tab: 'Storage', label: 'Storage cell voltage',
-    offset: 0x56, kind: 'u16', scale: 1, decimals: 0, min: 3700, max: 3900, unit: 'mV', display: CELL_VOLTS,
+    offset: 0x56, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('storage'), unit: 'mV', display: CELL_VOLTS,
     types: WITH_STORAGE,
     confidence: 'high', writable: true, lipoOnly: true,
     notes: 'Part of a per-chemistry table (+0x50 full: LiPo, LiIo, LiFe; +0x56 storage: LiPo, LiIo, LiFe). This slot is the LiPo value.',
@@ -265,7 +289,7 @@ export const FIELDS: readonly FieldDef[] = [
   },
   {
     key: 'discharge_cutoff_mV', tab: 'Discharge', label: 'Discharge cell voltage',
-    offset: 0x5c, kind: 'u16', scale: 1, decimals: 0, min: 3000, max: 4100, unit: 'mV', display: CELL_VOLTS,
+    offset: 0x5c, kind: 'u16', scale: 1, decimals: 0, ...lipoRange('discharge'), unit: 'mV', display: CELL_VOLTS,
     types: PROGRAMS,
     confidence: 'high', writable: true, lipoOnly: true,
     notes: 'Manual LiPo range 3.0-4.1 V/cell, default 3.5 V. Confirmed by a diff: 3.3 -> 3.4 V. LiPo slot of a per-chemistry table.',

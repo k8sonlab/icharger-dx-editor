@@ -2,8 +2,8 @@
 // The forms are generated from src/core/fields.ts, so a newly mapped setting needs no change here.
 
 import {
-  BATTERY_TYPES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
-  type FieldDef, type Tab,
+  BATTERY_TYPES, VOLTAGES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
+  type BatteryType, type FieldDef, type Tab,
 } from '../src/core/fields.ts';
 import { MAX_MEMORIES, NAME_END, NAME_MAX, NAME_OFFSET, addMemory, removeAddedMemory, getDisplayName, getField, getChoice, setChoice, formatChoice, batteryType, listRecords, moveInOrder, parseBak, setField, setName, recordOffset, RECORD_SIZE, type Bak } from '../src/core/bak.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
@@ -181,7 +181,13 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const locked = s.readOnly || !f.writable || otherChemistry || (inactive && s.invalid.get(stateKey) === undefined);
 
   let hint = f.options ? '' : rangeText(f);
-  if (otherChemistry) hint = `Not available for ${batteryType(s.bak, slot)} yet. Its position in the file is not known.`;
+  if (otherChemistry) {
+    const type = batteryType(s.bak, slot);
+    const range = f.voltage && VOLTAGES[f.voltage][type as BatteryType];
+    const volts = (mv: number) => (mv / 1000).toFixed(2);
+    hint = `Not available for ${type} yet. Its position in the file is not known.`
+      + (range ? ` On the charger: ${volts(range.min)} to ${volts(range.max)} V, default ${volts(range.def)} V.` : '');
+  }
   else if (inactive) {
     const { value: only, not } = f.activeWhen!;
     const name = not === EXTRA_CHOICE ? parent!.extraChoice!.label : formatValue(parent!, only ?? not!);

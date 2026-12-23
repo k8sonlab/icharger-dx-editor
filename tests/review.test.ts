@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { addMemory, removeAddedMemory, getChoice, setChoice, formatChoice, EXTRA_CHOICE, listRecords, getDisplayName, getField, moveInOrder, parseBak, recordOffset, setField, setName } from '../src/core/bak.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
-import { FIELDS, FIELD_BY_KEY, displayNumber, formatValue, isActive, appliesTo, fieldFor, parseFieldInput } from '../src/core/fields.ts';
+import { FIELDS, FIELD_BY_KEY, VOLTAGES, displayNumber, formatValue, isActive, appliesTo, fieldFor, parseFieldInput } from '../src/core/fields.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 import { syntheticBak } from './helpers.ts';
 
@@ -224,4 +224,14 @@ test('CSV and JSON import accept the cell names of the memory\'s battery type', 
   data.memories.find((m: { slot: number }) => m.slot === 0).settings.cells = '15S';
   applyJson(viaJson, JSON.stringify(data));
   assert.equal(getField(viaJson, 0, cells), 15);
+});
+
+test('every cell voltage has a range and default for each battery type that shows it', () => {
+  for (const f of FIELDS.filter((x) => x.voltage)) {
+    for (const type of f.types!) {
+      const r = VOLTAGES[f.voltage!][type];
+      assert.ok(r && r.min <= r.def && r.def <= r.max, `${f.key} ${type}`);
+    }
+    assert.equal(f.min, VOLTAGES[f.voltage!].LiPo!.min);
+  }
 });
