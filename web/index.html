@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Junsi iCharger DX Series Editor</title>
+<title>Junsi iCharger Backup Editor</title>
 <meta name="description" content="Edit the battery memories in an iCharger DX8 backup file, in your browser.">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
@@ -11,7 +11,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><strong>Junsi iCharger DX Series Editor</strong> <button type="button" class="beta" popovertarget="beta-info">Experimental</button> <span id="filename"></span> <span id="device" class="badge" hidden></span></div>
+  <div class="brand"><strong>Junsi iCharger Backup Editor</strong> <button type="button" class="beta" popovertarget="beta-info">Experimental</button> <span id="filename"></span> <span id="device" class="badge" hidden></span></div>
   <div class="actions">
     <div class="actions" id="actions" hidden>
       <!-- Placeholder: converting needs mapped DX6 and DX12 files. See "Next steps" in CLAUDE.md. -->
@@ -22,6 +22,11 @@
       <input type="file" id="json-file" accept=".json,application/json" hidden>
       <button type="button" id="review" class="primary">Review and save</button>
     </div>
+    <select id="theme" aria-label="Light or dark mode">
+      <option value="auto">Theme: Auto</option>
+      <option value="light">Theme: Light</option>
+      <option value="dark">Theme: Dark</option>
+    </select>
   </div>
   <div id="beta-info" class="beta-info" popover>
     <p><strong>Work in progress.</strong> Built on DX8 firmware 1.19.</p>
