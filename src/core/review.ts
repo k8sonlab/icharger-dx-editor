@@ -152,7 +152,6 @@ export function cautions(bak: Bak, slot: number): string[] {
   if (normal !== undefined && v('full_charge_mV') > normal) out.push(`Charge voltage is above ${(normal / 1000).toFixed(2)} V, the normal limit for ${type}.`);
   if (v('not_balance') === 1 && v('cells') !== 1) out.push('Balancing is off. The charger will not even out the cells of a multi-cell pack.');
   if (v('not_balance') === 0 && v('charge_mode') === 3 && v('balance_over_charge_mV') > 0) out.push('Balance over charge is above 0, so cells can go past the set charge voltage.');
-  if (type === 'LiIo' || type === 'LiFe' || type === 'LiHV' || type === 'LTO') out.push(`Where ${type} voltages are stored is not yet confirmed on a charger. Check them there.`);
   const mAh = v('capacity_mAh');
   if (mAh > 0 && v('charge_current_A') * 1000 > mAh * 3) out.push(`Charge current is above 3C for a ${mAh} mAh battery.`);
   if (v('charge_cut_temp_C') > 60) out.push('Charge cut temperature is above 60 °C.');
