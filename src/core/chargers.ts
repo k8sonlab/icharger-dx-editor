@@ -8,7 +8,7 @@ export interface Charger {
   name: string; // as shown to people
   // How a backup is recognised. `build` narrows a profile to one firmware, so list it before the general one.
   match: { model?: string; build?: string; header?: readonly number[] };
-  builtFrom?: string; // the only firmware build this profile may write to; other builds open view only
+  builds?: readonly string[]; // firmware builds this profile may write to; any other opens view only
   types: readonly BatteryType[]; // battery type byte -> type
   viewOnly: boolean; // recognised, but nothing is written
   untried?: boolean; // editable, but no edited file has been restored on this charger yet: say so
@@ -50,11 +50,13 @@ const DUO = {
 export const CHARGERS: readonly Charger[] = [
   DX8,
   {
-    id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, builtFrom: 'Dec 12 2016 11:51:14', ...DUO,
+    id: '406DUO', name: '406 Duo', match: { model: '406DUO' }, ...DUO,
+    builds: ['Dec 12 2016 11:51:14'], // one entry per accepted firmware, as written at 0x0E1A in its backups
     fields: { ...DUO_FIELDS, cells: { ...cells(6), types: { Pb: { min: 0, ...cells(12) } } } },
   },
   {
-    id: '4010DUO', name: '4010 Duo', match: { model: '4010DUO' }, builtFrom: 'Jul  9 2020 16:14:34', ...DUO,
+    id: '4010DUO', name: '4010 Duo', match: { model: '4010DUO' }, ...DUO,
+    builds: ['Jul  9 2020 16:14:34'],
     fields: {
       ...DUO_FIELDS,
       // The manual's feature list says 10S for lithium, its setup page 8S.
@@ -78,7 +80,7 @@ export function detectCharger(bytes: Uint8Array): Charger {
   const build = textAt(bytes, 0x0e1a, 24); // and here what looks like the firmware's build date
   const found = CHARGERS.find((c) => c.match.model === model && (!c.match.build || c.match.build === build));
   if (!found) return DX8;
-  return found.builtFrom && found.builtFrom !== build ? { ...found, viewOnly: true } : found;
+  return found.builds && !found.builds.includes(build) ? { ...found, viewOnly: true } : found;
 }
 
 /** False when the file does not carry the header this profile was verified with. */
