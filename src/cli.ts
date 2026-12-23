@@ -68,7 +68,7 @@ function main(argv: string[]): void {
       if (!inp || !csv || !out) usage();
       const bak = load(inp);
       const changes = (isJson(csv) ? applyJson : applyCsv)(bak, readFileSync(csv, 'utf8'));
-      for (const c of changes) console.log(`slot ${c.slot} ${c.column}: ${c.from} -> ${c.to}`);
+      for (const c of changes) console.log(`${c.slot === null ? 'setup' : `slot ${c.slot}`} ${c.column}: ${c.from} -> ${c.to}`);
       console.log(`${changes.length} change(s)`);
       safeWrite(out, bak.bytes, [inp, csv], force);
       console.log(`wrote ${out}. Check values on the charger before using a battery.`);

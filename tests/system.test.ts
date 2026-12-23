@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { describeOffset, parseBak, setSystem } from '../src/core/bak.ts';
 import { DX8_SYSTEM, getSystem, systemProblem, systemSize } from '../src/core/system.ts';
 import { isKnownCharger, listChanges, unexpectedChanges } from '../src/core/review.ts';
+import { applyJson, exportJson } from '../src/core/json.ts';
 import { syntheticDuoBak, syntheticSetupBak } from './helpers.ts';
 
 const field = (key: string) => DX8_SYSTEM.find((d) => d.key === key)!;
@@ -86,4 +87,21 @@ test('a DX8 is still recognised after loading a configuration has changed later 
 
 test('the Duos have no charger setup', () => {
   assert.throws(() => setSystem(parseBak(syntheticDuoBak()), 'input1_current_A', 10), /Unknown setting/);
+});
+
+test('JSON carries the charger setup, and an unedited export changes nothing', () => {
+  const bak = parseBak(syntheticSetupBak());
+  const text = exportJson(bak, { appVersion: 't' });
+  assert.equal(JSON.parse(text).setup.input1_current_A, 65);
+  assert.deepEqual(applyJson(bak, text), []);
+  assert.deepEqual(bak.bytes, parseBak(syntheticSetupBak()).bytes);
+
+  const data = JSON.parse(text);
+  data.setup.fan_off_delay_min = 4;
+  assert.deepEqual(applyJson(bak, JSON.stringify(data)), [{ slot: null, column: 'fan_off_delay_min', from: '2', to: '4' }]);
+  assert.equal(getSystem(bak.bytes, field('fan_off_delay_min')), 4);
+
+  data.setup.input1_current_A = 99;
+  assert.throws(() => applyJson(bak, JSON.stringify(data)), /between/);
+  assert.equal(JSON.parse(exportJson(parseBak(syntheticDuoBak()), { appVersion: 't' })).setup, undefined);
 });
