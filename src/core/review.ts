@@ -81,7 +81,8 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
       if (MERGED.has(f.key)) continue; // listed with the field whose list it belongs to
       const merged = f.extraChoice && FIELD_BY_KEY.get(f.extraChoice.key)!;
       if (!differs(f) && !(merged && differs(merged))) continue;
-      const label = f.section ? `${f.tab}, ${f.section}: ${f.label}` : `${f.tab}: ${f.label}`;
+      const own = fieldFor(f, batteryType(after, slot), after.charger).label; // some types name a setting their own way
+      const label = f.section ? `${f.tab}, ${f.section}: ${own}` : `${f.tab}: ${own}`;
       let from = formatChoice(was, slot, f);
       let to = formatChoice(after, slot, f);
       if (from === to) { // only the value stored behind the extra choice changed, which an import can do

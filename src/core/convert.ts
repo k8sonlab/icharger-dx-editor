@@ -56,7 +56,7 @@ function copyMemory(source: Bak, target: Bak, from: number): Candidate {
     if (SKIPPED.has(def.key) || !appliesTo(def, type, source.charger) || !appliesTo(def, type, target.charger)) continue;
     const own = fieldFor(def, type, target.charger);
     if (own.unmapped || fieldFor(def, type, source.charger).unmapped) {
-      found.notes.push(`${def.label} is the ${target.charger.name} template's`);
+      found.notes.push(`${own.label} is the ${target.charger.name} template's`);
       continue;
     }
     const value = getField(source, from, def);
@@ -66,11 +66,11 @@ function copyMemory(source: Bak, target: Bak, from: number): Candidate {
     // Whether the source charger uses it at all, with the memory's other settings.
     const used = !def.activeWhen || isActive(def, getChoice(source, from, FIELD_BY_KEY.get(def.activeWhen.key)!));
     if (!def.writable) {
-      if (used && def.key !== 'battery_type') found.notes.push(`${def.label} was ${shown} and is not copied`);
+      if (used && def.key !== 'battery_type') found.notes.push(`${own.label} was ${shown} and is not copied`);
       continue;
     }
-    if (valueProblem(own, value) && !used) found.notes.push(`${def.label} ${shown} is not in use and is not copied`);
-    else if (valueProblem(own, value)) found.problems.push(`${def.tab}: ${def.label} ${shown} is outside what the ${target.charger.name} takes`);
+    if (valueProblem(own, value) && !used) found.notes.push(`${own.label} ${shown} is not in use and is not copied`);
+    else if (valueProblem(own, value)) found.problems.push(`${def.tab}: ${own.label} ${shown} is outside what the ${target.charger.name} takes`);
     else setField(target, to, def.key, value);
   }
   if (['NiMH', 'NiCd', 'Pb'].includes(type)) found.notes.push(`Other ${type} settings are the ${target.charger.name} template's`);

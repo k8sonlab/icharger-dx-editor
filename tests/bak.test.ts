@@ -1,4 +1,4 @@
-import { cautions, unexpectedChanges } from '../src/core/review.ts';
+import { cautions, unexpectedChanges, listChanges } from '../src/core/review.ts';
 import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -166,6 +166,16 @@ test('a byte a type does not use is neither exported nor allowed to change', () 
   assert.deepEqual(unexpectedChanges(bak, other), [0x1200 + 0x6c]);
   assert.deepEqual(applyJson(bak, exportJson(other, { appVersion: '1' })), []);
   assert.deepEqual(applyCsv(bak, exportCsv(other)), []);
+});
+
+test('the save review says NiMH and NiCd discharge to a pack voltage', () => {
+  for (const type of [5, 6]) {
+    const bytes = syntheticBak();
+    bytes[0x1200 + 0x200 + 0x3d] = type;
+    const bak = parseBak(Uint8Array.from(bytes));
+    setField(bak, 2, 'discharge_cutoff_mV', 7300);
+    assert.deepEqual(listChanges(parseBak(bytes), bak).map((c) => c.label), ['Discharge: Discharge pack voltage']);
+  }
 });
 
 test('old exports do not put the LiPo voltage into other battery types', () => {
