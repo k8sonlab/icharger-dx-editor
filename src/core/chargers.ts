@@ -33,6 +33,12 @@ function cells(most: number): { max: number; options: FieldOption[] } {
 // Limits from the makers' manuals: 406DUO V1.2.0 and 4010DUO V2.5. Where a manual has less than a backup of the
 // same model (LiHV, more cycle modes), the firmware is newer than the manual and the DX8 table stands.
 const DUO_FIELDS: ChargerFields = {
+  // Where the Duos keep "Show" and the two discharge switches has not been checked.
+  extra_discharge: { absent: true }, discharge_balance: { absent: true },
+  // Nor the memory options found on the DX8.
+  channel_mode: { absent: true }, auto_save: { absent: true }, log_to_sd: { absent: true }, log_after_done: { absent: true },
+  show_charge: { absent: true }, show_storage: { absent: true }, show_discharge: { absent: true },
+  show_cycle: { absent: true }, show_balance: { absent: true },
   charge_current_A: { max: 40 },
   discharge_current_A: { max: 40 },
   regen_voltage_limit_V: { min: 0.1, max: 40 },

@@ -11,11 +11,13 @@ const size = { u8: 1, u16: 2, u32: 4 };
 
 test('field table: unique keys, no overlapping bytes, consistent choices', () => {
   assert.equal(FIELD_BY_KEY.size, FIELDS.length);
-  const owner = new Map<number, string>();
+  const owner = new Map<string, string>(); // per bit: switches may share a byte, never a bit
   for (const f of FIELDS) {
     for (let i = f.offset; i < f.offset + size[f.kind]; i++) {
-      assert.equal(owner.get(i), undefined, `${f.key} overlaps ${owner.get(i)}`);
-      owner.set(i, f.key);
+      for (const bit of f.bit === undefined ? [0, 1, 2, 3, 4, 5, 6, 7] : [f.bit]) {
+        assert.equal(owner.get(`${i}.${bit}`), undefined, `${f.key} overlaps ${owner.get(`${i}.${bit}`)}`);
+        owner.set(`${i}.${bit}`, f.key);
+      }
     }
     if (f.activeWhen) assert.ok(FIELD_BY_KEY.has(f.activeWhen.key));
     for (const o of f.options ?? []) if (!o.unverified) assert.ok(o.value >= f.min && o.value <= f.max, `${f.key} ${o.label}`);
@@ -249,4 +251,12 @@ test('every cell voltage has a range and default for each battery type that show
 test('only the NiMH and NiCd discharge voltages are for the whole pack', () => {
   const pack = Object.entries(VOLTAGES).flatMap(([use, byType]) => Object.entries(byType).filter(([, r]) => r.wholePack).map(([type]) => `${use} ${type}`));
   assert.deepEqual(pack, ['discharge NiMH', 'discharge NiCd']);
+});
+
+test('a change to a bit that no switch owns blocks saving', () => {
+  const before = parseBak(syntheticBak());
+  const after = parseBak(syntheticBak());
+  const at = recordOffset(1) + 0x35;
+  after.bytes[at] = after.bytes[at]! ^ 0x20;
+  assert.deepEqual(unexpectedChanges(before, after), [at]);
 });

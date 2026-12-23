@@ -19,7 +19,7 @@ export function exportJson(bak: Bak, options: { appVersion: string; raw?: boolea
     slot,
     builtIn: records[slot]!.builtIn,
     name: records[slot]!.name,
-    settings: Object.fromEntries(FIELDS.map((f) => [f.key, Number(getField(bak, slot, f).toFixed(f.decimals))])),
+    settings: Object.fromEntries(FIELDS.filter((f) => !bak.charger.fields[f.key]?.absent).map((f) => [f.key, Number(getField(bak, slot, f).toFixed(f.decimals))])),
     ...(options.raw && {
       raw: Array.from(bak.bytes.subarray(recordOffset(slot), recordOffset(slot) + RECORD_SIZE), (b) => b.toString(16).padStart(2, '0')).join(''),
     }),

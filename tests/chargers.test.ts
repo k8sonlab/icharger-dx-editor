@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIELD_BY_KEY, fieldFor, formatValue } from '../src/core/fields.ts';
-import { RECORDS_OFFSET, addMemory, batteryType, getField, moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
+import { RECORDS_OFFSET, recordOffset, addMemory, batteryType, getField, moveInOrder, parseBak, setField, setName } from '../src/core/bak.ts';
 import { CHARGERS, detectCharger } from '../src/core/chargers.ts';
 import { isKnownCharger, layoutProblems, unexpectedChanges } from '../src/core/review.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
@@ -81,4 +81,13 @@ test('each Duo has its own limits', () => {
   assert.equal(formatValue(fieldFor(cells, 'Pb', big), 15), '15S');
   assert.equal(fieldFor(current, 'LiPo', small).max, 40);
   assert.equal(fieldFor(current, 'NiZn', big).max, 30);
+});
+
+test('Duo exports leave out the settings the model lacks, so unchecked bytes do not block an import', () => {
+  const other = syntheticDuoBak('406DUO');
+  other[recordOffset(1) + 0x35] = 0x01;
+  const target = parseBak(other);
+  assert.equal(JSON.parse(exportJson(parseBak(syntheticDuoBak('406DUO')), { appVersion: 'test' })).memories[0].settings.show_charge, undefined);
+  assert.deepEqual(applyJson(target, exportJson(parseBak(syntheticDuoBak('406DUO')), { appVersion: 'test' })), []);
+  assert.deepEqual(applyCsv(target, exportCsv(parseBak(syntheticDuoBak('406DUO')))), []);
 });

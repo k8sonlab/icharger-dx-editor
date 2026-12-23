@@ -24,7 +24,7 @@ export function exportCsv(bak: Bak): string {
       String(r.slot),
       '0x' + r.marker.toString(16).padStart(4, '0'),
       quote(r.name),
-      ...FIELDS.map((f) => getField(bak, r.slot, f).toFixed(f.decimals)),
+      ...FIELDS.map((f) => (bak.charger.fields[f.key]?.absent ? '' : getField(bak, r.slot, f).toFixed(f.decimals))),
       toHex(bak.bytes.subarray(recordOffset(r.slot), recordOffset(r.slot) + RECORD_SIZE)),
       '2',
     ];

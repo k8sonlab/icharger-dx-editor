@@ -3,7 +3,7 @@ import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { diffBytes, getField, getName, listRecords, parseBak, setField, setName, addMemory, moveInOrder } from '../src/core/bak.ts';
+import { diffBytes, getField, getName, listRecords, parseBak, setField, setName, addMemory, moveInOrder, recordOffset } from '../src/core/bak.ts';
 import { FIELD_BY_KEY } from '../src/core/fields.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { syntheticBak } from './helpers.ts';
@@ -293,4 +293,17 @@ test('a CSV row with a blank or unknown format_version is refused', () => {
     assert.throws(() => applyCsv(bak, `slot,full_charge_mV,format_version\n2,3700,${version}\n`), /format_version/);
   }
   assert.deepEqual(bak.bytes, syntheticBak());
+});
+
+test('each Show switch changes only its own bit', () => {
+  const bak = parseBak(syntheticBak());
+  const at = recordOffset(1) + 0x35;
+  assert.equal(getField(bak, 1, FIELD_BY_KEY.get('show_cycle')!), 1); // erased byte: everything shown
+  setField(bak, 1, 'show_cycle', 0);
+  assert.equal(bak.bytes[at], 0xf7);
+  setField(bak, 1, 'show_charge', 0);
+  assert.equal(bak.bytes[at], 0xf6);
+  setField(bak, 1, 'show_cycle', 1);
+  assert.equal(bak.bytes[at], 0xfe);
+  assert.deepEqual(unexpectedChanges(parseBak(syntheticBak()), bak), []);
 });

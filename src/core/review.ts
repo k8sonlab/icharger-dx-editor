@@ -51,7 +51,7 @@ function summary(bak: Bak, slot: number): string {
   const parts = [type];
   const add = (key: string, text: (value: string) => string) => {
     const f = FIELD_BY_KEY.get(key)!;
-    if (appliesTo(f, type)) parts.push(text(formatValue(fieldFor(f, type, bak.charger), getField(bak, slot, f))));
+    if (appliesTo(f, type, bak.charger)) parts.push(text(formatValue(fieldFor(f, type, bak.charger), getField(bak, slot, f))));
   };
   add('cells', (v) => `cells ${v}`);
   if (type === 'LiPo') add('full_charge_mV', (v) => `${v} per cell`);
@@ -106,11 +106,14 @@ export function listChanges(before: Bak, after: Bak, created: Bak = after): Revi
 /** Offsets that changed although no known setting lives there. Must be empty before a file is saved. */
 export function unexpectedChanges(before: Bak, after: Bak): number[] {
   // Known bytes depend on the record's battery type: a LiIo memory may not change the LiPo voltage, and so on.
-  const fieldAt = (r: number, type: string) => FIELDS.some((def) => {
+  // Which bits of a byte may change: a switch owns one bit, and a setting this model lacks owns none.
+  const fieldBits = (r: number, type: string) => FIELDS.reduce((bits, def) => {
+    if (after.charger.fields[def.key]?.absent) return bits;
     const f = fieldFor(def, type, after.charger);
-    return !f.unmapped && r >= f.offset && r < f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1);
-  });
-  const known = (r: number, slot: number) => (r >= NAME_OFFSET && r < NAME_END) || fieldAt(r, batteryType(after, slot));
+    if (f.unmapped || r < f.offset || r >= f.offset + (f.kind === 'u32' ? 4 : f.kind === 'u16' ? 2 : 1)) return bits;
+    return bits | (f.bit === undefined ? 0xff : 1 << f.bit);
+  }, 0);
+  const known = (r: number, slot: number) => (r >= NAME_OFFSET && r < NAME_END ? 0xff : fieldBits(r, batteryType(after, slot)));
   const added = after.recordCount - before.recordCount;
   const out: number[] = [];
   // A new memory must be a user memory whose unknown bytes are those of one memory that was already there.
@@ -119,7 +122,7 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     const odd = (source: number) => {
       const from = recordOffset(source);
       const bad: number[] = [];
-      for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if (!known(r, slot) && after.bytes[at + r] !== before.bytes[from + r]) bad.push(at + r);
+      for (let r = NAME_OFFSET; r < RECORD_SIZE; r++) if ((after.bytes[at + r]! ^ before.bytes[from + r]!) & ~known(r, slot)) bad.push(at + r);
       return bad;
     };
     let best = odd(0);
@@ -127,12 +130,12 @@ export function unexpectedChanges(before: Bak, after: Bak): number[] {
     if ((after.bytes[at]! | (after.bytes[at + 1]! << 8)) !== USER_MARKER) out.push(at);
     out.push(...best);
   }
-  for (const { offset } of diffBytes(before.bytes, after.bytes)) {
+  for (const { offset, a, b } of diffBytes(before.bytes, after.bytes)) {
     if (offset === ORDER_OFFSET && added >= 0 && after.bytes[offset] === after.recordCount) continue;
     if (offset >= ORDER_OFFSET + 2 && offset < ORDER_OFFSET + 2 + after.recordCount) continue;
     const rel = offset - RECORDS_OFFSET;
     if (rel >= 0 && rel < after.recordCount * RECORD_SIZE) {
-      if (rel >= before.recordCount * RECORD_SIZE || known(rel % RECORD_SIZE, Math.floor(rel / RECORD_SIZE))) continue;
+      if (rel >= before.recordCount * RECORD_SIZE || !((a ^ b) & ~known(rel % RECORD_SIZE, Math.floor(rel / RECORD_SIZE)))) continue;
     }
     out.push(offset);
   }

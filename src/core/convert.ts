@@ -53,7 +53,7 @@ function copyMemory(source: Bak, target: Bak, from: number): Candidate {
   catch (e) { found.problems.push((e as Error).message); return found; }
   moveInOrder(target, to, target.recordCount - 1);
   for (const def of FIELDS) {
-    if (SKIPPED.has(def.key) || !appliesTo(def, type)) continue;
+    if (SKIPPED.has(def.key) || !appliesTo(def, type, source.charger) || !appliesTo(def, type, target.charger)) continue;
     const own = fieldFor(def, type, target.charger);
     if (own.unmapped || fieldFor(def, type, source.charger).unmapped) {
       found.notes.push(`${def.label} is the ${target.charger.name} template's`);

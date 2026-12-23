@@ -203,7 +203,10 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   const problem = rejected === undefined ? '' : `Enter ${f.options ? 'one of the choices' : rangeText(f)}.`;
 
   const restore = (d: FieldDef) => restoreBytes(s, recordOffset(slot) + d.offset, d.kind === 'u32' ? 4 : d.kind === 'u16' ? 2 : 1);
-  const restoreField = () => { restore(f); if (merged) restore(merged); };
+  const restoreField = () => {
+    if (f.bit !== undefined) setField(bak, slot, f.key, getField(s.baseline, slot, f)); // the byte is shared
+    else { restore(f); if (merged) restore(merged); }
+  };
 
   const store = (v: number, text: string) => {
     if (merged) {
@@ -217,6 +220,8 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   let control: HTMLElement;
   if (otherChemistry) {
     control = el('input', { id, type: 'text', value: 'Unknown', disabled: true, 'aria-describedby': `${id}-hint` });
+  } else if (f.options?.length === 2 && f.options[0]!.label === 'Off' && f.options[1]!.label === 'On' && findOption(f, value)) {
+    control = el('input', { id, type: 'checkbox', checked: value !== 0, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store((e.target as HTMLInputElement).checked ? 1 : 0, '') });
   } else if (f.options) {
     const known = value === EXTRA_CHOICE && f.extraChoice ? { value } : findOption(f, value);
     control = el('select', { id, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store(Number((e.target as HTMLSelectElement).value), '') },
@@ -295,7 +300,7 @@ function nameRow(s: Session): HTMLElement {
 function editor(s: Session): HTMLElement {
   const { slot } = s;
   const type = batteryType(s.bak, slot);
-  const shown = FIELDS.filter((f) => appliesTo(f, type) && !FIELDS.some((o) => o.extraChoice?.key === f.key));
+  const shown = FIELDS.filter((f) => appliesTo(f, type, s.bak.charger) && !FIELDS.some((o) => o.extraChoice?.key === f.key));
   const tabs = TABS.filter((t) => shown.some((f) => f.tab === t));
   if (!tabs.includes(s.tab)) s.tab = 'Setup'; // the memory picked has no such menu
   const tabFields = shown.filter((f) => f.tab === s.tab);

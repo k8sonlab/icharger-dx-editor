@@ -110,6 +110,7 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .control input, .control select { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); max-width: 100%; }
 .control input { width: 8rem; font-variant-numeric: tabular-nums; }
 .control input.wide { width: 22rem; }
+.control input[type="checkbox"] { width: 1.15rem; height: 1.15rem; margin-top: .6rem; accent-color: var(--accent); }
 .control :disabled { opacity: .6; }
 .control [aria-invalid] { border-color: var(--bad); }
 .number { display: inline-flex; align-items: center; gap: .5rem; }
