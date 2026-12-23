@@ -221,7 +221,7 @@ function fieldRow(s: Session, def: FieldDef): HTMLElement {
   let control: HTMLElement;
   if (otherChemistry) {
     control = el('input', { id, type: 'text', value: 'Unknown', disabled: true, 'aria-describedby': `${id}-hint` });
-  } else if (f.options?.length === 2 && f.options[0]!.label === 'Off' && f.options[1]!.label === 'On') {
+  } else if (f.options?.length === 2 && f.options[0]!.label === 'Off' && f.options[1]!.label === 'On' && findOption(f, value)) {
     control = el('input', { id, type: 'checkbox', checked: value !== 0, disabled: locked, 'aria-describedby': `${id}-hint`, onchange: (e: Event) => store((e.target as HTMLInputElement).checked ? 1 : 0, '') });
   } else if (f.options) {
     const known = value === EXTRA_CHOICE && f.extraChoice ? { value } : findOption(f, value);
