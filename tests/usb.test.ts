@@ -1100,6 +1100,24 @@ test('USB amps: without the order the old limits are put back', async () => {
   assert.deepEqual([fake.limits, fake.modified], [[50, 4200], 0]);
 });
 
+test('USB amps: says so when the old limits cannot be put back', async () => {
+  const { fake, usb, amps } = await chargingAt();
+  const change = amps();
+  const send = fake.send.bind(fake);
+  let writes = 0;
+  let stopped = false;
+  fake.send = async (q) => {
+    if (q[2] === 0x10 && q[3] === 0x80 && q[4] === 5 && ++writes === 2) {
+      fake.replies.push(Uint8Array.of(4, 0x30, 0x90, 4));
+      return;
+    }
+    await send(q);
+    if (fake.limits[0] === 20 && !stopped) { stopped = true; void usb.stopChannel(2); } // once: the limit stays
+  };
+  await assert.rejects(change, /could not be put back/);
+  assert.equal(fake.modified, 0);
+});
+
 test('USB amps: order 2 is never given by another call', async () => {
   const { usb } = await chargingAt();
   await assert.rejects((usb as unknown as { giveOrder(o: number): Promise<void> }).giveOrder(2), /Refused to write/);

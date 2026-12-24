@@ -76,7 +76,7 @@ const hovered: (number | null)[] = [null, null];
 const graphShown = [true, true]; // the checkbox of each channel; a hidden graph is still recorded
 
 /** What a charge was started with, and its current limit now. */
-interface Amps { now: number; max: number; fullMV: number; cells: number; maxV: number }
+interface Amps { now: number; max: number; fullMV: number; cells: number; maxV: number; note: string /* about the last change; the form is drawn anew with the page */ }
 
 /** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
 interface LiveChannel { amps?: Amps | undefined /* of a charge started here */; seen: Seen | null; busy: 'start' | 'stop' | 'clear' | 'amps' | null; problem: string; now: ChannelStatus | null; job: string /* what was started from here */; cells: string /* set in its memory */; reply: string /* to the last question */ }
@@ -422,6 +422,7 @@ function showAmps(own: LiveChannel, n: number, c: ChannelStatus): void {
   (byId(`amps-value-${n}`) as HTMLInputElement).max = String(amps.max);
   byId(`amps-hint-${n}`).textContent = `Now limited to ${amps.now} A. At most ${amps.max} A, as saved in the memory. This was not tried on a charger yet, so try fewer amps first and stay at the charger.`;
   (byId(`amps-go-${n}`) as HTMLButtonElement).disabled = own.busy !== null;
+  byId(`amps-note-${n}`).textContent = amps.note;
 }
 
 async function changeAmps(index: number, to: number): Promise<void> {
@@ -433,24 +434,28 @@ async function changeAmps(index: number, to: number): Promise<void> {
   own.busy = 'amps';
   own.problem = '';
   (byId(`amps-go-${n}`) as HTMLButtonElement).disabled = true;
-  const note = byId(`amps-note-${n}`);
-  note.textContent = `Changing to ${to} A\u2026`;
+  const say = (text: string) => {
+    amps.note = text;
+    const line = document.getElementById(`amps-note-${n}`);
+    if (line) line.textContent = text;
+  };
+  say(`Changing to ${to} A\u2026`);
   try {
     const { status, followed } = await mine.usb.changeChargeCurrent({ channel: n, from: amps.now, to, maxA: amps.max, fullMV: amps.fullMV, cells: amps.cells, maxV: amps.maxV });
     amps.now = to;
     // A Stop pressed meanwhile has taken over, and there is nothing left to say about the current.
-    if (own.busy !== 'amps') note.textContent = '';
+    if (own.busy !== 'amps') say('');
     else {
       own.busy = null;
+      say(followed ? `The charger followed: ${status.currentA.toFixed(2)} A.`
+        : `The charger took ${to} A, but the current is ${status.currentA.toFixed(2)} A. ${to < status.currentA ? 'It did not follow, so use Stop if it must not draw this.' : 'It may still be rising, or the battery is nearly full.'}`);
       showAmps(own, n, status);
-      note.textContent = followed ? `The charger followed: ${status.currentA.toFixed(2)} A.`
-        : `The charger took ${to} A, but the current is ${status.currentA.toFixed(2)} A. ${to < status.currentA ? 'It did not follow, so use Stop if it must not draw this.' : 'It may still be rising, or the battery is nearly full.'}`;
     }
   } catch (e) {
     const error = e as Error;
     logUsb(`CH-${n} amps: ${error.message}`);
     // With nothing ordered, the reason stays in the form: a running channel clears its problem line at the next read.
-    note.textContent = error instanceof StartError ? '' : `${error.message}.`;
+    say(error instanceof StartError ? '' : `${error.message}.`);
     own.problem = !(error instanceof StartError) ? ''
       : error.stopped ? `CH-${n} was stopped. ${error.message}.`
         : `CH-${n} may be running. Stop it with the button on the charger. ${error.message}.`;
@@ -482,7 +487,8 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   own.now = c;
   recordings[index] = addSample(recordings[index]!, c, now, links);
   // Forgotten also while the Live tab is not shown: the next charge may be one that was started on the charger.
-  if (!own.busy && own.seen.state !== 'running' && own.seen.state !== 'starting') own.amps = undefined;
+  // A charge that ended in an error still reads as running.
+  if (!own.busy && (hasFailed(c) || (own.seen.state !== 'running' && own.seen.state !== 'starting'))) own.amps = undefined;
   // "May be running" stays until the channel is seen to be ready, or to have stopped since; any other problem until it runs.
   const state = own.seen.state;
   if (!own.busy && (own.problem.includes(' may ') ? state === 'ready' || (state === 'stopped' && before !== 'stopped') : state === 'running')) own.problem = '';
@@ -718,7 +724,7 @@ async function startNow(index: number, slot: number, program: Program, cells: nu
   own.amps = undefined;
   const saved = (key: string) => getField(s.original, slot, FIELD_BY_KEY.get(key)!);
   const amps: Amps | undefined = program === 'charge'
-    ? { now: plan.limits.chargeA, max: plan.limits.chargeA, fullMV: saved('full_charge_mV'), cells: plan.cells, maxV: plan.limits.maxV }
+    ? { now: plan.limits.chargeA, max: plan.limits.chargeA, fullMV: saved('full_charge_mV'), cells: plan.cells, maxV: plan.limits.maxV, note: '' }
     : undefined;
   closePanel(n);
   const stop = byId(`stop-${n}`) as HTMLButtonElement;
@@ -729,8 +735,6 @@ async function startNow(index: number, slot: number, program: Program, cells: nu
   try {
     await mine.usb.startChannel({ channel: n, slot, program, list: s.usb.order, memory: memoryBytes(s.original, slot), limits: plan.limits });
     own.amps = amps;
-    const note = document.getElementById(`amps-note-${n}`);
-    if (note) note.textContent = '';
   } catch (e) {
     logUsb(`CH-${n} start: ${(e as Error).message}`);
     error = e as Error;
