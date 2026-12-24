@@ -56,7 +56,7 @@ All under your prefix (default `icharger`). Channels are `ch/1` and `ch/2`.
 | `charger` | yes | `connected`, `responding`, `model`, `firmware` |
 | `ch/N/state` | yes | `ready`, `starting`, `charging`, `discharging`, `balancing`, `busy`, `question`, `error`, `stopped`, `finished`, `not_running`, `offline` |
 | `ch/N/alert` | yes | `{"active":false}`, or `type` `error` (`code`), `question` (`number`, `text`), `finished` (`capacity_mAh`, `time_s`) or `connection_lost` |
-| `ch/N/live` | no | `control` (what limits the channel: `O.CC`, `B.CV`, `C.CP`, else the number; `null` when nothing runs), current, voltages, power, mAh, time, temperatures, cells, resistance, balancing; every 2 s |
+| `ch/N/live` | no | `control` (what limits the channel: `O.CC`, `B.CV`, `C.CP`, else the number; `null` when nothing runs or the charger shows none), current, voltages, power, mAh, time, temperatures, cells, resistance, balancing; every 2 s |
 | `events` | no | every change of state and of the connection, and the result of reading memories |
 | `setup` | yes | charger settings, read with the memories |
 | `memories` | yes | the list: `slot`, `position`, `name`, `type` |
