@@ -279,23 +279,33 @@ async function pollLive(mine: Connection): Promise<void> {
   let answered = '';
   while (connection === mine) {
     if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
-      try {
-        const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
-        missed = 0;
-        if (connection === mine) {
-          channels.forEach((c, i) => showChannel(mine, i, c));
-          answered = new Date().toLocaleTimeString();
-          linkState(`Connected. Last answer from the charger at ${answered}.`, true);
+      // Each channel is shown by itself: one that gives no usable answer does not hold back the other one.
+      const failed: number[] = [];
+      let error: Error | null = null;
+      for (const i of [0, 1]) {
+        try {
+          const c = await mine.usb.channel(i + 1);
+          if (connection === mine) showChannel(mine, i, c);
+        } catch (e) {
+          error = e as Error;
+          logUsb(`Live values, CH-${i + 1}: ${error.message}`);
+          failed.push(i + 1);
+          if (!mine.usb.usable) break;
         }
-      } catch (e) {
-        if (connection !== mine) return;
+      }
+      if (connection !== mine) return;
+      if (!error) {
+        missed = 0;
+        answered = new Date().toLocaleTimeString();
+        linkState(`Connected. Last answer from the charger at ${answered}.`, true);
+      } else {
         // One missed or odd answer is no reason to give up the Stop button. While an order is given, its own code decides.
-        // A charger that answers, but oddly, is never given up on. One that stays silent is, after five tries.
+        // A charger that answers, but oddly, is never given up on. One that stays silent is, after five tries in a row.
         const silent = !mine.usb.usable;
-        logUsb(`Live values: ${(e as Error).message}`);
-        if (!silent || ++missed <= 5) {
-          linkState(`${silent ? 'No answer' : 'No usable answer'}${answered ? ` since ${answered}` : ''}. Trying again. The values below are old, so check the charger.`, false);
-          for (const n of [1, 2]) {
+        missed = silent ? missed + 1 : 0;
+        if (missed <= 5) {
+          linkState(`${silent ? 'No answer' : 'No usable answer'}${answered ? ` since ${answered}` : ''}. Trying again. Old values may be shown, so check the charger.`, false);
+          for (const n of silent ? [1, 2] : failed) {
             const badge = document.getElementById(`state-${n}`);
             if (badge && !mine.channels[n - 1]!.busy) badge.textContent = `${silent ? 'No answer' : 'No usable answer'}, trying again\u2026`;
           }
@@ -305,7 +315,7 @@ async function pollLive(mine: Connection): Promise<void> {
         }
         disconnect();
         if (session) lostCharger(session);
-        notice(`Live values stopped. ${(e as Error).message}. A channel may still be running, so check the charger.`);
+        notice(`Live values stopped. ${error.message}. A channel may still be running, so check the charger.`);
         render();
         return;
       }

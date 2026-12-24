@@ -98,8 +98,11 @@ const hex = (v: number) => `0x${v.toString(16).padStart(4, '0')}`;
 
 /** A request in words. */
 function asked(pdu: readonly number[]): string {
-  const at = hex((pdu[1]! << 8) | pdu[2]!);
-  return pdu[0] === WRITE ? `write ${at} = ${pdu.slice(6, 8).map((v) => v.toString(16).padStart(2, '0')).join('')}\u2026 x${pdu[4]}` : `read ${pdu[0] === READ_INPUT ? 'input' : 'holding'} ${at} x${pdu[4]}`;
+  const address = (pdu[1]! << 8) | pdu[2]!;
+  const at = hex(address);
+  if (pdu[0] !== WRITE) return `read ${pdu[0] === READ_INPUT ? 'input' : 'holding'} ${at} x${pdu[4]}`;
+  // Only the control registers show their value. The others hold memories, the list and the setup.
+  return address < SYSTEM ? `write ${at} = ${(pdu[6]! << 8) | pdu[7]!}` : `write ${at} x${pdu[4]}`;
 }
 
 const SLOW_MS = 500; // an answer that took longer is worth a line in the log
@@ -250,6 +253,7 @@ export class UsbCharger {
   private readonly settleMs: number; // how long a stop may take to show
   private runAllowed = false; // true only while startChannel() or answerQuestion() gives its order
   private readonly stops = [0, 0, 0]; // by channel: how often a stop was asked for
+  private waiting = 0; // stops that wait for a read to end
   /** Also stop and start on a model where that was not tried yet. For the first tests on a real charger only. */
   trial = false;
   /** Told what was odd on the connection, for a debug log. Holds no serial number. */
@@ -333,7 +337,8 @@ export class UsbCharger {
   private async again<T>(request: () => Promise<T>): Promise<T> {
     for (let left = 2; ; left--) {
       try { return await request(); } catch (e) {
-        if (!this.reading || this.usable || !left || !(await this.recover())) throw e;
+        // A waiting Stop goes first: the connection is recovered for it, and the request is not sent again.
+        if (!this.reading || this.usable || !left || !(await this.recover()) || this.waiting) throw e;
         this.log('Asking again');
       }
     }
@@ -436,7 +441,11 @@ export class UsbCharger {
     if (channel !== 1 && channel !== 2) throw new Error(`There is no channel ${channel}`);
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     // Both channels may be stopped right after each other: wait for the first one instead of refusing.
-    for (const end = Date.now() + this.settleMs + 1000; this.busy && Date.now() < end;) await pause(20);
+    // A read under way may first have to wait out a missed answer and recover.
+    this.waiting++;
+    try {
+      for (const end = Date.now() + this.settleMs + 1000 + 3 * this.timeoutMs; this.busy && Date.now() < end;) await pause(20);
+    } finally { this.waiting--; }
     return this.alone(async () => {
       if (!this.mayUse(canStop, await this.info())) throw new Error('Stopping over USB is not supported for this charger or its firmware yet');
       let now = await this.channel(channel);
