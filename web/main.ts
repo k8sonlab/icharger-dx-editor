@@ -15,6 +15,8 @@ import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
+import { addSample, recordingCsv, type Recording } from '../src/core/record.ts';
+import { drawCharts } from './chart.ts';
 import { PROGRAM_NAME, canBeStarted, planStart, type Program } from '../src/core/start.ts';
 import { canReadRunning, MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, StartError, canStart, canStop, canWrite, startNumberProblem, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbInfo, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
@@ -62,6 +64,11 @@ const starts = (usb: UsbInfo | UsbSnapshot) => usb === session?.usb && (canStart
 const readsRunning = (usb: UsbInfo) => canReadRunning(usb) || (TRIAL && canWrite(usb));
 
 let writing = false; // a memory is being written: no live values, and no leaving the page unasked
+
+// The graphs. Kept apart from the connection, so that a run stays after a lost connection and goes on after the next one.
+let recordings: Recording[] = [[], []];
+let recordedFrom = 0; // the device ID of the charger they came from
+const hovered: (number | null)[] = [null, null];
 
 /** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
 interface LiveChannel { seen: Seen | null; busy: 'start' | 'stop' | 'clear' | null; problem: string; now: ChannelStatus | null; job: string /* what was started from here */; cells: string /* set in its memory */; reply: string /* to the last question */ }
@@ -240,6 +247,8 @@ async function connectUsb(): Promise<void> {
     if (!info.model) await usb.pull(); // says why this charger cannot be used, before anything is selected
     if (connection !== mine) return;
     mine.watching = info;
+    if (info.deviceId !== recordedFrom) recordings = [[], []];
+    recordedFrom = info.deviceId;
     session = null;
     notice(null);
     render();
@@ -266,12 +275,15 @@ async function openUsbBackup(file: File): Promise<void> {
 
 const isJson = (f: File) => /\.json$/i.test(f.name);
 
+/** A run is going on, so it is read for the graph also while another tab or window is shown. */
+const recording = (mine: Connection) => mine.channels.some((c) => c.seen?.state === 'running' || c.seen?.state === 'starting');
+
 /** Refreshes the live values about once a second, for as long as this connection is open. */
 async function pollLive(mine: Connection): Promise<void> {
   let missed = 0;
   let answered = '';
   while (connection === mine) {
-    if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
+    if ((recording(mine) || ((session?.live || mine.watching) && !document.hidden)) && !mine.reading && !writing) {
       try {
         const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
         missed = 0;
@@ -327,7 +339,10 @@ function channelView(index: number): HTMLElement {
       starts(usb) && el('button', { type: 'button', id: `start-${n}`, disabled: true, 'aria-label': `Start channel ${n}`, onclick: () => choosePanel(index) }, 'Start\u2026'),
       el('button', { type: 'button', id: `stop-${n}`, class: 'stop', disabled: true, 'aria-label': `Stop channel ${n}`, onclick: () => void order(index, 'stop') }, 'Stop'),
       el('button', { type: 'button', id: `clear-${n}`, disabled: true, 'aria-label': `Clear the results of channel ${n}`, onclick: () => void order(index, 'clear') }, 'Clear results')),
-    el('p', { class: 'hint bad', id: `problem-${n}`, role: 'alert' }));
+    el('p', { class: 'hint bad', id: `problem-${n}`, role: 'alert' }),
+    el('div', { class: 'graph', id: `graph-${n}`, role: 'group', 'aria-label': `Graphs of channel ${n}`, hidden: true },
+      el('div', { id: `charts-${n}` }),
+      el('button', { type: 'button', id: `csv-${n}`, 'aria-label': `Save the graph values of channel ${n} as CSV`, onclick: () => saveCsv(index) }, 'Save as CSV')));
 }
 
 function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
@@ -337,6 +352,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const before = own.seen?.state;
   own.seen = follow(own.seen, c, now);
   own.now = c;
+  recordings[index] = addSample(recordings[index]!, c, now);
   // "May be running" stays until the channel is seen to be ready, or to have stopped since; any other problem until it runs.
   const state = own.seen.state;
   if (!own.busy && (own.problem.includes(' may ') ? state === 'ready' || (state === 'stopped' && before !== 'stopped') : state === 'running')) own.problem = '';
@@ -371,6 +387,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const read = document.getElementById('read-memories') as HTMLButtonElement | null;
   if (read) read.disabled = !!mine.reading || !(mine.watching && readsRunning(mine.watching)) && !mine.channels.every((other) => other.seen?.state === 'ready');
   byId(`no-cells-${n}`).hidden = cells.length > 0;
+  showGraph(index);
   byId(`problem-${n}`).textContent = own.problem;
   const stop = document.getElementById(`stop-${n}`) as HTMLButtonElement | null;
   if (!stop) return;
@@ -381,6 +398,22 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   if (own.busy === 'start') { stop.disabled = false; return; } // Stop must work from the first moment
   stop.disabled = own.busy !== null || (own.seen.state !== 'running' && own.seen.state !== 'starting');
   (byId(`clear-${n}`) as HTMLButtonElement).disabled = own.busy !== null || !canClear(own.seen, now);
+}
+
+/** The graphs of a channel, from what was recorded of its last run. */
+function showGraph(index: number): void {
+  const n = index + 1;
+  const rec = recordings[index]!;
+  const box = document.getElementById(`graph-${n}`);
+  if (!box) return;
+  box.hidden = rec.length < 2;
+  if (box.hidden) return;
+  drawCharts(byId(`charts-${n}`), rec, hovered[index]!, (timeS) => { hovered[index] = timeS; showGraph(index); });
+}
+
+function saveCsv(index: number): void {
+  const rec = recordings[index]!;
+  if (rec.length) saveFile(recordingCsv(rec), 'text/csv', `icharger-CH${index + 1}-${new Date(rec[0]!.at).toISOString().slice(0, 16).replace(':', '')}.csv`);
 }
 
 /** The question on the charger's screen, with its answers. Drawn once for each question, so that its buttons stay in place. */
@@ -576,6 +609,7 @@ function liveView(): HTMLElement {
     el('p', { class: 'hint' }, usb && stops(usb)
       ? `Read about once a second. ${starts(usb) ? '' : 'Start on the charger. '}Stop works here only while this page is connected, so stay near the charger\u2019s own button and never leave a battery unattended.`
       : 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
+    el('p', { class: 'hint' }, 'The graphs hold what this page has read of a run. They are lost when you close or reload it, so save what you want to keep.'),
     el('p', { id: 'link-state', class: 'hint' }, 'Reading\u2026'),
     el('div', { id: 'live', class: 'channels' }, channelView(0), channelView(1)));
 }

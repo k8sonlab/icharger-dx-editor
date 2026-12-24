@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { MAX_SAMPLES, addSample, cellDifference, recordingCsv, type Recording } from '../src/core/record.ts';
+import type { ChannelStatus } from '../src/core/usb.ts';
+
+const status = (timeS: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({
+  run: 7, error: 0, inputV: 12, outputV: 3.8, currentA: 1, capacityMAh: 5, internalC: 30, externalC: 0, cellsMV: [3800, 3812],
+  question: 0, timeS, powerW: 3.8, cellsMOhm: [0, 0], packMOhm: 0, lineMOhm: 0, balancing: false, cycles: 0, ...over,
+});
+
+test('record: only a running channel is recorded, not what is left from the last run', () => {
+  const empty: Recording = [];
+  assert.equal(addSample(empty, status(0), 0), empty);
+  assert.equal(addSample(empty, status(90, { run: 0, currentA: 0 }), 0), empty);
+  assert.equal(addSample(empty, status(90, { run: 40, currentA: 0 }), 0), empty);
+  assert.equal(addSample(empty, status(90, { run: 13, currentA: -1 }), 0).length, 1);
+});
+
+test('record: a run goes on after a gap, and a new run starts over', () => {
+  let rec = addSample([], status(10), 10_000);
+  rec = addSample(rec, status(11), 11_000);
+  assert.equal(addSample(rec, status(11), 12_000), rec); // the same reading twice
+  rec = addSample(rec, status(311), 311_500); // five minutes without a connection
+  assert.deepEqual(rec.map((s) => s.timeS), [10, 11, 311]);
+  assert.deepEqual(addSample(rec, status(2), 320_000).map((s) => s.timeS), [2]); // the run time began again
+  assert.deepEqual(addSample(rec, status(400), 3_600_000).map((s) => s.timeS), [400]); // a later run, seen only when further along
+});
+
+test('record: a very long run is thinned out, and keeps its ends', () => {
+  let rec: Recording = [];
+  for (let t = 1; t <= MAX_SAMPLES + 1; t++) rec = addSample(rec, status(t), t * 1000);
+  assert.ok(rec.length <= MAX_SAMPLES);
+  assert.deepEqual([rec[0]!.timeS, rec.at(-1)!.timeS], [1, MAX_SAMPLES + 1]);
+});
+
+test('record: CSV and the difference between cells', () => {
+  const rec = addSample(addSample([], status(1.5), 1500), status(2.5, { cellsMV: [], externalC: 21.25 }), 2500);
+  assert.equal(cellDifference(rec[0]!), 12);
+  assert.equal(cellDifference(rec[1]!), null);
+  assert.equal(recordingCsv(rec), 'time_s,voltage_V,current_A,capacity_mAh,charger_C,sensor_C,cell1_mV,cell2_mV\r\n1.5,3.800,1.00,5,30.0,,3800,3812\r\n2.5,3.800,1.00,5,30.0,21.3,,\r\n');
+});
