@@ -123,7 +123,7 @@ stop clears them (status 0). So `stopChannel()` sends nothing to a channel that 
 order of its own. A run also raises the run counter of the memory, so that memory then differs from what was read before.
 A program that ends by itself reports status 40, and keeps its results (seen on a DX8, firmware 1.19, 2026-12-24, after a storage of 26 seconds). The old error
 code stays there too. The owner's page lost its connection at the end of a charge before that status was known; no missed answer showed in a recording of
-the end of a storage. What a rest between cycles reports has not been seen.
+the end of a storage. With status 40 known and `recover()` in place, the owner saw the page say Finished and stay connected on the same DX8. What a rest between cycles reports has not been seen.
 The owner used both buttons on the page with the same DX12, and on one DX8 (firmware 1.19, 2026-12-24), and they worked.
 
 The current's scale fits: 9 mAh in 63 s at a reading of 0.49 to 0.50 A.
