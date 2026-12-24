@@ -2,7 +2,7 @@
 
 import { batteryType, formatChoice, getField, type Bak } from './bak.ts';
 import { FIELD_BY_KEY, VOLTAGES, appliesTo, fieldFor, type BatteryType, type FieldDef } from './fields.ts';
-import { hasFailed } from './live.ts';
+import { errorText, hasFailed } from './live.ts';
 import { cautions } from './review.ts';
 import type { ChannelStatus } from './usb.ts';
 
@@ -93,5 +93,5 @@ export function beyond(limits: Limits, c: ChannelStatus): string | null {
   if (c.currentA > slack(limits.chargeA)) return limits.chargeA ? `the charge current is ${c.currentA.toFixed(2)} A` : 'it charges instead of discharging';
   if (-c.currentA > slack(limits.dischargeA)) return limits.dischargeA ? `the discharge current is ${(-c.currentA).toFixed(2)} A` : 'it discharges instead of charging';
   if (c.outputV > limits.maxV) return `the voltage is ${c.outputV.toFixed(2)} V`;
-  return hasFailed(c) ? `the charger reports error ${c.error}${c.error === NO_BATTERY ? ', as it does when no battery is connected' : ''}` : null;
+  return hasFailed(c) ? `the charger reports error ${c.error}${errorText(c.error) ? ` (${errorText(c.error)})` : ''}${c.error === NO_BATTERY ? ', as it does when no battery is connected' : ''}` : null;
 }

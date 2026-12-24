@@ -16,7 +16,7 @@ import { setUpTheme } from './theme.ts';
 import { setUpMenu } from './menu.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { logUsb, setUpUsbLog } from './usblog.ts';
-import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
+import { QUESTION, canClear, controlText, errorText, follow, hasFailed, isAsking, isKnownStatus, stateText, timeText, type Seen } from '../src/core/live.ts';
 import { addSample, recordingCsv, type Recording } from '../src/core/record.ts';
 import { drawCells, drawCharts } from './chart.ts';
 import { PROGRAM_NAME, canBeStarted, planStart, type Program } from '../src/core/start.ts';
@@ -518,10 +518,11 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   if (!ran && !own.busy) own.job = own.cells = '';
   showAmps(own, n, c);
   byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
-  // The charger's own numbers, to report when something looks wrong. An unknown status is only a number anyway.
-  const code = byId(`state-${n}`).textContent!.startsWith('Status ') ? 'not known here yet' : `status ${c.run}`;
-  // Only with current: it says what limits it, and which number is which is not known yet.
-  byId(`code-${n}`).textContent = c.currentA !== 0 && c.control !== null ? `${code}, control ${c.control}` : code;
+  // Names only. A number the page has no name for is shown, to report it: the badge holds it for a status, unless
+  // the current already says charging or discharging.
+  const status = isKnownStatus(c.run) || byId(`state-${n}`).textContent === `Status ${c.run}` ? '' : `status ${c.run}`;
+  const limit = c.currentA !== 0 && c.control !== null ? controlText(c.control) : '';
+  byId(`code-${n}`).textContent = [status, limit].filter(Boolean).join(', ');
   const finished = byId(`finished-${n}`);
   finished.hidden = own.seen.state !== 'finished';
   const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}.${cells.length > 1 ? ` The cells differ by ${spread(cells)} mV.` : ''} Clear the results to use it again.`;
@@ -536,7 +537,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
       ran && c.packMOhm > 0 && item('Battery IR', `${c.packMOhm.toFixed(1)} m\u03A9`),
       ran && c.lineMOhm > 0 && item('Wires', `${c.lineMOhm.toFixed(1)} m\u03A9`),
       ran && c.cycles > 0 && item('Cycles', String(c.cycles)),
-      hasFailed(c) && item('Error code', String(c.error))),
+      hasFailed(c) && item('Error', errorText(c.error) ? `${errorText(c.error)} (${c.error})` : String(c.error))),
     ...(cells.length ? [cellTable(c, ran)] : []));
   showQuestion(mine, index, c);
   const read = document.getElementById('read-memories') as HTMLButtonElement | null;

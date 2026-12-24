@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, getField, listRecords } from '../src/core/bak.ts';
 import { CHARGERS } from '../src/core/chargers.ts';
-import { canClear, follow, stateText, type Seen } from '../src/core/live.ts';
+import { canClear, controlText, errorText, follow, isKnownStatus, stateText, type Seen } from '../src/core/live.ts';
 import { FIELD_BY_KEY, fieldFor } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
@@ -1126,4 +1126,25 @@ test('USB amps: says so when the old limits cannot be put back', async () => {
 test('USB amps: order 2 is never given by another call', async () => {
   const { usb } = await chargingAt();
   await assert.rejects((usb as unknown as { giveOrder(o: number): Promise<void> }).giveOrder(2), /Refused to write/);
+});
+
+test('live: known control numbers are named, others stay numbers', () => {
+  assert.deepEqual([3, 2, 4].map((n) => controlText(n).split(':')[0]), ['O.CC', 'B.CV', 'C.CP']);
+  assert.equal(controlText(0), '');
+  assert.deepEqual([1, 7].map((n) => controlText(n).split(':')[0]), ['O.CV', 'I.CC']);
+  assert.equal(controlText(13), 'control 13');
+});
+
+test('live: an error code gets the manual message of its high byte', () => {
+  assert.equal(errorText(1280), 'Low battery voltage');
+  assert.equal(errorText((21 << 8) | 3), 'Balance port connection error');
+  assert.equal(errorText(14 << 8), '');
+});
+
+test('live: every status with a name is known, others are not', () => {
+  const c = { run: 0, currentA: 0, question: 0 } as Parameters<typeof stateText>[1];
+  for (let run = 0; run < 64; run++) {
+    const named = !stateText({ state: 'running', since: 0, at: 0 }, { ...c, run }).startsWith('Status ');
+    if (run > 1) assert.equal(isKnownStatus(run), named || run === 40, `status ${run}`); // 40 is told apart by follow()
+  }
 });
