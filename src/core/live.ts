@@ -48,21 +48,21 @@ export const canClear = (s: Seen, now: number) => s.state === 'stopped' || s.sta
 
 // What limits the current, by the control status number: the name on the charger's screen and the meaning.
 // The order is the DX8 manual's table "Status Indication of Channel Control", left column and then right. The owner read
-// 0, 2, 3 and 4 off a screen (2026-12-24), which fits it. The others were not seen, so they show their number too.
+// 0, 2, 3 and 4 off a screen (2026-12-24), which fits it, and said to take the order as right for the others.
 const CONTROL: Readonly<Record<number, string>> = {
   0: '', // the screen shows nothing
-  1: 'O.CV (1): holding the output voltage',
+  1: 'O.CV: holding the output voltage',
   2: 'B.CV: holding the cell voltage',
   3: 'O.CC: holding the output current',
   4: 'C.CP: at the charger\u2019s power limit',
-  5: 'C.TP (5): less power because of temperature',
-  6: 'I.CV (6): holding the input voltage',
-  7: 'I.CC (7): at the input current limit',
-  8: 'I.CP (8): at the input power limit',
-  9: 'O.AP (9): at the total output power limit',
-  10: 'O.BV (10): channel voltages out of balance',
-  11: 'O.BC (11): channel currents out of balance',
-  12: 'O.PC (12): at the channel power limit',
+  5: 'C.TP: less power because of temperature',
+  6: 'I.CV: holding the input voltage',
+  7: 'I.CC: at the input current limit',
+  8: 'I.CP: at the input power limit',
+  9: 'O.AP: at the total output power limit',
+  10: 'O.BV: channel voltages out of balance',
+  11: 'O.BC: channel currents out of balance',
+  12: 'O.PC: at the channel power limit',
 };
 
 /** Empty when the screen shows nothing for the number. */
