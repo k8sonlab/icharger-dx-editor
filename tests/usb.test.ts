@@ -1025,3 +1025,8 @@ test('USB move: a connection lost at every step says whether the list may have c
     }
   }
 });
+
+test('live: balance only is named, also while current flows', () => {
+  const c = { run: 17, currentA: 0.1, question: 0 } as Parameters<typeof stateText>[1];
+  for (const currentA of [0.1, 0, -0.1]) assert.equal(stateText({ state: 'running', since: 0, at: 0 }, { ...c, currentA }), 'Balancing only');
+});

@@ -125,6 +125,7 @@ Run status, as seen on one DX12 (firmware 1.19, 2026-12-23) with a 1S LiPo on ea
 | 2, 5 | checks before the program begins |
 | 7 | charging |
 | 13 | discharging |
+| 17 | balance only (named by the owner, 2026-12-24) |
 | 41 | ended by an error, which waits on the screen; a stop dismisses it |
 
 The error code (register 56) stays after that, also during the next run, so only status 41 tells of an error. Started without a
