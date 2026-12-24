@@ -1775,6 +1775,26 @@ function refreshKeepingFocus(fallbackId: string): void {
   runRefresh();
 }
 
+// Each view has its own address, so that visits can be counted by view. Entries are replaced, not added, so Back
+// leaves the page as before, past the same "unsaved changes" prompt.
+function showAddress(): void {
+  const s = session;
+  const view = s ? (s.live ? '#live' : s.setup && s.bak.charger.system ? '#setup' : '#memories') : connection?.watching ? '#live' : '';
+  if (location.hash !== view) history.replaceState(history.state, '', `${location.pathname}${location.search}${view}`);
+}
+
+/** An address typed or picked in the browser. One that cannot be shown now is put back by render(). */
+function openAddress(): void {
+  const s = session;
+  const want = location.hash;
+  if (s && want === '#live' && s.usb && connection) s.live = true;
+  else if (s && (want === '#memories' || (want === '#setup' && s.bak.charger.system))) {
+    s.live = false;
+    s.setup = want === '#setup';
+  } else return showAddress(); // nothing to switch to, so the page is left as it is
+  render();
+}
+
 function render(): void {
   refresh = null; // this render covers it
   const s = session;
@@ -1805,6 +1825,7 @@ function render(): void {
     app.replaceChildren(connection?.watching ? watchView(connection.watching) : startScreen());
     const runs = savedRuns();
     if (runs) app.prepend(runs);
+    showAddress();
     return;
   }
   app.className = 'workspace';
@@ -1819,6 +1840,7 @@ function render(): void {
     tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; // keep it visible on phones
   }
   updateReviewButton(s);
+  showAddress();
 }
 
 function updateReviewButton(s: Session): void {
@@ -1879,5 +1901,6 @@ document.addEventListener('drop', (e) => {
   else if (!session) void openUsbBackup(f);
   else notice('Open a .bak file first, then import the JSON into it.');
 });
+window.addEventListener('hashchange', openAddress);
 window.addEventListener('beforeunload', (e) => { if (writing || hasUnsaved()) e.preventDefault(); });
 render();
