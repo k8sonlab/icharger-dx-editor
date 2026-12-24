@@ -438,15 +438,20 @@ async function changeAmps(index: number, to: number): Promise<void> {
   try {
     const { status, followed } = await mine.usb.changeChargeCurrent({ channel: n, from: amps.now, to, maxA: amps.max, fullMV: amps.fullMV, cells: amps.cells, maxV: amps.maxV });
     amps.now = to;
-    own.busy = null;
-    showAmps(own, n, status);
-    note.textContent = followed ? `The charger followed: ${status.currentA.toFixed(2)} A.`
-      : `The charger took ${to} A, but the current is ${status.currentA.toFixed(2)} A. ${to < status.currentA ? 'It did not follow, so use Stop if it must not draw this.' : 'It may still be rising, or the battery is nearly full.'}`;
+    // A Stop pressed meanwhile has taken over, and there is nothing left to say about the current.
+    if (own.busy !== 'amps') note.textContent = '';
+    else {
+      own.busy = null;
+      showAmps(own, n, status);
+      note.textContent = followed ? `The charger followed: ${status.currentA.toFixed(2)} A.`
+        : `The charger took ${to} A, but the current is ${status.currentA.toFixed(2)} A. ${to < status.currentA ? 'It did not follow, so use Stop if it must not draw this.' : 'It may still be rising, or the battery is nearly full.'}`;
+    }
   } catch (e) {
     const error = e as Error;
     logUsb(`CH-${n} amps: ${error.message}`);
-    note.textContent = '';
-    own.problem = !(error instanceof StartError) ? `${error.message}.`
+    // With nothing ordered, the reason stays in the form: a running channel clears its problem line at the next read.
+    note.textContent = error instanceof StartError ? '' : `${error.message}.`;
+    own.problem = !(error instanceof StartError) ? ''
       : error.stopped ? `CH-${n} was stopped. ${error.message}.`
         : `CH-${n} may be running. Stop it with the button on the charger. ${error.message}.`;
     if (error instanceof StartError) {
@@ -456,7 +461,7 @@ async function changeAmps(index: number, to: number): Promise<void> {
     if (!mine.usb.usable) {
       if (connection === mine) disconnect();
       if (session) lostCharger(session);
-      notice(own.problem);
+      notice(own.problem || `${error.message}.`);
       render();
       return;
     }
@@ -476,6 +481,8 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   own.seen = follow(own.seen, c, now);
   own.now = c;
   recordings[index] = addSample(recordings[index]!, c, now, links);
+  // Forgotten also while the Live tab is not shown: the next charge may be one that was started on the charger.
+  if (!own.busy && own.seen.state !== 'running' && own.seen.state !== 'starting') own.amps = undefined;
   // "May be running" stays until the channel is seen to be ready, or to have stopped since; any other problem until it runs.
   const state = own.seen.state;
   if (!own.busy && (own.problem.includes(' may ') ? state === 'ready' || (state === 'stopped' && before !== 'stopped') : state === 'running')) own.problem = '';
@@ -484,7 +491,6 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const cells = c.cellsMV;
   const ran = own.seen.state !== 'ready'; // before that, these are left from the last run
   if (!ran && !own.busy) own.job = own.cells = '';
-  if (!own.busy && state !== 'running' && state !== 'starting') own.amps = undefined;
   showAmps(own, n, c);
   byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
   // The charger's own number, to report when something looks wrong. An unknown status is only a number anyway.
@@ -723,6 +729,8 @@ async function startNow(index: number, slot: number, program: Program, cells: nu
   try {
     await mine.usb.startChannel({ channel: n, slot, program, list: s.usb.order, memory: memoryBytes(s.original, slot), limits: plan.limits });
     own.amps = amps;
+    const note = document.getElementById(`amps-note-${n}`);
+    if (note) note.textContent = '';
   } catch (e) {
     logUsb(`CH-${n} start: ${(e as Error).message}`);
     error = e as Error;

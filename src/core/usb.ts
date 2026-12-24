@@ -653,12 +653,18 @@ export class UsbCharger {
             throw new Error(`The charger reports limits that are not understood (current ${amps}, voltage ${volts}), so nothing was changed. Please save the USB debug log and report it`);
           }
           const wanted = [Math.round(to * unit), volts!];
-          await this.write(LIMITS, wanted);
-          if (String(await this.read(READ_HOLDING, LIMITS, 2)) !== String(wanted)) throw new Error('The charger did not take the new current');
-          await charging();
-          if (stopping()) throw new Error('Stop was pressed');
-          this.modifyAllowed = true;
-          try { await this.giveOrder(MODIFY, () => { ordered = true; }); } finally { this.modifyAllowed = false; }
+          try {
+            await this.write(LIMITS, wanted);
+            if (String(await this.read(READ_HOLDING, LIMITS, 2)) !== String(wanted)) throw new Error('The charger did not take the new current');
+            await charging();
+            if (stopping()) throw new Error('Stop was pressed');
+            this.modifyAllowed = true;
+            try { await this.giveOrder(MODIFY, () => { ordered = true; }); } finally { this.modifyAllowed = false; }
+          } catch (e) {
+            // Without the order the old limits still run, so the registers are put back to say so.
+            if (!ordered && !this.failed) await this.write(LIMITS, [amps!, volts!]).catch(() => {});
+            throw e;
+          }
         } finally {
           if (!this.failed && (selected === 0 || selected === 1)) await this.write(SELECT_CHANNEL, [selected]).catch(() => {});
         }
@@ -671,7 +677,8 @@ export class UsbCharger {
         const wrong = beyond(limits, c);
         if (wrong) throw new Error(`Stopped because ${wrong}`);
         if (c.run !== 7) return { status: c, followed: false }; // it ended, or was stopped on the charger
-        if (followed(c) || Date.now() >= end) return { status: c, followed: followed(c) };
+        // Watched to the end also after it followed: something may still go wrong.
+        if (Date.now() >= end) return { status: c, followed: followed(c) };
         await new Promise((resolve) => setTimeout(resolve, Math.min(300, this.settleMs)));
       }
     } catch (e) {

@@ -1082,6 +1082,24 @@ test('USB amps: a current above both the old and the new limit stops the channel
   assert.equal(fake.input.get(0x204), 0);
 });
 
+test('USB amps: the channel is still watched after the current followed', async () => {
+  const { fake, amps } = await chargingAt();
+  // After the order come the lock, the selection and then the reads: the surge starts with the second one.
+  const send = fake.send.bind(fake);
+  let after = 0;
+  fake.send = (q) => { if (fake.modified && ++after === 5) fake.input.set(0x204, 200); return send(q); };
+  await assert.rejects(amps(), (e) => e instanceof StartError && e.stopped && /current is 2\.00 A/.test(e.message));
+});
+
+test('USB amps: without the order the old limits are put back', async () => {
+  const { fake, usb, amps } = await chargingAt();
+  const change = amps();
+  const send = fake.send.bind(fake);
+  fake.send = async (q) => { await send(q); if (fake.limits[0] === 20) void usb.stopChannel(2); };
+  await assert.rejects(change, /Stop was pressed|not charging/);
+  assert.deepEqual([fake.limits, fake.modified], [[50, 4200], 0]);
+});
+
 test('USB amps: order 2 is never given by another call', async () => {
   const { usb } = await chargingAt();
   await assert.rejects((usb as unknown as { giveOrder(o: number): Promise<void> }).giveOrder(2), /Refused to write/);
