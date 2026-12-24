@@ -60,6 +60,35 @@ test('selects no further memory once a channel starts', async () => {
   };
   const c = await run(f);
   assert.equal(c.memories.length, 1);
-  assert.equal(f.selected, 2);
+  assert.equal(f.writes.length, 1); // nothing more once it runs, not even to put the selection back
   assert.match(c.problems.join(), /no longer ready/);
+  assert.match(c.problems.join(), /it was slot 2/);
+});
+
+test('writes nothing while a channel reads as ready but has current', async () => {
+  const f = fake();
+  f.input.set(0x100 + 4, 5);
+  const c = await run(f);
+  assert.equal(f.writes.length, 0);
+  assert.equal(c.memories.length, 0);
+});
+
+test('keeps the model ID when the rest about the model is refused', async () => {
+  const f = fake();
+  const send = f.send.bind(f);
+  f.send = async (q) => {
+    const rest = q[2] === 4 && q[3] === 0 && (q[4] === 7 || q[6] === 11);
+    if (rest) f.replies.push(Uint8Array.of(4, 0x30, 0x84, 2));
+    else await send(q);
+  };
+  const c = await run(f);
+  assert.equal(c.info?.deviceId, 64);
+  assert.equal(c.info?.firmware, null);
+});
+
+test('saves a block of an odd size without the extra byte', async () => {
+  const f = fake();
+  f.input.set(9, 0xb3);
+  const c = await run(f);
+  assert.equal(c.setup?.length, 0xb3 * 2);
 });

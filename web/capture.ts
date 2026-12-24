@@ -25,7 +25,7 @@ const items = (id: string, texts: string[]) => byId(id).replaceChildren(...texts
 function show(c: Capture): void {
   const { info } = c;
   byId('summary').textContent = info
-    ? `Model ID ${info.deviceId}, firmware ${firmwareText(info.firmware)}. ${c.memories.length} memories${c.memories.length ? ':' : '.'}`
+    ? `Model ID ${info.deviceId}, firmware ${info.firmware === null ? 'not read' : firmwareText(info.firmware)}. ${c.memories.length} memories${c.memories.length ? ':' : '.'}`
     : 'The charger did not say which model it is.';
   items('names', capturedNames(c));
   items('problems', c.problems);
@@ -35,7 +35,6 @@ function show(c: Capture): void {
 
 async function run(): Promise<void> {
   connect.disabled = true;
-  byId('result').hidden = true;
   let link: Awaited<ReturnType<typeof openCharger>> = null;
   try {
     let unplugged = false;

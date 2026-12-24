@@ -19,7 +19,7 @@ export interface Capture {
   appVersion: string;
   created: string;
   /** Input registers 0 and 7 to 10. 1 to 6 are the serial number. */
-  info: { deviceId: number; firmware: number; hardware: number; systemBytes: number; memoryBytes: number } | null;
+  info: { deviceId: number; firmware: number | null; hardware: number | null; systemBytes: number | null; memoryBytes: number | null } | null;
   channels: (number[] | null)[]; // the 58 live registers of channel 1 and 2
   selected: number | null;
   setup: string | null; // blocks as hex, low byte first, as in a .bak
@@ -45,20 +45,21 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
     try {
       while (usb.usable && regs.length < total) regs.push(...await usb.read(READ_HOLDING, address + regs.length, Math.min(CHUNK, total - regs.length)));
     } catch (e) { note(what, e); }
-    return regs.length ? Uint8Array.from(regs.flatMap((v) => [v & 0xff, v >> 8])) : null;
+    return regs.length ? Uint8Array.from(regs.flatMap((v) => [v & 0xff, v >> 8])).subarray(0, length) : null; // an odd length ends inside a register
   };
 
   progress('Reading the model\u2026');
+  const rest = (r: number[]) => ({ firmware: r[0]!, hardware: r[1]!, systemBytes: r[2]!, memoryBytes: r[3]! });
+  const id = (deviceId: number) => ({ deviceId, firmware: null, hardware: null, systemBytes: null, memoryBytes: null });
   try {
-    let r: number[];
     try {
-      r = [...await usb.read(READ_INPUT, 0, 1), ...await usb.read(READ_INPUT, 7, 4)];
+      capture.info = id((await usb.read(READ_INPUT, 0, 1))[0]!); // kept even when the rest cannot be read
+      capture.info = { ...capture.info, ...rest(await usb.read(READ_INPUT, 7, 4)) };
     } catch (e) {
       if (!usb.usable) throw e;
       const all = await usb.read(READ_INPUT, 0, 11); // should it only answer from the start: the serial number is dropped
-      r = [all[0]!, ...all.slice(7)];
+      capture.info = { ...id(all[0]!), ...rest(all.slice(7)) };
     }
-    capture.info = { deviceId: r[0]!, firmware: r[1]!, hardware: r[2]!, systemBytes: r[3]!, memoryBytes: r[4]! };
   } catch (e) { note('Model', e); }
   if (!usb.usable) return capture;
 
@@ -72,8 +73,11 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
     try { capture.channels[n - 1] = await channel(n); } catch (e) { note(`Channel ${n}`, e); }
   }
 
-  const size = (reported: number | undefined, usual: number, what: string) => {
-    if (reported !== undefined && reported > 0 && reported <= LARGEST) return reported;
+  // 55 is the run status, 0 = ready, and 4 the current: both, as in live.ts.
+  const idle = (r: number[] | null) => !!r && r[55] === 0 && r[4] === 0;
+
+  const size = (reported: number | null | undefined, usual: number, what: string) => {
+    if (reported != null && reported > 0 && reported <= LARGEST) return reported;
     note(what, `the charger reports a size of ${reported ?? 'nothing'}, so ${usual} bytes were read`);
     return usual;
   };
@@ -83,8 +87,8 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
   const list = await block('Memory list', 0x8800, 2 + MAX_MEMORIES);
   capture.list = list && toHex(list);
 
-  // Selecting a memory is the one write, so not while a channel may be working. 55 is the run status, 0 = ready.
-  if (capture.channels.some((c) => !c || c[55] !== 0)) {
+  // Selecting a memory is the one write, so not while a channel may be working.
+  if (!capture.channels.every(idle)) {
     note('Memories', 'skipped, because a channel did not read as ready. Stop both channels, go to the main screen and try again');
     return capture;
   }
@@ -102,23 +106,33 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
     slots = Array.from({ length: BUILT_IN_SLOTS }, (_, i) => i);
   }
   const length = size(capture.info?.memoryBytes, MEMORY_BYTES, 'Memory size');
+  let asked = false; // a selection was sent, so the earlier one has to be put back
+  const bothIdle = async () => idle(await channel(1)) && idle(await channel(2));
   try {
     for (const [n, slot] of slots.sort((a, b) => a - b).entries()) {
       if (!usb.usable) break;
       progress(`Reading memory ${n + 1} of ${slots.length}\u2026`);
       try {
         // Someone may start a program on the charger meanwhile: then no further memory is selected.
-        if ((await channel(1))[55] !== 0 || (await channel(2))[55] !== 0) {
+        if (!await bothIdle()) {
           note('Memories', 'stopped, because a channel is no longer ready. Stop both channels, go to the main screen and try again');
           break;
         }
+        asked = true;
         await usb.selectMemory(slot);
       } catch (e) { note(`Memory ${slot}`, e); continue; }
       const data = await block(`Memory ${slot}`, 0x8c00, length);
       if (data) capture.memories.push({ slot, data: toHex(data) });
     }
   } finally {
-    if (usb.usable) await usb.selectMemory(capture.selected).catch((e) => note('Selecting the memory again', e));
+    if (asked) {
+      const left = (why: string) => note('Selecting the earlier memory again', `${why}, so the charger may now have another memory selected (before, it was slot ${capture.selected})`);
+      try {
+        if (!usb.usable) left('the charger stopped answering');
+        else if (!await bothIdle()) left('a channel is no longer ready');
+        else await usb.selectMemory(capture.selected);
+      } catch (e) { left(e instanceof Error ? e.message : String(e)); }
+    }
   }
   return capture;
 }
