@@ -71,15 +71,16 @@ GitHub Pages needs one setting first: in Settings > Pages set the source to "Git
 | All others | not yet |
 
 In Chrome or Edge on a computer, "Connect to a USB charger" reads the memories, the charger setup and live channel
-values. Both channels must be ready, with the main screen showing. "Save USB backup" stores what was read; it opens
+values. Reading the memories needs both channels ready, with the main screen showing. While a channel is in use, the
+page connects with the live values only and offers to read the memories once both are ready. "Save USB backup" stores what was read; it opens
 again in the editor, but it is not a `.bak` and cannot be restored yet.
 
 On firmware 1.19 you can add memories, edit your own and use "Review and write", move memories in the list, or delete one of your own. It offers a USB backup before the first
 write, refuses while a channel is in use or when the memory was changed on the charger in the meantime, and reads every
 memory back to compare it. "Undo last write" puts the old version back while the page stays open. The charger setup is
 written the same way, for the settings the editor knows; only one change each has been tried on a real DX8 and DX12 so far.
-Moving a memory was tried on one real DX12. On a DX12 (firmware 1.19) the Live tab can also
-stop a channel and clear its results. It cannot start one. Built-in memories cannot be edited over USB. How it works: `docs/usb.md`.
+Moving a memory was tried on one real DX12. On a DX8 and DX12 (firmware 1.19) the Live tab can also
+start a charge, storage or discharge with a lithium memory, stop a channel, clear its results and answer the charger's questions. It can also connect while a channel is running. Built-in memories cannot be edited over USB. How it works: `docs/usb.md`.
 
 ## Command line
 Needs Node.js >= 22.18 and no installed packages.

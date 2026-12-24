@@ -125,11 +125,26 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .group legend:not(.visually-hidden) { float: left; width: calc(100% + 1rem); margin: 0 -.5rem .5rem; padding: .6rem 1.1rem; background: var(--pick); border-bottom: 1px solid var(--line); font-size: 1.05rem; }
 .group legend + * { clear: both; }
 .channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; padding: .3rem .6rem .8rem; }
+.watch { max-width: 56rem; margin: 0 auto; padding: .8rem; }
+.watch > p:first-child { margin: 0 0 .8rem; }
+.watch .buttons { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
 .channel { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .2rem; }
 .channel h2 { margin: 0 .6rem .2rem; font-size: 1rem; }
 .live { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; margin: 0; padding: .4rem .6rem; }
 .live dt { color: var(--soft); }
 .live dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.start-panel { margin: .4rem .6rem; padding: .6rem; border: 1px solid var(--line); border-radius: 8px; }
+.start-panel h3 { margin: 0 .6rem .2rem; font-size: 1rem; }
+.start-panel h3 small { color: var(--soft); font-weight: 400; }
+.start-panel > label:not(.ack) { display: block; color: var(--soft); margin: .4rem 0 .2rem; }
+.start-panel select { width: 100%; }
+.start-panel .live dd { white-space: normal; }
+.meter { display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: .5rem .8rem; margin: 0; padding: .4rem .6rem; }
+.meter dt { color: var(--soft); font-size: .85rem; }
+.meter dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meter.main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.meter.main dd { font-size: 1.7rem; font-weight: 600; line-height: 1.2; }
+.meter.cells { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); margin-top: .3rem; border-top: 1px solid var(--line); }
 .orders { display: flex; flex-wrap: wrap; gap: 1.5rem; padding: .5rem .6rem; }
 .orders .stop:not(:disabled) { border-color: var(--bad); color: var(--bad); font-weight: 600; }
 .channel > .hint { margin: .2rem .6rem; }
