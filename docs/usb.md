@@ -149,7 +149,9 @@ on the charger are what the page shows (only the run counter may differ), and re
 watches the channel for 20 seconds, because the current takes about 25 seconds to rise. A wrong direction, too much
 current or voltage, an error code or no start ends in a stop. A stop can take up to a second to show, so another one is given
 only when the channel runs again after it, or still runs four seconds later: a second stop clears the results. `planStart()` holds what must fit beforehand: lithium types only,
-a fixed number of cells that fits the measured voltage, and no program that uses both channels.
+a number of cells that fits the measured voltage, and no program that uses both channels. With Cells on Auto
+the number is counted from the balance lead, whose cells must each fit the type and add up to the channel's voltage within 0.3 V
+(not tried on a charger); without a balance lead, Auto is refused.
 
 The owner tried it from the page on one DX12 and one DX8 (firmware 1.19, 2026-12-24) with 1S LiPos: charge, storage and discharge, stopping them,
 and a charge on both channels with only one of them stopped. Not tried: packs of more cells, a balance lead, and other lithium types.
