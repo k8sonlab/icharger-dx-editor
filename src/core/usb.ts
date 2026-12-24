@@ -227,6 +227,12 @@ const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every(
 
 const s16 = (v: number) => (v >= 0x8000 ? v - 0x10000 : v);
 
+/** See UsbCharger.inspect(). `fn` 3 reads holding registers, 4 input registers. */
+export interface RawAccess {
+  read(fn: 3 | 4, address: number, count: number): Promise<number[]>;
+  selectMemory(slot: number): Promise<void>;
+}
+
 export class UsbCharger {
   private queue: Promise<unknown> = Promise.resolve();
   private failed: Error | null = null;
@@ -292,8 +298,7 @@ export class UsbCharger {
     return result;
   }
 
-  /** `fn` 3 reads holding registers, 4 input registers. Reading changes nothing on the charger. */
-  async read(fn: number, address: number, count: number): Promise<number[]> {
+  private async read(fn: number, address: number, count: number): Promise<number[]> {
     const out: number[] = [];
     while (out.length < count) {
       const n = Math.min(MAX_READ, count - out.length);
@@ -316,8 +321,8 @@ export class UsbCharger {
       (r) => r[3] === address >> 8 && r[4] === (address & 0xff) && r[6] === values.length);
   }
 
-  /** Picks the memory that 0x8C00 shows. Nothing is stored. */
-  async selectMemory(slot: number): Promise<void> {
+  private async selectMemory(slot: number): Promise<void> {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_MEMORIES) throw new Error(`There is no memory ${slot}`);
     await this.write(SELECT_MEMORY, [slot]);
     const [now] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
     if (now !== slot) throw new Error(`The charger did not select memory ${slot}`);
@@ -359,6 +364,20 @@ export class UsbCharger {
     if (this.busy) throw new Error('The charger is still being read or written');
     this.busy = true;
     try { return await work(); } finally { this.busy = false; }
+  }
+
+  /**
+   * Plain register reads and the memory selection, for capture.ts. Nothing else runs meanwhile: a read or a selection
+   * in the middle of a write could change what gets stored.
+   */
+  inspect<T>(work: (raw: RawAccess) => Promise<T>): Promise<T> {
+    return this.alone(() => work({
+      read: (fn, address, count) => {
+        if (fn !== READ_HOLDING && fn !== READ_INPUT) return Promise.reject(new Error(`Function ${fn} does not read`));
+        return this.read(fn, address, count);
+      },
+      selectMemory: (slot) => this.selectMemory(slot),
+    }));
   }
 
   /**

@@ -5,8 +5,9 @@
 // A DX8 once froze while memories were selected and its screen was used, so the page asks to leave the charger alone.
 
 import { MAX_MEMORIES, NAME_END, NAME_OFFSET, validOrder } from './bak.ts';
-import { MEMORY_BYTES, SYSTEM_BYTES, type UsbCharger } from './usb.ts';
+import { MEMORY_BYTES, SYSTEM_BYTES, type RawAccess, type UsbCharger } from './usb.ts';
 
+const CHANNEL_REGISTERS = 58;
 const READ_HOLDING = 3;
 const READ_INPUT = 4;
 const CHUNK = 30; // registers in one report
@@ -31,7 +32,11 @@ export interface Capture {
 const toHex = (b: Uint8Array) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
 const fromHex = (s: string) => Uint8Array.from({ length: s.length / 2 }, (_, i) => parseInt(s.slice(2 * i, 2 * i + 2), 16));
 
-export async function captureCharger(usb: UsbCharger, appVersion: string, created: string, progress: (text: string) => void = () => {}): Promise<Capture> {
+export function captureCharger(usb: UsbCharger, appVersion: string, created: string, progress: (text: string) => void = () => {}): Promise<Capture> {
+  return usb.inspect((raw) => record(usb, raw, appVersion, created, progress));
+}
+
+async function record(usb: UsbCharger, raw: RawAccess, appVersion: string, created: string, progress: (text: string) => void): Promise<Capture> {
   const capture: Capture = {
     format: 'icharger-usb-capture', formatVersion: 1, appVersion, created,
     info: null, channels: [null, null], selected: null, setup: null, list: null, memories: [], problems: [],
@@ -43,7 +48,7 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
     const regs: number[] = [];
     const total = Math.ceil(length / 2);
     try {
-      while (usb.usable && regs.length < total) regs.push(...await usb.read(READ_HOLDING, address + regs.length, Math.min(CHUNK, total - regs.length)));
+      while (usb.usable && regs.length < total) regs.push(...await raw.read(READ_HOLDING, address + regs.length, Math.min(CHUNK, total - regs.length)));
     } catch (e) { note(what, e); }
     return regs.length ? Uint8Array.from(regs.flatMap((v) => [v & 0xff, v >> 8])).subarray(0, length) : null; // an odd length ends inside a register
   };
@@ -53,25 +58,27 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
   const id = (deviceId: number) => ({ deviceId, firmware: null, hardware: null, systemBytes: null, memoryBytes: null });
   try {
     try {
-      capture.info = id((await usb.read(READ_INPUT, 0, 1))[0]!); // kept even when the rest cannot be read
-      capture.info = { ...capture.info, ...rest(await usb.read(READ_INPUT, 7, 4)) };
+      capture.info = id((await raw.read(READ_INPUT, 0, 1))[0]!); // kept even when the rest cannot be read
+      capture.info = { ...capture.info, ...rest(await raw.read(READ_INPUT, 7, 4)) };
     } catch (e) {
       if (!usb.usable) throw e;
-      const all = await usb.read(READ_INPUT, 0, 11); // should it only answer from the start: the serial number is dropped
+      const all = await raw.read(READ_INPUT, 0, 11); // should it only answer from the start: the serial number is dropped
       capture.info = { ...id(all[0]!), ...rest(all.slice(7)) };
     }
   } catch (e) { note('Model', e); }
   if (!usb.usable) return capture;
 
-  const channel = async (n: number) => {
-    let r = await usb.read(READ_INPUT, n * 0x100, 58);
-    // The charger now and then answers with its "no value" mark instead of a status.
-    for (let i = 0; i < 3 && r[55] === 0x8000; i++) r = await usb.read(READ_INPUT, n * 0x100, 58);
-    return r;
+  /** The live registers of a channel. What arrived before a refusal is kept: a missing status reads as not ready. */
+  const channel = async (n: number): Promise<number[] | null> => {
+    const regs: number[] = [];
+    try {
+      while (regs.length < CHANNEL_REGISTERS) regs.push(...await raw.read(READ_INPUT, n * 0x100 + regs.length, Math.min(CHUNK, CHANNEL_REGISTERS - regs.length)));
+      // The charger now and then answers with its "no value" mark instead of a status.
+      for (let i = 0; i < 3 && regs[55] === 0x8000; i++) regs.splice(CHUNK, CHANNEL_REGISTERS, ...await raw.read(READ_INPUT, n * 0x100 + CHUNK, CHANNEL_REGISTERS - CHUNK));
+    } catch (e) { note(`Channel ${n}`, e); }
+    return regs.length ? regs : null;
   };
-  for (const n of [1, 2]) {
-    try { capture.channels[n - 1] = await channel(n); } catch (e) { note(`Channel ${n}`, e); }
-  }
+  for (const n of [1, 2]) capture.channels[n - 1] = await channel(n);
 
   // 55 is the run status, 0 = ready, and 4 the current: both, as in live.ts.
   const idle = (r: number[] | null) => !!r && r[55] === 0 && r[4] === 0;
@@ -93,7 +100,7 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
     return capture;
   }
   try {
-    [capture.selected = null] = await usb.read(READ_HOLDING, 0x8001, 1);
+    [capture.selected = null] = await raw.read(READ_HOLDING, 0x8001, 1);
   } catch (e) { note('Memories', e); }
   if (capture.selected === null || capture.selected >= MAX_MEMORIES) {
     if (capture.selected !== null) note('Memories', `skipped, the selected memory reads as ${capture.selected}`);
@@ -101,9 +108,11 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
   }
 
   let slots = list ? Array.from(list.subarray(2, 2 + list[0]!)) : [];
-  if (!slots.length || list![0]! > MAX_MEMORIES || slots.length !== list![0] || !validOrder(slots)) {
+  if (!slots.length || list![0]! > MAX_MEMORIES || !validOrder(slots)) {
     note('Memory list', `not understood, so only the first ${BUILT_IN_SLOTS} memories were tried`);
     slots = Array.from({ length: BUILT_IN_SLOTS }, (_, i) => i);
+  } else if (slots.length < list![0]!) {
+    note('Memory list', `only ${slots.length} of its ${list![0]} entries arrived, so only those were tried`);
   }
   const length = size(capture.info?.memoryBytes, MEMORY_BYTES, 'Memory size');
   let asked = false; // a selection was sent, so the earlier one has to be put back
@@ -119,7 +128,7 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
           break;
         }
         asked = true;
-        await usb.selectMemory(slot);
+        await raw.selectMemory(slot);
       } catch (e) { note(`Memory ${slot}`, e); continue; }
       const data = await block(`Memory ${slot}`, 0x8c00, length);
       if (data) capture.memories.push({ slot, data: toHex(data) });
@@ -130,7 +139,7 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
       try {
         if (!usb.usable) left('the charger stopped answering');
         else if (!await bothIdle()) left('a channel is no longer ready');
-        else await usb.selectMemory(capture.selected);
+        else await raw.selectMemory(capture.selected);
       } catch (e) { left(e instanceof Error ? e.message : String(e)); }
     }
   }

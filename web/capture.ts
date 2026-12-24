@@ -42,7 +42,7 @@ async function run(): Promise<void> {
     if (!link) { status.textContent = 'No charger was picked. If the list was empty, check the cable and the power.'; return; }
     capture = await captureCharger(new UsbCharger(link), __APP_VERSION__, new Date().toISOString(), (text) => { status.textContent = `${text} Do not touch the charger.`; });
     show(capture);
-    const nothing = !capture.info && !capture.setup && !capture.list;
+    const nothing = !capture.info && !capture.setup && !capture.list && !capture.memories.length && !capture.channels.some(Boolean);
     status.textContent = unplugged ? 'The charger was unplugged. Plug it in and try again.'
       : nothing ? 'The charger answered nothing. Save the file and send it anyway, or unplug the cable and try again.'
       : capture.problems.length ? 'Done, but not everything could be read. Save the file and send it anyway.'

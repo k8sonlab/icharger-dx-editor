@@ -92,3 +92,43 @@ test('saves a block of an odd size without the extra byte', async () => {
   const c = await run(f);
   assert.equal(c.setup?.length, 0xb3 * 2);
 });
+
+/** Refuses the reads that `no` picks, as a charger without those registers would. */
+function refusing(f: FakeCharger, no: (fn: number, address: number) => boolean): FakeCharger {
+  const send = f.send.bind(f);
+  f.send = async (q) => {
+    if (no(q[2]!, (q[3]! << 8) | q[4]!)) f.replies.push(Uint8Array.of(4, 0x30, q[2]! | 0x80, 2));
+    else await send(q);
+  };
+  return f;
+}
+
+test('keeps the part of a channel that arrived, and selects nothing without a status', async () => {
+  const f = refusing(fake(), (fn, address) => fn === 4 && address === 0x11e);
+  const c = await run(f);
+  assert.equal(c.channels[0]?.length, 30);
+  assert.equal(f.writes.length, 0);
+  assert.match(c.problems.join(), /Channel 1/);
+});
+
+test('reads the listed memories of a list that arrived in part', async () => {
+  const f = refusing(fake(), (fn, address) => fn === 3 && address === 0x881e);
+  const c = await run(f);
+  assert.equal(c.list?.length, 120);
+  assert.equal(c.memories.length, 3);
+});
+
+test('reads and selections are refused while the charger is in use otherwise', async () => {
+  const usb = new UsbCharger(fake(), 20);
+  const first = usb.inspect((raw) => raw.read(4, 0, 1));
+  await assert.rejects(usb.inspect(async () => {}), /still being read or written/);
+  await first;
+});
+
+test('inspect reads only, and selects only a memory that can exist', async () => {
+  const f = fake();
+  const usb = new UsbCharger(f, 20);
+  await assert.rejects(usb.inspect((raw) => raw.read(6 as 3, 0x8001, 5)), /does not read/);
+  for (const slot of [-1, 1.5, 64]) await assert.rejects(usb.inspect((raw) => raw.selectMemory(slot)), /no memory/);
+  assert.equal(f.writes.length, 0);
+});
