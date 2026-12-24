@@ -231,6 +231,7 @@ export class UsbCharger {
   private queue: Promise<unknown> = Promise.resolve();
   private failed: Error | null = null;
   private busy = false;
+  private reading = false; // true during a pull, when an unanswered request may be sent again
   private readonly link: HidLink;
   private readonly timeoutMs: number;
   private readonly settleMs: number; // how long a stop may take to show
@@ -239,7 +240,7 @@ export class UsbCharger {
   /** Also stop and start on a model where that was not tried yet. For the first tests on a real charger only. */
   trial = false;
 
-  constructor(link: HidLink, timeoutMs = 1500, settleMs = 4000) {
+  constructor(link: HidLink, timeoutMs = 3000, settleMs = 4000) {
     this.link = link;
     this.timeoutMs = timeoutMs;
     this.settleMs = settleMs;
@@ -251,7 +252,7 @@ export class UsbCharger {
   get usable(): boolean { return this.failed === null; }
 
   /**
-   * Tries to go on after a missed answer, for reading live values only. Waits until a late reply must have come, then asks
+   * Tries to go on after a missed answer, for reading only. Waits until a late reply must have come, then asks
    * who is there. False when there is still no answer, or another charger.
    */
   async recover(): Promise<boolean> {
@@ -260,9 +261,12 @@ export class UsbCharger {
     await new Promise((resolve) => setTimeout(resolve, this.timeoutMs));
     if (this.failed !== failure) return this.failed === null;
     this.failed = null;
+    const reading = this.reading;
+    this.reading = false; // this question is not asked again
     try {
       if ((await this.info()).deviceId === this.known) return true;
     } catch { /* told by the result */ }
+    finally { this.reading = reading; }
     this.failed = failure;
     return false;
   }
@@ -292,12 +296,21 @@ export class UsbCharger {
     return result;
   }
 
+  /** During a pull, sends an unanswered request again, twice at most. Only for what does no harm twice: reads and the memory selection. */
+  private async again<T>(request: () => Promise<T>): Promise<T> {
+    for (let left = 2; ; left--) {
+      try { return await request(); } catch (e) {
+        if (!this.reading || this.usable || !left || !(await this.recover())) throw e;
+      }
+    }
+  }
+
   private async read(fn: number, address: number, count: number): Promise<number[]> {
     const out: number[] = [];
     while (out.length < count) {
       const n = Math.min(MAX_READ, count - out.length);
       const at = address + out.length;
-      const r = await this.exchange([fn, at >> 8, at & 0xff, 0, n], (x) => x[3] === n * 2 && x.length >= 4 + n * 2);
+      const r = await this.again(() => this.exchange([fn, at >> 8, at & 0xff, 0, n], (x) => x[3] === n * 2 && x.length >= 4 + n * 2));
       for (let i = 0; i < n; i++) out.push((r[4 + 2 * i]! << 8) | r[5 + 2 * i]!);
     }
     return out;
@@ -316,7 +329,7 @@ export class UsbCharger {
   }
 
   private async selectMemory(slot: number): Promise<void> {
-    await this.write(SELECT_MEMORY, [slot]);
+    await this.again(() => this.write(SELECT_MEMORY, [slot]));
     const [now] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
     if (now !== slot) throw new Error(`The charger did not select memory ${slot}`);
   }
@@ -513,7 +526,12 @@ export class UsbCharger {
    */
   async pull(progress: (done: number, total: number) => void = () => {}, running = false): Promise<UsbSnapshot> {
     const odd: number[] = [];
-    try { return await this.alone(() => this.pullAll(progress, running, odd)); } catch (e) {
+    try {
+      return await this.alone(async () => {
+        this.reading = true;
+        try { return await this.pullAll(progress, running, odd); } finally { this.reading = false; }
+      });
+    } catch (e) {
       if (!odd.length || this.failed) throw e;
       const n = odd[0]!;
       const stopped = await this.stopChannel(n).then(() => true, () => false);

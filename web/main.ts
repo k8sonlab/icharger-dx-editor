@@ -283,11 +283,13 @@ async function pollLive(mine: Connection): Promise<void> {
       } catch (e) {
         if (connection !== mine) return;
         // One missed or odd answer is no reason to give up the Stop button. While an order is given, its own code decides.
-        if (++missed <= 5) {
-          linkState(`No answer${answered ? ` since ${answered}` : ''}. Trying again. The values below are old, so check the charger.`, false);
+        // A charger that answers, but oddly, is never given up on. One that stays silent is, after five tries.
+        const silent = !mine.usb.usable;
+        if (!silent || ++missed <= 5) {
+          linkState(`${silent ? 'No answer' : 'No usable answer'}${answered ? ` since ${answered}` : ''}. Trying again. The values below are old, so check the charger.`, false);
           for (const n of [1, 2]) {
             const badge = document.getElementById(`state-${n}`);
-            if (badge && !mine.channels[n - 1]!.busy) badge.textContent = 'No answer, trying again\u2026';
+            if (badge && !mine.channels[n - 1]!.busy) badge.textContent = `${silent ? 'No answer' : 'No usable answer'}, trying again\u2026`;
           }
           if (mine.channels.every((c) => !c.busy)) await mine.usb.recover();
           await new Promise((resolve) => setTimeout(resolve, 500));

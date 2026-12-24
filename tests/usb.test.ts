@@ -37,6 +37,7 @@ class FakeCharger implements HidLink {
   systemCopy = new Uint8Array(0xb4);
   onSystem: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the setup does, then 'store'
   requests = 0;
+  dropped: number[] = []; // requests that arrive but get no answer, and the ones after them do
   lostAt = Infinity; // nothing is answered from this request on; a write that is lost has still arrived
   silentAfter = Infinity; // stops answering once it has received this many writes
   onOrder: 'store' | 'ignore' | 'damage' = 'store';
@@ -78,8 +79,9 @@ class FakeCharger implements HidLink {
     const fn = q[2]!;
     const address = (q[3]! << 8) | q[4]!;
     const count = q[6]!;
+    const lost = this.dropped.includes(this.requests);
     const answer = (...bytes: number[]) => {
-      if (this.silent) return;
+      if (this.silent || lost) return;
       const r = new Uint8Array(64);
       r.set([bytes.length + 2, 0x30, ...bytes]);
       if (this.chatter) this.replies.push(Uint8Array.of(40, 0x10, 1, ...new Array<number>(61).fill(0)));
@@ -217,6 +219,26 @@ test('USB: after a missing answer the connection is not used again', async () =>
   await assert.rejects(usb.info(), /did not answer/);
   fake.silent = false;
   await assert.rejects(usb.info(), /did not answer/);
+});
+
+test('USB: a pull asks again after a missed answer', async () => {
+  const clean = new FakeCharger();
+  const expected = await new UsbCharger(clean, 20).pull();
+  for (let n = 1; n <= clean.requests; n++) {
+    const fake = new FakeCharger();
+    fake.dropped = [n];
+    assert.deepEqual(await new UsbCharger(fake, 20).pull(), expected, `request ${n} unanswered`);
+    assert.equal(fake.selected, 2);
+    assert.ok(fake.writes.every(([address]) => address === 0x8001));
+  }
+});
+
+test('USB: a pull gives up on a charger that stays silent', async () => {
+  const fake = new FakeCharger();
+  fake.lostAt = 5;
+  const usb = new UsbCharger(fake, 20);
+  await assert.rejects(usb.pull(), /did not answer/);
+  assert.equal(usb.usable, false);
 });
 
 test('USB: live values go on after a missed answer, but only with the same model', async () => {
