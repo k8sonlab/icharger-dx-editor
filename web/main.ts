@@ -493,8 +493,10 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   if (!ran && !own.busy) own.job = own.cells = '';
   showAmps(own, n, c);
   byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
-  // The charger's own number, to report when something looks wrong. An unknown status is only a number anyway.
-  byId(`code-${n}`).textContent = byId(`state-${n}`).textContent!.startsWith('Status ') ? 'not known here yet' : `status ${c.run}`;
+  // The charger's own numbers, to report when something looks wrong. An unknown status is only a number anyway.
+  const code = byId(`state-${n}`).textContent!.startsWith('Status ') ? 'not known here yet' : `status ${c.run}`;
+  // Only with current: it says what limits it, and which number is which is not known yet.
+  byId(`code-${n}`).textContent = c.currentA !== 0 && c.control !== null ? `${code}, control ${c.control}` : code;
   const finished = byId(`finished-${n}`);
   finished.hidden = own.seen.state !== 'finished';
   const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}. Clear the results to use it again.`;
