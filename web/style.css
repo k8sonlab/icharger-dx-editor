@@ -135,6 +135,7 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .live dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .start-panel { margin: .4rem .6rem; padding: .6rem; border: 1px solid var(--line); border-radius: 8px; }
 .start-panel h3 { margin: 0 .6rem .2rem; font-size: 1rem; }
+.finished { margin: .2rem .6rem .4rem; font-weight: 600; }
 .start-panel h3 small { color: var(--soft); font-weight: 400; }
 .start-panel > label:not(.ack) { display: block; color: var(--soft); margin: .4rem 0 .2rem; }
 .start-panel select { width: 100%; }

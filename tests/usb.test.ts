@@ -28,6 +28,7 @@ class FakeCharger implements HidLink {
   unlocked = false;
   channel = 0; // as selected for an order
   onStop: 'stop' | 'ignore' = 'stop';
+  closesTo = 0; // status after a stop closes the message about the end
   stopMs = 0; // how long a stop takes to show, up to a second on a real charger
   program = 9;
   started: string[] = []; // program, memory number and channel of each start
@@ -104,6 +105,7 @@ class FakeCharger implements HidLink {
         const at = 0x100 * (this.channel + 1);
         const act = () => {
           const running = this.input.get(at + 55) !== 1;
+          if (this.input.get(at + 55) === 40) { this.input.set(at + 55, this.closesTo); return; }
           this.input.set(at + 55, running ? 1 : 0);
           this.input.set(at + 4, 0);
           if (!running) this.input.set(at + 7, 0);
@@ -215,6 +217,41 @@ test('USB: after a missing answer the connection is not used again', async () =>
   await assert.rejects(usb.info(), /did not answer/);
   fake.silent = false;
   await assert.rejects(usb.info(), /did not answer/);
+});
+
+test('USB: live values go on after a missed answer, but only with the same model', async () => {
+  const fake = new FakeCharger();
+  const usb = new UsbCharger(fake, 20);
+  await usb.info();
+  fake.silent = true;
+  await assert.rejects(usb.channel(1), /did not answer/);
+  assert.equal(await usb.recover(), false);
+  assert.equal(usb.usable, false);
+  fake.silent = false;
+  assert.equal(await usb.recover(), true);
+  assert.equal((await usb.channel(1)).run, 0);
+  fake.silent = true;
+  await assert.rejects(usb.channel(1), /did not answer/);
+  fake.silent = false;
+  fake.input.set(0, 0xa7);
+  assert.equal(await usb.recover(), false);
+  await assert.rejects(usb.channel(1), /did not answer/);
+});
+
+test('USB: a program that ended by itself is not stopped again, and cleared in one or two steps', async () => {
+  for (const steps of [1, 2]) {
+    const { fake, usb, start } = await startable(() => {}, 60);
+    const running = start();
+    while (!fake.started.length) await new Promise((r) => setTimeout(r, 1));
+    fake.input.set(0x237, 40); fake.input.set(0x204, 0); fake.input.set(0x207, 12);
+    assert.equal((await running).run, 40);
+    const orders = () => fake.writes.filter(([a]) => a === 0x8004).length;
+    assert.equal((await usb.stopChannel(2)).capacityMAh, 12);
+    assert.equal(orders(), 1); // only the start
+    fake.closesTo = steps === 1 ? 0 : 1;
+    assert.equal((await usb.clearChannel(2)).run, 0);
+    assert.equal(orders(), 1 + steps);
+  }
 });
 
 /** The same charger with the DX12's device ID. */
@@ -939,6 +976,8 @@ test('Live: status 1 means starting, stopped or neither, depending on what came 
   assert.deepEqual(play([[0, at(0)], [1000, at(1)], [2000, at(7)], [3000, at(7, 0.49)], [4000, at(1)], [5000, at(1)], [6000, at(0)]]),
     ['Ready', 'Starting', 'Charging', 'Charging', 'Stopped+clear', 'Stopped+clear', 'Ready']);
   assert.deepEqual(play([[0, at(0)], [500, at(1)], [900, at(2)], [1000, at(5)], [1500, at(41)], [3000, at(0)]]), ['Ready', 'Starting', 'Starting', 'Starting', 'Error', 'Ready']);
+  assert.deepEqual(play([[0, at(11)], [500, { ...at(11), question: 18 }], [900, at(12)], [1500, at(13, -0.2)], [3000, at(40)], [4000, at(1)], [5000, at(0)]]),
+    ['Starting', 'Waiting for an answer', 'Starting', 'Discharging', 'Finished+clear', 'Stopped+clear', 'Ready']);
   assert.deepEqual(play([[0, at(13, -0.5)], [1000, at(1)]]), ['Discharging', 'Stopped+clear']);
   assert.deepEqual(play([[0, at(1)], [3000, at(1)], [6000, at(1)]]), ['Not running', 'Not running', 'Not running+clear']);
   assert.deepEqual(play([[0, at(7, 1)], [60000, at(1)]]), ['Charging', 'Not running']); // not looked at for a minute

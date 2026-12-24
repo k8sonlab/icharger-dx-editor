@@ -1,12 +1,12 @@
 // What a channel is doing, told from its run status over time. Browser-safe, no Node-only APIs.
 //
 // Seen on a DX12 (firmware 1.19): 0 ready, 1 a program is open but nothing runs, 7 charging, 13 discharging, 2 and 5 checks before a
-// program begins, 41 stopped by an error. The error code stays after that, also in the next run, so only 41 tells. Status 1
+// program begins, 40 ended by itself (seen on a DX8), 41 stopped by an error. The error code stays after that, also in the next run, so only 41 tells. Status 1
 // comes both for a moment after a start and after a stop, so it only has a meaning together with what came before.
 
 import type { ChannelStatus } from './usb.ts';
 
-export type RunState = 'ready' | 'starting' | 'running' | 'stopped' | 'open'; // open: status 1, and what came before is not known
+export type RunState = 'ready' | 'starting' | 'running' | 'stopped' | 'finished' | 'open'; // open: status 1, and what came before is not known
 
 export interface Seen { state: RunState; since: number; at: number } // since: when the state began; at: the last look
 
@@ -18,7 +18,10 @@ export const hasFailed = (c: ChannelStatus) => c.run === 41;
 /** Status 1 without current: a program is open, but nothing runs. */
 export const isOpen = (c: ChannelStatus) => c.run === 1 && c.currentA === 0;
 /** The charger shows a question and waits for the answer. Its number is in `question`. */
-export const isAsking = (c: ChannelStatus) => c.run === 11;
+export const isAsking = (c: ChannelStatus) => c.run === 11 && c.question > 0; // the number can follow a second after the status
+
+/** The program came to its end by itself. The results wait on the charger's screen. */
+export const hasFinished = (c: ChannelStatus) => c.run === 40;
 
 /** The questions whose number is known. Only the number comes over USB, not the text or the values shown with it. */
 export const QUESTION: Readonly<Record<number, string>> = {
@@ -31,15 +34,16 @@ export function follow(before: Seen | null, c: ChannelStatus, now: number): Seen
   const prev = before && now - before.at <= FRESH_MS ? before : null;
   let state: RunState;
   if (isReady(c)) state = 'ready';
+  else if (hasFinished(c)) state = 'finished';
   else if (!isOpen(c)) state = 'running';
-  else if (prev?.state === 'running' || prev?.state === 'stopped') state = 'stopped';
+  else if (prev?.state === 'running' || prev?.state === 'stopped' || prev?.state === 'finished') state = 'stopped';
   else if (prev?.state === 'ready' || (prev?.state === 'starting' && now - prev.since < STARTING_MS)) state = 'starting';
   else state = 'open';
   return { state, since: prev?.state === state ? prev.since : now, at: now };
 }
 
 /** Results may be cleared only when it is sure that nothing is about to start. */
-export const canClear = (s: Seen, now: number) => s.state === 'stopped' || (s.state === 'open' && now - s.since >= STARTING_MS);
+export const canClear = (s: Seen, now: number) => s.state === 'stopped' || s.state === 'finished' || (s.state === 'open' && now - s.since >= STARTING_MS);
 
 /** As on the charger: 1:15, or 1:02:03 from an hour. */
 export function timeText(seconds: number): string {
@@ -53,11 +57,12 @@ export function stateText(s: Seen, c: ChannelStatus): string {
   if (s.state === 'ready') return 'Ready';
   if (s.state === 'starting') return 'Starting';
   if (s.state === 'stopped') return 'Stopped';
+  if (s.state === 'finished') return 'Finished';
   if (s.state === 'open') return 'Not running';
   if (c.currentA > 0) return 'Charging';
   if (c.currentA < 0) return 'Discharging';
   if (hasFailed(c)) return 'Error';
   if (isAsking(c)) return 'Waiting for an answer';
-  if (c.run === 2 || c.run === 5 || c.run === 12) return 'Starting';
+  if ([2, 5, 11, 12, 14].includes(c.run)) return 'Starting';
   return c.run === 7 ? 'Charging' : c.run === 13 ? 'Discharging' : `Status ${c.run}`;
 }

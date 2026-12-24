@@ -8,7 +8,7 @@
 
 import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, validOrder, type Bak } from './bak.ts';
 import { CHARGERS, type Charger } from './chargers.ts';
-import { hasFailed, isAsking, isOpen, isReady } from './live.ts';
+import { hasFailed, hasFinished, isAsking, isOpen, isReady } from './live.ts';
 import { PROGRAM_NUMBER, beyond, type Limits, type Program } from './start.ts';
 import { layoutProblems } from './review.ts';
 import { getSystem, systemProblem, systemSize } from './system.ts';
@@ -245,8 +245,27 @@ export class UsbCharger {
     this.settleMs = settleMs;
   }
 
-  /** False once an answer was missed: connect again. */
+  private known: number | null = null; // the device ID of the first answer
+
+  /** False once an answer was missed: connect again, or recover(). */
   get usable(): boolean { return this.failed === null; }
+
+  /**
+   * Tries to go on after a missed answer, for reading live values only. Waits until a late reply must have come, then asks
+   * who is there. False when there is still no answer, or another charger.
+   */
+  async recover(): Promise<boolean> {
+    if (!this.failed) return true;
+    const failure = this.failed;
+    await new Promise((resolve) => setTimeout(resolve, this.timeoutMs));
+    if (this.failed !== failure) return this.failed === null;
+    this.failed = null;
+    try {
+      if ((await this.info()).deviceId === this.known) return true;
+    } catch { /* told by the result */ }
+    this.failed = failure;
+    return false;
+  }
 
   /** One request at a time: replies carry no number that says which request they belong to. */
   private exchange(pdu: number[], isReply: (r: Uint8Array) => boolean): Promise<Uint8Array> {
@@ -304,6 +323,7 @@ export class UsbCharger {
 
   async info(): Promise<UsbInfo> {
     const r = await this.read(READ_INPUT, 0, 11); // 1 to 6 are the serial number, which is not kept
+    this.known ??= r[0]!;
     return { deviceId: r[0]!, model: chargerOf(r[0]!)?.name ?? null, firmware: r[7]!, hardware: r[8]!, systemBytes: r[9]!, memoryBytes: r[10]! };
   }
 
@@ -346,11 +366,14 @@ export class UsbCharger {
    */
   async stopChannel(channel: number, starting = false): Promise<ChannelStatus> {
     if (channel === 1 || channel === 2) this.stops[channel]!++;
-    return this.giveStop(channel, (c) => isReady(c) || (isOpen(c) && !starting), (c) => isReady(c) || isOpen(c), 'still runs', starting);
+    return this.giveStop(channel, (c) => isReady(c) || hasFinished(c) || (isOpen(c) && !starting), (c) => isReady(c) || hasFinished(c) || isOpen(c), 'still runs', starting);
   }
 
-  /** Clears the results of a stopped channel, which makes it ready again. Refused while it runs. */
+  /** Clears the results of a stopped or finished channel, which makes it ready again. Refused while it runs. */
   async clearChannel(channel: number): Promise<ChannelStatus> {
+    // The first stop may only close the message about the end.
+    const closed = await this.giveStop(channel, (c) => !hasFinished(c), (c) => isReady(c) || isOpen(c), 'did not close the message about the end');
+    if (isReady(closed)) return closed;
     return this.giveStop(channel, (c) => {
       if (!isReady(c) && !isOpen(c)) throw new Error(`Channel ${channel} is running, so nothing was cleared`);
       return isReady(c);
@@ -445,8 +468,8 @@ export class UsbCharger {
       if (isAsking(c)) end = Date.now() + this.settleMs * 5; // it begins only after the answer
       const wrong = beyond(limits, c);
       if (wrong) throw new Error(`Stopped because ${wrong}`);
-      const runs = !isReady(c) && !isOpen(c);
-      if (ran && !runs) return c; // stopped on the charger, or done already
+      const runs = !isReady(c) && !isOpen(c) && !hasFinished(c);
+      if ((ran && !runs) || hasFinished(c)) return c; // stopped on the charger, or done already
       ran ||= runs;
       if (Date.now() >= end) {
         if (!ran) throw new Error(`Channel ${channel} did not start. The charger's screen may say why`);

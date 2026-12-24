@@ -48,7 +48,8 @@ not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 outp
   have them read all the same (`usb.readRunning`). Tried by the owner on one DX8 (firmware 1.19, 2026-12-24) during a charge, after which the other
   channel was started; switched on for the DX12 as well, but not tried there. It compares the running channel after each memory and stops it when its current jumps or turns. The page then stays connected and reads only the
   info and live registers, until the person asks for the memories.
-- After a missing answer the connection is dropped, so that a late reply is never taken for another one.
+- After a missing answer nothing more is sent, so that a late reply is never taken for another one. Only the live values try again: `recover()` waits
+  until a late reply must have come, then checks that the same model answers. After five tries in a row the connection is dropped.
 - The serial number is not kept and not saved.
 - A model gets a `usb` entry only after reading a real one, and a firmware under `write` only after writing to a real one.
 
@@ -120,7 +121,9 @@ battery, the code is 1280.
 The first stop ends the current within a second, only on the selected channel, and leaves the results (status 1). A second
 stop clears them (status 0). So `stopChannel()` sends nothing to a channel that is stopped already, and `clearChannel()` is an
 order of its own. A run also raises the run counter of the memory, so that memory then differs from what was read before.
-What a charge that ends by itself, or a rest between cycles, reports has not been seen.
+A program that ends by itself reports status 40, and keeps its results (seen on a DX8, firmware 1.19, 2026-12-24, after a storage of 26 seconds). The old error
+code stays there too. The owner's page lost its connection at the end of a charge before that status was known; no missed answer showed in a recording of
+the end of a storage. What a rest between cycles reports has not been seen.
 The owner used both buttons on the page with the same DX12, and on one DX8 (firmware 1.19, 2026-12-24), and they worked.
 
 The current's scale fits: 9 mAh in 63 s at a reading of 0.49 to 0.50 A.
@@ -144,7 +147,7 @@ which was at position 2, as its run counter shows. A DX8 (firmware 1.19, same da
 ran, which was at position 12. This is `usb.startBy`; for a model without it, only a memory where both are the same can be started.
 
 ### Questions of the charger
-A channel can wait at run status 11 for an answer to a question on the charger's screen; register 57 then holds its number. At other times
+A channel can wait at run status 11 for an answer to a question on the charger's screen; register 57 then holds its number. The number can follow up to a second after the status. At other times
 that register holds other values (16384 and 28672 were seen), so it counts only at status 11. Orders 8 (yes) and 9 (no) answer it for the selected channel.
 Seen on one DX8 (firmware 1.19, 2026-12-24) with a storage on a 1S LiPo without a balance lead: number 18, "Check Cells: User Set 01S, Auto Check 01-02S.
 Yes can run by user set". Order 8 was accepted, and the storage began two to three seconds later (status 12, then 13) while the other channel kept charging.

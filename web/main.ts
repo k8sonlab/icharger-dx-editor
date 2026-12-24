@@ -272,16 +272,28 @@ const isJson = (f: File) => /\.json$/i.test(f.name);
 
 /** Refreshes the live values about once a second, for as long as this connection is open. */
 async function pollLive(mine: Connection): Promise<void> {
+  let missed = 0;
   while (connection === mine) {
     if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
       try {
         const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
+        missed = 0;
         if (connection === mine) channels.forEach((c, i) => showChannel(mine, i, c));
       } catch (e) {
         if (connection !== mine) return;
+        // One missed or odd answer is no reason to give up the Stop button. While an order is given, its own code decides.
+        if (++missed <= 5) {
+          for (const n of [1, 2]) {
+            const badge = document.getElementById(`state-${n}`);
+            if (badge && !mine.channels[n - 1]!.busy) badge.textContent = 'No answer, trying again\u2026';
+          }
+          if (mine.channels.every((c) => !c.busy)) await mine.usb.recover();
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          continue;
+        }
         disconnect();
         if (session) lostCharger(session);
-        notice(`Live values stopped. ${(e as Error).message}.`);
+        notice(`Live values stopped. ${(e as Error).message}. A channel may still be running, so check the charger.`);
         render();
         return;
       }
@@ -297,6 +309,7 @@ function channelView(index: number): HTMLElement {
   return el('section', { class: 'channel', 'aria-labelledby': `live-${n}` },
     el('h2', { id: `live-${n}` }, `CH-${n} `, el('span', { class: 'badge', id: `state-${n}` }, 'Reading\u2026')),
     el('p', { class: 'hint', id: `job-${n}`, hidden: true }),
+    el('p', { class: 'finished', id: `finished-${n}`, role: 'status', hidden: true }),
     el('div', { id: `values-${n}` }),
     el('p', { class: 'hint', id: `no-cells-${n}`, hidden: true }, 'No cells connected.'),
     el('div', { class: 'start-panel', id: `question-${n}`, role: 'group', 'aria-label': `Question on channel ${n}`, hidden: true }),
@@ -324,6 +337,10 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const ran = own.seen.state !== 'ready'; // before that, these are left from the last run
   if (!ran && !own.busy) own.job = own.cells = '';
   byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
+  const finished = byId(`finished-${n}`);
+  finished.hidden = own.seen.state !== 'finished';
+  const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}. Clear the results to use it again.`;
+  if (finished.textContent !== end) finished.textContent = end;
   byId(`job-${n}`).textContent = own.job;
   byId(`job-${n}`).hidden = !own.job;
   byId(`values-${n}`).replaceChildren(
