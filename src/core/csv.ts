@@ -8,9 +8,15 @@
 import { FIELDS, fieldFor, isExported, parseFieldInput, staleVoltage } from './fields.ts';
 import { batteryType, getDisplayName, isSameName, getField, hasMemory, listRecords, setField, setName, recordOffset, RECORD_SIZE, type Bak } from './bak.ts';
 
+// ";" and tab split cells too in some spreadsheets, so a cell holding one is quoted.
 function quote(v: string): string {
-  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  return /[",;\t\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
+
+// A spreadsheet runs a cell that starts with one of these as a formula, and a backup from someone else can
+// hold any name. Export puts one ' before such a name and import takes it off again.
+const guardName = (name: string) => (/^'*[=+\-@\t\r]/.test(name) ? `'${name}` : name);
+const unguardName = (cell: string) => (/^'+[=+\-@\t\r]/.test(cell) ? cell.slice(1) : cell);
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -23,7 +29,7 @@ export function exportCsv(bak: Bak): string {
     const row = [
       String(r.slot),
       '0x' + r.marker.toString(16).padStart(4, '0'),
-      quote(r.name),
+      quote(guardName(r.name)),
       ...FIELDS.map((f) => (isExported(f, batteryType(bak, r.slot), bak.charger) ? getField(bak, r.slot, f).toFixed(f.decimals) : '')),
       toHex(bak.bytes.subarray(recordOffset(r.slot), recordOffset(r.slot) + RECORD_SIZE)),
       '3',
@@ -86,7 +92,7 @@ export function applyCsv(bak: Bak, csvText: string): Change[] {
 
     const nameIdx = col('name');
     if (nameIdx >= 0) {
-      const want = row[nameIdx] ?? '';
+      const want = unguardName(row[nameIdx] ?? '');
       const have = getDisplayName(bak, slot).name;
       if (!isSameName(bak, slot, want)) {
         setName(bak, slot, want);

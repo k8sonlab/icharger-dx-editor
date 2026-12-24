@@ -108,6 +108,7 @@ node src/cli.ts diff   private/orig.bak private/edited.bak
 - Output always goes to a new file. An existing one is only replaced with `--force`.
 - Only cells you changed are applied; every other byte is copied through untouched.
 - Values are range-checked. Choices accept their name or number. Field keys: `docs/fields.csv`.
+- A memory name starting with `=`, `+`, `-` or `@` has a `'` before it in the CSV, so a spreadsheet does not run it as a formula. Import takes it off.
 
 ## Adding a setting
 Add one entry to `src/core/fields.ts`. The CLI, JSON, CSV and web form pick it up (the web editor offers JSON, not CSV). Then run
