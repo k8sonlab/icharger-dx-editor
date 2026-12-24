@@ -1,12 +1,14 @@
-# DX8 .bak tool — project brief for Claude Code
+# iCharger backup editor — project brief for Claude Code
 
-Unofficial, reverse-engineered tool for the Junsi iCharger DX8 backup file (`.bak`):
-inspect, export battery memories to JSON or CSV, edit, re-import into a NEW `.bak`, and diff two backups.
-A browser editor in `web/` uses the same core. It is published to GitHub Pages; CI and release workflows are included. No container or Helm chart (removed on purpose).
+Unofficial, reverse-engineered tool for Junsi iCharger backup files (`.bak`; DX8 and DX12, experimental DX6, 406 Duo and 4010 Duo):
+inspect, export battery memories to JSON or CSV, edit, convert between chargers, re-import into a NEW `.bak`, and diff two backups.
+A browser editor in `web/` uses the same core and also talks to a DX8 or DX12 over USB (WebHID). It is published to GitHub Pages; CI and release workflows are included. No container or Helm chart (removed on purpose).
 
 ## Ground rules
 - `src/core/` must stay free of Node-only APIs (no `fs`, no `process`) so the GUI can reuse it unchanged. File access belongs in `src/cli.ts`.
 - The field map is data: `src/core/fields.ts`. New findings go there first; the CLI, JSON, CSV and web forms are generated from it. Run `npm run docs:fields` afterwards (CI checks that `docs/fields.csv` matches).
+- USB writes go only through `mayWrite()` in `src/core/usb.ts`, and a model or firmware is added under `usb` only after trying it on a real one (`docs/usb.md`).
+- `web/help.html` is the user help page. Update it, and the Beta notice in `web/index.html`, when behaviour or what was tried changes.
 - The web editor must never send data anywhere, and must refuse to save if bytes outside known settings changed (`src/core/review.ts`).
 - Charger models are data too: `src/core/chargers.ts`. A new model or firmware is a new profile, not new code.
 - Byte-identical round trip is the invariant. Never rewrite bytes the tool does not understand.
@@ -27,8 +29,8 @@ A browser editor in `web/` uses the same core. It is published to GitHub Pages; 
 See `docs/format.md`. Confidence levels: high = confirmed by memory names / manual defaults, medium = inferred from other memories, low = guess.
 
 ## Next steps
-1. Charger test (owner): restore an unedited round-trip file, then one single-field edit, checking the screen before using any battery. This also settles whether there is a checksum. Do this before making the web editor public.
-2. Single-change diffs still wanted: regen channel join, the two discharge flags in +0x42.
-3. Voltage slots for LiIo, LiFe, LiHV and LTO are inferred from default values and editable; confirm them with a backup that changes each. NiZn, Pb, NiMH and NiCd voltages are not located.
-4. Decode the 0xB4-byte global settings block at 0x200 with one change per backup.
+1. Restore tests still wanted (owner): a DX12 and a Duo file, the DX8 charger setup, and the NiZn, Pb, NiMH, NiCd and Power settings. A DX8 restore of edited voltages, capacity, currents and discharge switches worked.
+2. Single-change diffs still wanted: regen channel join, Pb charge mode, Balance Only settings.
+3. USB still untried: moving memories on a DX8, packs of more than one cell or with a balance lead, reading memories during a charge on a DX12.
+4. The selected input source is not located, in the file or over USB.
 5. DX12 is supported (owner's call) from one backup and its manual; no written file has been restored on one yet. DX6 is experimental with a worked-out header and no backup seen; check both against a real DX6 file. The Convert dropdown (`web/main.ts`) lists every charger except the one the file is from. A converter should start from a real backup of the target charger and copy only known settings into it, checked against that charger's limits; never carry over the header or global settings.

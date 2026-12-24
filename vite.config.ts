@@ -30,7 +30,8 @@ export default defineConfig({
   root: 'web',
   base: './', // relative URLs, so the build works at any path (GitHub Pages, a sub-path, a container)
   define: { __APP_VERSION__: JSON.stringify(appVersion()) },
-  build: { outDir: '../dist', emptyOutDir: true, target: 'es2022', modulePreload: { polyfill: false },
-    rollupOptions: { input: ['index.html', 'capture.html'].map((page) => fileURLToPath(new URL(`./web/${page}`, import.meta.url))) },
+  build: {
+    outDir: '../dist', emptyOutDir: true, target: 'es2022', modulePreload: { polyfill: false },
+    rolldownOptions: { input: ['index', 'help', 'capture'].map((page) => fileURLToPath(new URL(`./web/${page}.html`, import.meta.url))) },
   },
 });

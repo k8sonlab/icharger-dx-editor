@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help - Junsi iCharger Backup Editor</title>
+<meta name="description" content="How to use the Junsi iCharger Backup Editor: backup files, USB, safety and problems.">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><strong>Junsi iCharger Backup Editor</strong> <span>Help</span></div>
+  <div class="actions">
+    <a class="button" href="./">Open the editor</a>
+    <select id="theme" aria-label="Light or dark mode">
+      <option value="auto">Theme: Auto</option>
+      <option value="light">Theme: Light</option>
+      <option value="dark">Theme: Dark</option>
+    </select>
+  </div>
+</header>
+<main class="help">
+  <h1>How to use the editor</h1>
+  <p class="care">This is an unofficial tool in beta. Keep your original backup, and check battery type, cells, voltages and currents on the charger&rsquo;s screen before you connect a battery. Wrong values can cause a fire.</p>
+  <nav aria-label="On this page">
+    <ul>
+      <li><a href="#chargers">Which chargers and browsers work</a></li>
+      <li><a href="#file">Edit a backup file</a></li>
+      <li><a href="#convert">Move memories to another charger</a></li>
+      <li><a href="#usb">Connect over USB</a></li>
+      <li><a href="#live">Live values, Start and Stop</a></li>
+      <li><a href="#problems">When something goes wrong</a></li>
+      <li><a href="#privacy">Your data</a></li>
+    </ul>
+  </nav>
+
+  <section id="chargers">
+    <h2>Which chargers and browsers work</h2>
+    <table>
+      <thead><tr><th scope="col">Charger</th><th scope="col">Backup file</th><th scope="col">USB</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">DX8, DX12</th><td>Edit</td><td>Read and write with firmware 1.19, read only with other firmware</td></tr>
+        <tr><th scope="row">DX6</th><td>Experimental</td><td>Not yet</td></tr>
+        <tr><th scope="row">406 Duo, 4010 Duo</th><td>Experimental</td><td>Not yet</td></tr>
+      </tbody>
+    </table>
+    <p>Experimental means that no edited file has been restored on that charger yet. No DX6 backup has been seen at all. A file from a charger or firmware the editor does not know opens view only.</p>
+    <p>Backup files work in any current browser. USB needs Chrome or Edge on a computer. It has not been tried on a phone, and it does not work on an iPhone.</p>
+    <p>The <strong>Beta</strong> button in the editor lists what has been tried on a real charger.</p>
+  </section>
+
+  <section id="file">
+    <h2>Edit a backup file</h2>
+    <p>No backup at hand? <strong>Try it with DX8 defaults</strong> lets you look around. It cannot be saved as a <code>.bak</code>.</p>
+    <ol>
+      <li>On the charger, open <strong>System Menu &rarr; Save &amp; Load Config &rarr; Save Configuration to SD card</strong>. These menu names are from the DX8 manual.</li>
+      <li>Copy the <code>.bak</code> file to your computer. On a DX8 the configuration files are in <code>Junsi\DX8\System</code> on the card.</li>
+      <li>Keep a copy of this original somewhere safe.</li>
+      <li>In the editor, press <strong>Choose a .bak file</strong>, or drop the file on the page.</li>
+      <li>Pick a memory and change it. <strong>New memory</strong> copies a built-in one or one of yours. Drag memories to change their order.</li>
+      <li>Press <strong>Review and save</strong>, check every change in the list, and download the new file.</li>
+      <li>Copy the new file to the SD card, then choose <strong>Load Configuration from SD card</strong> on the charger.</li>
+      <li>Check the changed memories on the charger before you connect a battery.</li>
+    </ol>
+    <p>Loading a file replaces all of the charger&rsquo;s memories and settings, except its calibration. Make a fresh backup before you edit, so that you do not lose changes made on the charger since the last one.</p>
+    <p>On a DX8, DX12 or DX6 file, the <strong>Charger setup</strong> tab changes temperature, fans, power limits, sounds, screen and other settings. <strong>Export JSON</strong> saves your settings in a readable file, and <strong>Import JSON</strong> applies such a file to an open backup.</p>
+  </section>
+
+  <section id="convert">
+    <h2>Move memories to another charger</h2>
+    <ol>
+      <li>Make a backup on both chargers.</li>
+      <li>Open the backup you want to copy from.</li>
+      <li>Under <strong>Convert to</strong>, pick the other charger, then open its backup.</li>
+      <li>Choose the memories and add them. Ones that the other charger cannot take are marked with the reason.</li>
+      <li>Press <strong>Review and save</strong>, restore the new file to the other charger, and check the added memories there.</li>
+    </ol>
+    <p>The memories are added to the other charger&rsquo;s own backup. Its settings and existing memories stay as they are.</p>
+  </section>
+
+  <section id="usb">
+    <h2>Connect over USB (DX8 and DX12)</h2>
+    <ol>
+      <li>Connect the charger to the computer with a USB cable that carries data, and power the charger.</li>
+      <li>Press <strong>Connect to a USB charger</strong> and pick the charger in the browser&rsquo;s list.</li>
+      <li>You see the live values. Nothing on the charger is changed.</li>
+      <li>Press <strong>Read the memories</strong> to edit them. Leave the charger&rsquo;s screen and buttons alone until this is done. It can be done while a channel runs on a DX8 or DX12 with firmware 1.19, although on a DX12 that has not been tried.</li>
+    </ol>
+    <p>To change something, edit it and press <strong>Review and write</strong>. Both channels must be ready. The page offers a backup first, then reads back what it wrote. <strong>Undo last write</strong> works until you close the page. You can add, edit, move and delete your own memories. Built-in memories cannot be changed over USB.</p>
+    <p><strong>Save USB backup</strong> stores what was read. It opens in the editor again, but it is not a <code>.bak</code> and cannot be restored yet. To have something you can restore, also make a backup to the SD card.</p>
+  </section>
+
+  <section id="live">
+    <h2>Live values, Start and Stop (firmware 1.19)</h2>
+    <p>The <strong>Live</strong> tab shows both channels about once a second. It can:</p>
+    <ul>
+      <li><strong>Start</strong> a charge, storage or discharge with a lithium memory. Read the memories first. The memory needs a fixed number of cells that fits the measured voltage.</li>
+      <li><strong>Stop</strong> a channel. <strong>Clear results</strong> then makes it ready again.</li>
+      <li>Answer a question that the charger asks. Read the question on the charger&rsquo;s screen if the page only shows its number.</li>
+    </ul>
+    <p class="care">Stay at the charger and never leave a battery unattended. Stop on this page works only while it is connected, so be ready to use the charger&rsquo;s own button.</p>
+    <p>Starting and stopping has been tried with 1S LiPo batteries only, not with larger packs or a balance lead.</p>
+  </section>
+
+  <section id="problems">
+    <h2>When something goes wrong</h2>
+    <dl>
+      <dt>The file opens view only</dt>
+      <dd>The editor does not know the charger or firmware it came from. Nothing can be changed, so the file is safe.</dd>
+      <dt>Review and save stays grey</dt>
+      <dd>Nothing has changed yet, or the file is view only or the built-in DX8 defaults.</dd>
+      <dt>Connect is grey, or the charger is not in the list</dt>
+      <dd>Use Chrome or Edge on a computer. Try another cable and USB port, and close other programs that talk to the charger.</dd>
+      <dt>The connection drops</dt>
+      <dd>A channel may still be running, so check the charger. Then connect again.</dd>
+      <dt>The charger&rsquo;s screen stops responding during USB use</dt>
+      <dd>Unplug the USB cable. If it stays stuck, disconnect the batteries and switch the charger off and on.</dd>
+      <dt>The page says a memory may be damaged</dt>
+      <dd>Do not use that memory until you have checked it on the charger. Use <strong>Put the old version back</strong> if the page offers it.</dd>
+      <dt>A restored value is wrong on the charger</dt>
+      <dd>Do not connect a battery. Load your original backup again, and report it.</dd>
+    </dl>
+    <p><a href="https://github.com/k8sonlab/icharger-dx-editor/issues" target="_blank" rel="noreferrer">Report a problem or what worked</a>, with your charger model and firmware. A backup file holds a serial number and your memory names, so do not attach it to a public report.</p>
+  </section>
+
+  <section id="privacy">
+    <h2>Your data</h2>
+    <p>Files are read and changed in your browser and are never uploaded. The page&rsquo;s security policy blocks it from sending data. The charger&rsquo;s serial number is not kept when you use USB.</p>
+  </section>
+</main>
+<footer>
+  <p><strong>K8sOnLab</strong> &copy; 2026 &middot; Unofficial tool, not affiliated with Junsi. Use at your own risk.</p>
+  <p><a href="https://github.com/k8sonlab/icharger-dx-editor" rel="noreferrer">Source code</a> &middot; AGPL-3.0</p>
+</footer>
+<script type="module" src="./help.ts"></script>
+</body>
+</html>
