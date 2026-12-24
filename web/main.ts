@@ -364,7 +364,7 @@ function cellDetail(index: number): HTMLElement {
   const n = index + 1;
   const detail = el('details', { class: 'cell-detail', id: `detail-${n}`, hidden: true },
     el('summary', {}, `Cell details of CH-${n}`),
-    el('p', { class: 'hint' }, 'The cells are added on top of each other, up to the pack voltage. In the dots below, a large one is a minute in which the charger reported the cell as balancing; that was not tried on a charger yet.'),
+    el('p', { class: 'hint' }, 'The cells are added on top of each other, up to the pack voltage. In the dots below, a large one is a minute in which the charger reported the cell as balancing.'),
     el('div', { id: `cell-charts-${n}` }));
   detail.addEventListener('toggle', () => showGraph(index));
   return detail;
