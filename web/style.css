@@ -63,7 +63,10 @@ footer a { color: var(--accent); }
 .start { width: 100%; max-width: 52rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .start h1 { font-size: 1.9rem; }
 .start h2 { margin-top: 1rem; font-size: 1.2rem; }
-.start ul { padding-left: 1.2rem; display: grid; gap: .4rem; }
+.start ul, .start ol { padding-left: 1.2rem; display: grid; gap: .4rem; }
+.start ul:empty { display: none; }
+.start a { color: var(--accent); }
+#result:not([hidden]) { display: grid; gap: .6rem; }
 .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 1rem; }
 .way { display: grid; align-content: start; justify-items: center; gap: .6rem; padding: 1.4rem 1.2rem; text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--soft); }
 .way h2 { margin: 0; color: var(--ink); }
