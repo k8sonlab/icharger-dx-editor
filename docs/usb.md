@@ -153,7 +153,7 @@ stays set with a question: channel 2 of a DX8 gave 0x7012 for question 18, so on
 while the channel is not ready and no current flows. What the high byte means is not known. Orders 8 (yes) and 9 (no) answer it for the selected channel.
 Seen on one DX8 (firmware 1.19, 2026-12-24) with a storage on a 1S LiPo without a balance lead: number 18, "Check Cells: User Set 01S, Auto Check 01-02S.
 Yes can run by user set". Order 8 was accepted, and the storage began two to three seconds later (status 12, then 13) while the other channel kept charging.
-The owner then used both No and Yes on the page with the same DX8, and they worked. Stop while a question waits has not been tried. The numbers on the screen do not come over USB. Number 1, on channel 2 of the same DX8 at status 12: "Regenerative DCHG: Input type don't support! Yes normal dchg, No stop". Its answers over USB have not been tried.
+The owner then used both No and Yes on the page with the same DX8, and they worked. Stop while a question waits has not been tried. The numbers on the screen do not come over USB. Number 1, on channel 2 of the same DX8 at status 12: "Regenerative DCHG: Input type don't support! Yes normal dchg, No stop". The owner answered it from the page, and it worked.
 Known questions are in `QUESTION`. For others the page shows the number, asks the person to read the text on the charger first, and keeps the number after the answer. How to add one: `.claude/skills/charger-question/SKILL.md`.
 
 ### Trying it on a real charger

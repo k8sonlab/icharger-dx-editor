@@ -39,5 +39,5 @@ If any of these is missing, ask for it. Never guess the text for a number.
 ## Known so far
 | No. | On the screen | Seen on | Yes | No |
 |---|---|---|---|---|
-| 1 | Regenerative DCHG: Input type don't support! Yes normal dchg, No stop | DX8 1.19, channel 2, status 12 | not tried over USB | not tried over USB |
+| 1 | Regenerative DCHG: Input type don't support! Yes normal dchg, No stop | DX8 1.19, channel 2, status 12 | discharges normally; the owner answered from the page, and it worked | stops |
 | 18 | Check Cells: User Set 01S, Auto Check 01-02S. Yes can run by user set | DX8 1.19, storage, 1S LiPo, no balance lead | runs with the cells set in the memory | worked; which status followed was not noted |
