@@ -155,6 +155,35 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .channel > .hint { margin: .2rem .6rem; }
 .channel .row { grid-template-columns: minmax(0, 1fr); }
 .channel .row > label { padding-top: 0; }
+.graph-on { display: flex; align-items: center; gap: .45rem; margin: .5rem .6rem 0; width: fit-content; cursor: pointer; }
+.cell-detail { margin: .6rem .6rem 0; }
+.cell-detail summary { cursor: pointer; font-weight: 600; }
+.cell-detail figure { margin: .4rem 0 0; }
+.cell-detail figcaption { display: flex; justify-content: space-between; gap: 1rem; font-size: .85rem; font-weight: 600; }
+.cell-detail figcaption span, .cell-detail p { font-variant-numeric: tabular-nums; }
+.plot .band { fill: var(--accent); fill-opacity: .75; stroke: var(--panel); stroke-width: 1; }
+.plot .band.odd { fill-opacity: .45; }
+.plot .band-name { fill: var(--ink); font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 3; }
+.saved-runs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: center; margin: .75rem 1rem 0; }
+.matrix { display: flex; align-items: flex-start; margin-top: .3rem; }
+.matrix .plot { flex: none; width: revert-layer; }
+.dots { flex: 1; min-width: 0; overflow-x: auto; }
+.plot .lit { fill: var(--accent); }
+.plot .unlit { fill: var(--line); }
+.plot .middle { text-anchor: middle; }
+.graph { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin: .5rem .6rem 0; padding-top: .5rem; border-top: 1px solid var(--line); }
+.graph .hint { margin: 0; font-variant-numeric: tabular-nums; }
+.graph figure { margin: .4rem 0 0; }
+.graph figcaption { display: flex; justify-content: space-between; gap: 1rem; font-size: .85rem; font-weight: 600; }
+.graph figcaption span { font-variant-numeric: tabular-nums; }
+.graph button { justify-self: start; }
+.plot { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.plot .grid { stroke: var(--line); stroke-width: 1; }
+.plot .tick { fill: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.plot .end { text-anchor: end; }
+.plot .series { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .cross { stroke: var(--soft); stroke-width: 1; }
+.plot .dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
 .sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; padding: .3rem .6rem .8rem; }
 .sources button { display: grid; gap: .1rem; align-content: start; text-align: left; padding: .5rem .7rem; }
 .sources button[aria-pressed="true"] { border-color: var(--accent); background: var(--pick); box-shadow: inset 0 0 0 1px var(--accent); }
