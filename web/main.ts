@@ -14,7 +14,9 @@ import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
-import { MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
+import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
+import { PROGRAM_NAME, canBeStarted, planStart, type Program } from '../src/core/start.ts';
+import { canReadRunning, MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, StartError, canStart, canStop, canWrite, startNumberProblem, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbInfo, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -40,18 +42,36 @@ interface Session {
 
 /** One memory on the charger, before and after a write. Undoing an add is a delete, and the other way round. */
 const SETUP_SLOT = -1;
+const ORDER_SLOT = -2;
 
 interface MemoryWrite {
-  kind: 'edit' | 'add' | 'delete' | 'setup';
-  slot: number; name: string; // the charger setup is in no slot: SETUP_SLOT
-  before: Uint8Array; after: Uint8Array; // the same for an add and a delete
-  order?: readonly number[]; // add and delete: the charger's list with this memory in it
+  kind: 'edit' | 'add' | 'delete' | 'order' | 'setup';
+  slot: number; name: string; // the charger setup and the list order are in no slot: SETUP_SLOT, ORDER_SLOT
+  before: Uint8Array; after: Uint8Array; // the same for an add and a delete, empty for an order
+  order?: readonly number[]; // add and delete: the charger's list with this memory in it. order: the new order
+  previous?: readonly number[]; // order: the order it replaces
 }
 
 let session: Session | null = null;
+// For the first tests of stop and start on a real charger: ?trial, and only on this computer's own test server.
+const TRIAL = new URLSearchParams(location.search).has('trial') && ['localhost', '127.0.0.1'].includes(location.hostname);
+const stops = (usb: UsbInfo | UsbSnapshot) => canStop(usb) || (TRIAL && canWrite(usb));
+// A start needs the memories, which are not read yet while a charger is only watched.
+const starts = (usb: UsbInfo | UsbSnapshot) => usb === session?.usb && (canStart(usb) || (TRIAL && canWrite(usb)));
+
+const readsRunning = (usb: UsbInfo) => canReadRunning(usb) || (TRIAL && canWrite(usb));
+
 let writing = false; // a memory is being written: no live values, and no leaving the page unasked
 
-interface Connection { usb: UsbCharger; close(): Promise<void> }
+/** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
+interface LiveChannel { seen: Seen | null; busy: 'start' | 'stop' | 'clear' | null; problem: string; now: ChannelStatus | null; job: string /* what was started from here */; cells: string /* set in its memory */; reply: string /* to the last question */ }
+interface Connection {
+  usb: UsbCharger;
+  channels: LiveChannel[];
+  watching?: UsbInfo | undefined; // connected while a channel was in use: live values only, nothing read yet
+  reading?: boolean; // the memories are being read now
+  close(): Promise<void>;
+}
 let connection: Connection | null = null; // the charger on the USB cable, while its session is open
 
 // ---------- small DOM helpers ----------
@@ -144,6 +164,55 @@ function showSnapshot(usb: UsbSnapshot, fileName: string, text: string, readOnly
   render();
 }
 
+/** Shows what was read from the connected charger. */
+function showUsb(snapshot: UsbSnapshot): void {
+  const editable = canWrite(snapshot);
+  showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, editable
+    ? 'Connected over USB. You can add memories, edit your own and the charger setup, and write them to the charger. You can also move memories in the list. Built-in memories cannot be edited.'
+    : `Connected over USB. View only: writing has not been tried on a ${modelOf(snapshot)} with firmware ${firmwareText(snapshot.firmware)} yet. You can look at everything, watch the live values and save a USB backup.`, !editable);
+}
+
+/** Reads the memories of a charger that was connected while a channel was in use. */
+async function readWatched(): Promise<void> {
+  const mine = connection;
+  if (!mine?.watching || mine.reading) return;
+  mine.reading = true;
+  (byId('read-memories') as HTMLButtonElement).disabled = true;
+  try {
+    const snapshot = await mine.usb.pull((done, total) => {
+      if (connection === mine) byId('read-status').textContent = `Reading memory ${done} of ${total}\u2026`;
+    }, true);
+    if (connection !== mine) return;
+    mine.watching = undefined;
+    const runs = !mine.channels.every((c) => c.seen?.state === 'ready');
+    showUsb(snapshot);
+    if (runs && session) { session.live = true; render(); }
+  } catch (e) {
+    if (connection !== mine) return;
+    const text = `Could not read the memories. ${(e as Error).message}.`;
+    if (mine.usb.usable) byId('read-status').textContent = text;
+    else {
+      disconnect();
+      notice(text);
+      render();
+    }
+  } finally {
+    mine.reading = false;
+  }
+}
+
+/** The whole page while a charger is watched: the live values, and the way on. */
+function watchView(info: UsbInfo): HTMLElement {
+  return el('div', { class: 'watch' },
+    el('p', {}, `${info.model}, firmware ${firmwareText(info.firmware)}. Connected. Only live values are read, and nothing on the charger is changed until you use a button here.`),
+    el('p', { class: 'hint' }, `Read the memories to edit them or to start one. This selects each memory on the charger for a moment, so leave the charger's screen and buttons alone until it is done. ${readsRunning(info) ? 'If a channel is running, it is stopped when reading disturbs it.' : 'Both channels must be ready.'}`),
+    liveView(),
+    el('div', { class: 'buttons' },
+      el('button', { type: 'button', id: 'read-memories', class: 'primary', disabled: true, onclick: () => void readWatched() }, 'Read the memories'),
+      el('button', { type: 'button', id: 'disconnect', onclick: () => { disconnect(); notice(null); render(); } }, 'Disconnect')),
+    el('p', { id: 'read-status', class: 'hint', role: 'status' }));
+}
+
 async function connectUsb(): Promise<void> {
   if (connection) return;
   const request = ++openRequest;
@@ -155,20 +224,25 @@ async function connectUsb(): Promise<void> {
       connection = null;
       const edited = session !== null && hasUnsaved();
       if (session) lostCharger(session);
-      notice(`The charger was disconnected. What was read from it is still shown${edited ? ', but your unwritten changes can no longer be written' : ''}.`);
+      notice(mine.watching
+        ? 'The charger was disconnected. A channel may still be running, so check the charger.'
+        : `The charger was disconnected. What was read from it is still shown${edited ? ', but your unwritten changes can no longer be written' : ''}.`);
       render();
     });
     if (!link) return; // nothing was picked
     if (request !== openRequest) { await link.close(); return; }
     const usb = new UsbCharger(link);
-    mine = { usb, close: () => link.close() };
+    usb.trial = TRIAL;
+    mine = { usb, channels: [1, 2].map(() => ({ seen: null, busy: null, problem: '', now: null, job: '', cells: '', reply: '' })), close: () => link.close() };
     connection = mine;
-    const snapshot = await usb.pull((done, total) => { status.textContent = `Reading memory ${done} of ${total}\u2026`; });
+    // Only reads: the charger may be in use on its own screen. Reading the memories selects each one, so that waits for a click.
+    const info = await usb.info();
+    if (!info.model) await usb.pull(); // says why this charger cannot be used, before anything is selected
     if (connection !== mine) return;
-    const editable = canWrite(snapshot);
-    showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, editable
-      ? 'Connected over USB. You can add memories, edit your own and the charger setup, and write them to the charger. Built-in memories and the order of the list are view only for now.'
-      : 'View only: writing over USB has not been tried with this firmware.', !editable);
+    mine.watching = info;
+    session = null;
+    notice(null);
+    render();
     void pollLive(mine);
   } catch (e) {
     if (mine && connection === mine) disconnect();
@@ -194,16 +268,34 @@ const isJson = (f: File) => /\.json$/i.test(f.name);
 
 /** Refreshes the live values about once a second, for as long as this connection is open. */
 async function pollLive(mine: Connection): Promise<void> {
+  let missed = 0;
+  let answered = '';
   while (connection === mine) {
-    if (session?.live && !document.hidden && !writing) {
+    if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
       try {
         const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
-        if (connection === mine) document.getElementById('live')?.replaceChildren(...liveChannels(channels));
+        missed = 0;
+        if (connection === mine) {
+          channels.forEach((c, i) => showChannel(mine, i, c));
+          answered = new Date().toLocaleTimeString();
+          linkState(`Connected. Last answer from the charger at ${answered}.`, true);
+        }
       } catch (e) {
         if (connection !== mine) return;
+        // One missed or odd answer is no reason to give up the Stop button. While an order is given, its own code decides.
+        if (++missed <= 5) {
+          linkState(`No answer${answered ? ` since ${answered}` : ''}. Trying again. The values below are old, so check the charger.`, false);
+          for (const n of [1, 2]) {
+            const badge = document.getElementById(`state-${n}`);
+            if (badge && !mine.channels[n - 1]!.busy) badge.textContent = 'No answer, trying again\u2026';
+          }
+          if (mine.channels.every((c) => !c.busy)) await mine.usb.recover();
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          continue;
+        }
         disconnect();
         if (session) lostCharger(session);
-        notice(`Live values stopped. ${(e as Error).message}.`);
+        notice(`Live values stopped. ${(e as Error).message}. A channel may still be running, so check the charger.`);
         render();
         return;
       }
@@ -212,30 +304,280 @@ async function pollLive(mine: Connection): Promise<void> {
   }
 }
 
-function liveChannels(channels: ChannelStatus[]): HTMLElement[] {
-  return channels.map((c, i) => {
-    // Only "ready" is documented, so the rest is told from the direction of the current.
-    const state = c.run === 0 ? 'Ready' : c.currentA > 0 ? 'Charging' : c.currentA < 0 ? 'Discharging' : `Status ${c.run}`;
-    const item = (label: string, value: string) => [el('dt', {}, label), el('dd', {}, value)];
-    const cells = c.cellsMV;
-    return el('section', { class: 'channel', 'aria-labelledby': `live-${i + 1}` },
-      el('h2', { id: `live-${i + 1}` }, `CH-${i + 1} `, el('span', { class: 'badge' }, state)),
-      el('dl', { class: 'live' },
-        ...item('Voltage', `${c.outputV.toFixed(2)} V`), ...item('Current', `${c.currentA.toFixed(2)} A`),
-        ...item('Capacity', `${c.capacityMAh} mAh`), ...item('Input', `${c.inputV.toFixed(2)} V`),
-        ...item('Temperature', `${c.internalC.toFixed(1)} \u00B0C`),
-        ...(c.run !== 0 && c.error ? item('Error code', String(c.error)) : []),
-        ...cells.flatMap((mv, n) => item(`Cell ${n + 1}`, `${(mv / 1000).toFixed(3)} V`)),
-        ...(cells.length > 1 ? item('Cell difference', `${Math.max(...cells) - Math.min(...cells)} mV`) : [])),
-      cells.length === 0 && el('p', { class: 'hint' }, 'No cells connected.'));
-  });
+function linkState(text: string, ok: boolean): void {
+  const line = document.getElementById('link-state');
+  if (!line) return;
+  line.textContent = text;
+  line.className = ok ? 'hint' : 'hint bad';
+}
+
+/** The part of the page for one channel. Its buttons stay in place: they are switched on and off, never replaced. */
+function channelView(index: number): HTMLElement {
+  const usb = session?.usb ?? connection?.watching;
+  const n = index + 1;
+  return el('section', { class: 'channel', 'aria-labelledby': `live-${n}` },
+    el('h2', { id: `live-${n}` }, `CH-${n} `, el('span', { class: 'badge', id: `state-${n}` }, 'Reading\u2026'), ' ', el('small', { id: `code-${n}` })),
+    el('p', { class: 'hint', id: `job-${n}`, hidden: true }),
+    el('p', { class: 'finished', id: `finished-${n}`, role: 'status', hidden: true }),
+    el('div', { id: `values-${n}` }),
+    el('p', { class: 'hint', id: `no-cells-${n}`, hidden: true }, 'No cells connected.'),
+    el('div', { class: 'start-panel', id: `question-${n}`, role: 'group', 'aria-label': `Question on channel ${n}`, hidden: true }),
+    usb && starts(usb) && el('div', { class: 'start-panel', id: `start-panel-${n}`, hidden: true }),
+    usb && stops(usb) && el('div', { class: 'orders' },
+      starts(usb) && el('button', { type: 'button', id: `start-${n}`, disabled: true, 'aria-label': `Start channel ${n}`, onclick: () => choosePanel(index) }, 'Start\u2026'),
+      el('button', { type: 'button', id: `stop-${n}`, class: 'stop', disabled: true, 'aria-label': `Stop channel ${n}`, onclick: () => void order(index, 'stop') }, 'Stop'),
+      el('button', { type: 'button', id: `clear-${n}`, disabled: true, 'aria-label': `Clear the results of channel ${n}`, onclick: () => void order(index, 'clear') }, 'Clear results')),
+    el('p', { class: 'hint bad', id: `problem-${n}`, role: 'alert' }));
+}
+
+function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
+  const n = index + 1;
+  const own = mine.channels[index]!;
+  const now = Date.now();
+  const before = own.seen?.state;
+  own.seen = follow(own.seen, c, now);
+  own.now = c;
+  // "May be running" stays until the channel is seen to be ready, or to have stopped since; any other problem until it runs.
+  const state = own.seen.state;
+  if (!own.busy && (own.problem.includes(' may ') ? state === 'ready' || (state === 'stopped' && before !== 'stopped') : state === 'running')) own.problem = '';
+  if (!document.getElementById(`values-${n}`)) return;
+  const item = (label: string, value: string) => el('div', {}, el('dt', {}, label), el('dd', {}, value));
+  const cells = c.cellsMV;
+  const ran = own.seen.state !== 'ready'; // before that, these are left from the last run
+  if (!ran && !own.busy) own.job = own.cells = '';
+  byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
+  // The charger's own number, to report when something looks wrong. An unknown status is only a number anyway.
+  byId(`code-${n}`).textContent = byId(`state-${n}`).textContent!.startsWith('Status ') ? 'not known here yet' : `status ${c.run}`;
+  const finished = byId(`finished-${n}`);
+  finished.hidden = own.seen.state !== 'finished';
+  const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}. Clear the results to use it again.`;
+  if (finished.textContent !== end) finished.textContent = end;
+  byId(`job-${n}`).textContent = own.job;
+  byId(`job-${n}`).hidden = !own.job;
+  byId(`values-${n}`).replaceChildren(
+    el('dl', { class: 'meter main' }, item('Voltage', `${c.outputV.toFixed(2)} V`), item('Current', `${c.currentA.toFixed(2)} A`),
+      item('Capacity', `${ran ? c.capacityMAh : 0} mAh`), item('Time', timeText(ran ? c.timeS : 0))),
+    el('dl', { class: 'meter' }, item('Power', `${(ran ? c.powerW : 0).toFixed(2)} W`), item('Input', `${c.inputV.toFixed(2)} V`),
+      item('Charger', `${c.internalC.toFixed(1)} \u00B0C`), c.externalC !== 0 && item('Sensor', `${c.externalC.toFixed(1)} \u00B0C`),
+      ran && c.packMOhm > 0 && item('Battery IR', `${c.packMOhm.toFixed(1)} m\u03A9`),
+      ran && c.lineMOhm > 0 && item('Wires', `${c.lineMOhm.toFixed(1)} m\u03A9`),
+      ran && cells.length > 1 && item('Balancing', c.balancing ? 'On' : 'Off'),
+      ran && c.cycles > 0 && item('Cycles', String(c.cycles)),
+      hasFailed(c) && item('Error code', String(c.error))),
+    ...(cells.length ? [el('dl', { class: 'meter cells' },
+      ...cells.map((mv, i) => item(`Cell ${i + 1}`, `${(mv / 1000).toFixed(3)} V${ran && c.cellsMOhm[i]! > 0 ? ` \u00B7 ${c.cellsMOhm[i]!.toFixed(1)} m\u03A9` : ''}`)),
+      cells.length > 1 && item('Difference', `${Math.max(...cells) - Math.min(...cells)} mV`))] : []));
+  showQuestion(mine, index, c);
+  const read = document.getElementById('read-memories') as HTMLButtonElement | null;
+  if (read) read.disabled = !!mine.reading || !(mine.watching && readsRunning(mine.watching)) && !mine.channels.every((other) => other.seen?.state === 'ready');
+  byId(`no-cells-${n}`).hidden = cells.length > 0;
+  byId(`problem-${n}`).textContent = own.problem;
+  const stop = document.getElementById(`stop-${n}`) as HTMLButtonElement | null;
+  if (!stop) return;
+  const start = document.getElementById(`start-${n}`) as HTMLButtonElement | null;
+  const panel = document.getElementById(`start-panel-${n}`);
+  if (panel && !panel.hidden && (own.busy || own.seen.state !== 'ready')) closePanel(n);
+  if (start) start.disabled = own.busy !== null || own.seen.state !== 'ready' || !panel?.hidden;
+  if (own.busy === 'start') { stop.disabled = false; return; } // Stop must work from the first moment
+  stop.disabled = own.busy !== null || (own.seen.state !== 'running' && own.seen.state !== 'starting');
+  (byId(`clear-${n}`) as HTMLButtonElement).disabled = own.busy !== null || !canClear(own.seen, now);
+}
+
+/** The question on the charger's screen, with its answers. Drawn once for each question, so that its buttons stay in place. */
+function showQuestion(mine: Connection, index: number, c: ChannelStatus): void {
+  const n = index + 1;
+  const box = byId(`question-${n}`);
+  const key = isAsking(c) ? String(c.question) : '';
+  const last = box.dataset['question'] ?? '';
+  if (last === key) return;
+  box.dataset['question'] = key;
+  const own = mine.channels[index]!;
+  if (!key) {
+    // An unknown question leaves its number here, so that it can still be reported.
+    const unknown = !QUESTION[Number(last)];
+    box.hidden = !unknown;
+    box.replaceChildren(...(unknown ? [el('p', { class: 'hint' }, `The charger asked question No. ${last}${own.reply ? `, answered here with ${own.reply}` : ''}. Please `,
+      el('a', { href: 'https://github.com/k8sonlab/icharger-dx-editor/issues', target: '_blank', rel: 'noreferrer' }, 'report this number'), ' with the exact text that was on the screen.')] : []));
+    return;
+  }
+  own.reply = '';
+  box.hidden = false;
+  const usb = session?.usb ?? mine.watching;
+  const text = QUESTION[c.question];
+  const problem = el('p', { class: 'hint bad', role: 'alert' });
+  const reply = async (yes: boolean) => {
+    for (const b of buttons) b.disabled = true;
+    problem.textContent = '';
+    own.reply = yes ? 'Yes' : 'No';
+    try { await mine.usb.answerQuestion(n, c.question, yes); } catch (e) {
+      own.reply = '';
+      problem.textContent = `${(e as Error).message}.`;
+      for (const b of buttons) b.disabled = false;
+      if (!mine.usb.usable && connection === mine) {
+        disconnect();
+        if (session) lostCharger(session);
+        notice(`CH-${n} may be running. Check the charger. ${(e as Error).message}.`);
+        render();
+      }
+    }
+  };
+  // An unknown question is answered only after it was read on the charger.
+  const buttons = !usb || !(canStart(usb) || (TRIAL && canWrite(usb))) ? [] : [
+    el('button', { type: 'button', disabled: !text, onclick: () => void reply(false) }, 'No'),
+    el('button', { type: 'button', disabled: !text, onclick: () => void reply(true) }, c.question === 1 ? 'Yes, discharge normally' : c.question === 18 && own.cells ? `Yes, run as ${own.cells}` : 'Yes')];
+  const wasRead = el('input', { type: 'checkbox', id: `question-read-${n}` });
+  wasRead.addEventListener('change', () => { for (const b of buttons) b.disabled = !wasRead.checked; });
+  box.replaceChildren(el('h3', {}, 'The charger is asking ', el('small', {}, `No. ${c.question}`)),
+    el('p', { class: 'hint', role: 'alert' }, text ?? 'This question is not known here yet. Read it on the charger\u2019s screen, and note its exact text before you answer.'),
+    ...(c.question === 18 ? [el('p', { class: 'hint' }, `${own.cells ? `Set: ${own.cells}. ` : 'The charger shows the number that is set. '}Measured: ${c.outputV.toFixed(2)} V. A wrong number of cells can cause a fire.`)] : []),
+    ...(!text && buttons.length ? [el('label', { class: 'ack', for: wasRead.id }, wasRead, el('span', {}, 'I have read the question on the charger, and know what Yes and No do.'))] : []),
+    ...(buttons.length ? [el('div', { class: 'orders' }, ...buttons)] : [el('p', { class: 'hint' }, 'Answer it on the charger.')]), problem);
+}
+
+/** Stops a channel, without asking first, or clears the results of a stopped one. */
+async function order(index: number, what: 'stop' | 'clear'): Promise<void> {
+  const mine = connection;
+  const own = mine?.channels[index];
+  if (!mine || !own || (own.busy && !(own.busy === 'start' && what === 'stop'))) return;
+  const n = index + 1;
+  const starting = own.busy === 'start' || own.seen?.state === 'starting';
+  own.busy = what;
+  own.problem = '';
+  for (const id of [`stop-${n}`, `clear-${n}`]) (byId(id) as HTMLButtonElement).disabled = true;
+  if (what === 'stop') byId(`state-${n}`).textContent = 'Stopping\u2026';
+  let after: ChannelStatus | null = null;
+  try {
+    after = what === 'stop' ? await mine.usb.stopChannel(n, starting) : await mine.usb.clearChannel(n);
+    // A start that was stopped at once also ends in status 1.
+    if (what === 'stop') own.seen = { state: 'stopped', since: Date.now(), at: Date.now() };
+  } catch (e) {
+    const advice = what === 'stop' ? `CH-${n} may still be running. Stop it with the button on the charger. ` : '';
+    own.problem = `${advice}${(e as Error).message}.`;
+    if (!mine.usb.usable) {
+      if (connection === mine) disconnect();
+      if (session) lostCharger(session);
+      notice(own.problem);
+      render();
+      return;
+    }
+  } finally {
+    own.busy = null;
+  }
+  if (connection !== mine) return;
+  if (after) showChannel(mine, index, after);
+  else byId(`problem-${n}`).textContent = own.problem;
+}
+
+function closePanel(n: number): void {
+  const panel = document.getElementById(`start-panel-${n}`);
+  if (!panel) return;
+  panel.hidden = true;
+  panel.replaceChildren();
+}
+
+/** Step 1 of a start: which memory and which program. Shown inside the channel, so that the other one can be stopped meanwhile. */
+function choosePanel(index: number, slot?: number, program: Program = 'charge'): void {
+  const s = session;
+  const n = index + 1;
+  if (!s?.usb) return;
+  const slots = s.original.order.filter((x) => canBeStarted(s.original, x));
+  const name = (x: number) => `${getDisplayName(s.original, x).name || '(no name)'} (${batteryType(s.original, x)}, ${formatChoice(s.original, x, FIELD_BY_KEY.get('cells')!)}, ${formatChoice(s.original, x, FIELD_BY_KEY.get('capacity_mAh')!)})`;
+  const memory = el('select', { id: `start-memory-${n}` }, ...slots.map((x) => el('option', { value: String(x), selected: x === slot }, name(x))));
+  const kind = el('select', { id: `start-program-${n}` }, ...(Object.keys(PROGRAM_NAME) as Program[]).map((p) => el('option', { value: p, selected: p === program }, PROGRAM_NAME[p])));
+  const panel = byId(`start-panel-${n}`);
+  panel.replaceChildren(
+    el('label', { for: memory.id }, 'Memory'), memory, el('label', { for: kind.id }, 'Program'), kind,
+    el('p', { class: 'hint' }, 'Lithium batteries only. Start anything else on the charger.'),
+    el('div', { class: 'orders' },
+      el('button', { type: 'button', onclick: () => leavePanel(n) }, 'Cancel'),
+      slots.length > 0 && el('button', { type: 'button', id: `start-next-${n}`, onclick: () => checkPanel(index, Number(memory.value), kind.value as Program) }, 'Next')));
+  panel.hidden = false;
+  (byId(`start-${n}`) as HTMLButtonElement).disabled = true;
+  memory.focus();
+}
+
+function leavePanel(n: number): void {
+  closePanel(n);
+  const start = byId(`start-${n}`) as HTMLButtonElement;
+  start.disabled = false;
+  start.focus();
+}
+
+/** Step 2: what will run, next to what is measured. The battery itself can only be checked by the person. */
+function checkPanel(index: number, slot: number, program: Program): void {
+  const s = session;
+  const now = connection?.channels[index]?.now;
+  if (!s?.usb || !now) return;
+  const n = index + 1;
+  const plan = planStart(s.original, slot, program, now);
+  const number = startNumberProblem(s.usb.deviceId, slot, s.original.order.indexOf(slot));
+  const problems = [...plan.problems, ...(number ? [number] : []),
+    ...(RECORD_CHANGED(s, slot) || slotInvalid(s, slot) ? ['This memory has changes that are not written to the charger yet. Write or undo them first'] : [])];
+  const fits = el('input', { type: 'checkbox', id: `start-fits-${n}` });
+  const go = el('button', { type: 'button', class: 'primary', id: `start-now-${n}`, disabled: true, onclick: () => void startNow(index, slot, program) }, `Start ${PROGRAM_NAME[program].toLowerCase()} on CH-${n}`);
+  fits.addEventListener('change', () => { go.disabled = !fits.checked; });
+  const title = el('h3', { tabindex: '-1' }, getDisplayName(s.original, slot).name || '(no name)');
+  byId(`start-panel-${n}`).replaceChildren(title,
+    el('dl', { class: 'live' }, ...plan.rows.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
+    ...plan.notes.map((x) => el('p', { class: 'hint' }, x)),
+    ...problems.map((x) => el('p', { class: 'hint bad', role: 'alert' }, `Cannot start: ${x}.`)),
+    ...(problems.length ? [] : [el('label', { class: 'ack', for: fits.id }, fits, el('span', {}, `The battery on CH-${n} matches this type, number of cells and capacity.`))]),
+    el('div', { class: 'orders' }, el('button', { type: 'button', onclick: () => choosePanel(index, slot, program) }, 'Back'), problems.length === 0 && go));
+  title.focus();
+}
+
+async function startNow(index: number, slot: number, program: Program): Promise<void> {
+  const s = session;
+  const mine = connection;
+  const own = mine?.channels[index];
+  if (!s?.usb || !mine || !own?.now || own.busy) return;
+  const n = index + 1;
+  // Looked at once more: the battery may have been changed since the check was shown.
+  const plan = planStart(s.original, slot, program, own.now);
+  if (plan.problems.length || own.seen?.state !== 'ready') { checkPanel(index, slot, program); return; }
+  own.busy = 'start';
+  own.problem = '';
+  own.job = `${getDisplayName(s.original, slot).name || '(no name)'}: ${plan.rows.filter(([label]) => /^(Program|Charge to|Bring to|Discharge to)$/.test(label)).map(([label, value]) => (label === 'Program' ? value : `to ${value}`)).join(' ')}`;
+  own.cells = plan.rows.find(([label]) => label === 'Cells')?.[1] ?? '';
+  closePanel(n);
+  const stop = byId(`stop-${n}`) as HTMLButtonElement;
+  stop.disabled = false;
+  stop.focus();
+  byId(`state-${n}`).textContent = 'Starting';
+  let error: Error | null = null;
+  try {
+    await mine.usb.startChannel({ channel: n, slot, program, list: s.usb.order, memory: memoryBytes(s.original, slot), limits: plan.limits });
+  } catch (e) { error = e as Error; }
+  if (own.busy === 'start') own.busy = null; // a stop that was asked for meanwhile ends by itself
+  if (error) {
+    if (!(error instanceof StartError)) own.job = '';
+    if (error instanceof StartError && error.stopped) own.seen = { state: 'stopped', since: Date.now(), at: Date.now() };
+    own.problem = !(error instanceof StartError) ? `Nothing was started. ${error.message}.`
+      : error.stopped ? `CH-${n} was stopped again. ${error.message}.`
+        : `CH-${n} may be running. Stop it with the button on the charger. ${error.message}.`;
+    if (!mine.usb.usable) {
+      if (connection === mine) disconnect();
+      if (session) lostCharger(session);
+      notice(own.problem);
+      render();
+      return;
+    }
+  }
+  if (connection !== mine) return;
+  const problem = document.getElementById(`problem-${n}`);
+  if (problem) problem.textContent = own.problem;
 }
 
 function liveView(): HTMLElement {
+  const usb = session?.usb ?? connection?.watching;
   return el('section', { class: 'editor', 'aria-label': 'Live values' },
     el('div', { class: 'title' }, el('h1', {}, 'Live values')),
-    el('p', { class: 'hint' }, 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
-    el('div', { id: 'live', class: 'channels' }, el('p', { class: 'hint' }, 'Reading\u2026')));
+    TRIAL && el('p', { class: 'hint bad' }, 'Trial: stop and start are switched on here although they were not tried on every charger. Stay at the charger.'),
+    el('p', { class: 'hint' }, usb && stops(usb)
+      ? `Read about once a second. ${starts(usb) ? '' : 'Start on the charger. '}Stop works here only while this page is connected, so stay near the charger\u2019s own button and never leave a battery unattended.`
+      : 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
+    el('p', { id: 'link-state', class: 'hint' }, 'Reading\u2026'),
+    el('div', { id: 'live', class: 'channels' }, channelView(0), channelView(1)));
 }
 
 /** Text typed into the focused field that has not been stored yet; that happens when the field loses focus. */
@@ -262,14 +604,20 @@ function openDefaults(): void {
 }
 
 // ---------- start screen ----------
-const SUPPORTED = ['DX8', 'DX12'];
-const EXPERIMENTAL = ['DX6', '406 Duo', '4010 Duo']; // editable, but no edited file has been restored on one yet
-const PLANNED = ['S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6'];
+const PLANNED = ['S6', 'S8', '456 Duo', '458 Duo', '4512 Duo', 'X6']; // no profile yet
 
-function chargerList(): HTMLElement {
-  const group = (label: string, names: string[], ready?: boolean) =>
-    [el('dt', {}, label), el('dd', {}, el('ul', { class: ready ? 'ready' : undefined }, ...names.map((n) => el('li', {}, n))))];
-  return el('dl', { class: 'chargers', 'aria-label': 'Chargers' }, ...group('Supported', SUPPORTED, true), ...group('Experimental', EXPERIMENTAL), ...group('Planned', PLANNED));
+/** One row per profile, so a new charger, or new USB support, shows here without touching the page. */
+function chargerTable(): HTMLElement {
+  const state = (kind: 'ok' | 'trial' | 'none', text: string) => el('td', {}, el('span', { class: `state ${kind}` }, text));
+  const usb = (c: Charger) => (!c.usb ? state('none', 'Not yet')
+    : !c.usb.write.length ? state('ok', 'Read only')
+      : el('td', {}, el('span', { class: 'state ok' }, 'Read and write'), ' ', el('span', { class: 'hint' }, `firmware ${c.usb.write.map(firmwareText).join(', ')}`)));
+  return el('table', { class: 'support', 'aria-labelledby': 'chargers-title' },
+    el('thead', {}, el('tr', {}, ...['Model', 'Backup file', 'Live over USB'].map((h) => el('th', { scope: 'col' }, h)))),
+    el('tbody', {}, ...CHARGERS.map((c) => el('tr', {},
+      el('th', { scope: 'row' }, c.name),
+      c.untried ? state('trial', 'Experimental') : state('ok', 'Supported'),
+      usb(c)))));
 }
 
 function startScreen(): HTMLElement {
@@ -277,23 +625,29 @@ function startScreen(): HTMLElement {
     const f = input.files?.[0];
     if (f) void (isJson(f) ? openUsbBackup(f) : openFile(f));
   } });
+  const planned = PLANNED.filter((name) => !CHARGERS.some((c) => c.name === name));
   return el('section', { class: 'start' },
     el('h1', {}, 'Edit your battery memories'),
-    el('p', {}, 'Open a backup file saved by the charger, change its memories, and download a new file to restore.'),
-    chargerList(),
-    el('div', { class: 'drop' },
-      input,
-      el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
-      el('p', {}, 'or drop it anywhere on this page'),
-      el('button', { type: 'button', onclick: openDefaults }, 'Try it with DX8 defaults'),
-      el('p', { class: 'hint' }, 'No backup at hand? Look around with a blank DX8.')),
-    el('div', { class: 'drop' },
-      el('button', { type: 'button', id: 'connect', class: 'primary', disabled: !usbSupported, onclick: (e: Event) => {
-        const button = e.currentTarget as HTMLButtonElement;
-        button.disabled = true;
-        void connectUsb().finally(() => { button.disabled = false; });
-      } }, 'Connect a DX8 over USB'),
-      el('p', { id: 'usb-status', role: 'status' }, usbSupported ? 'Reads memories, charger setup and live values. Add or edit your own memories, change the setup and write them back.' : 'Needs Chrome or Edge on a computer.')),
+    el('div', { class: 'ways' },
+      el('div', { class: 'way drop' },
+        el('h2', {}, 'Backup file'),
+        el('p', {}, 'Open a .bak saved by the charger and download a new one to restore.'),
+        input,
+        el('label', { for: 'file', class: 'button primary' }, 'Choose a .bak file'),
+        el('p', { class: 'hint' }, 'or drop it anywhere on this page'),
+        el('button', { type: 'button', onclick: openDefaults }, 'Try it with DX8 defaults')),
+      el('div', { class: 'way' },
+        el('h2', {}, 'Live over USB'),
+        el('p', {}, 'Read and write the charger directly, and watch its values.'),
+        el('button', { type: 'button', id: 'connect', class: 'primary', disabled: !usbSupported, onclick: (e: Event) => {
+          const button = e.currentTarget as HTMLButtonElement;
+          button.disabled = true;
+          void connectUsb().finally(() => { button.disabled = false; });
+        } }, 'Connect to a USB charger'),
+        el('p', { id: 'usb-status', class: 'hint', role: 'status' }, usbSupported ? 'Chrome or Edge on a computer. Other firmware is read only.' : 'Needs Chrome or Edge on a computer.'))),
+    el('h2', { id: 'chargers-title' }, 'Chargers'),
+    chargerTable(),
+    planned.length ? el('p', { class: 'hint' }, `Planned: ${planned.join(', ')}`) : '',
     el('p', { class: 'private' }, 'Your file stays on this device. It is read and changed in your browser and never uploaded.'),
     el('h2', {}, 'Before you use an edited file'),
     el('ul', {},
@@ -317,15 +671,15 @@ function memoryList(s: Session): HTMLElement {
     const flag = slotInvalid(s, slot) ? 'needs fixing' : !hasMemory(s.original, slot) ? 'new' : RECORD_CHANGED(s, slot) ? 'edited' : '';
     list.append(el('li', {
       'data-slot': slot, class: slot === s.slot && !s.setup ? 'selected' : undefined,
-      onpointerdown: s.readOnly || s.usb ? undefined : (e: PointerEvent) => startReorder(e, e.currentTarget as HTMLElement, (to) => { moveInOrder(s.bak, slot, to); render(); }),
+      onpointerdown: s.readOnly ? undefined : (e: PointerEvent) => startReorder(e, e.currentTarget as HTMLElement, (to) => { moveInOrder(s.bak, slot, to); render(); }),
     },
-      !s.readOnly && !s.usb && el('span', { class: 'grip', title: 'Drag to move', 'aria-hidden': 'true' }, '\u283F'),
+      !s.readOnly && el('span', { class: 'grip', title: 'Drag to move', 'aria-hidden': 'true' }, '\u283F'),
       el('button', { type: 'button', class: 'pick', 'aria-current': slot === s.slot && !s.setup ? 'true' : undefined, onclick: () => { s.slot = slot; s.setup = false; render(); document.querySelector<HTMLElement>('.selected .pick')?.focus(); } },
         el('span', { class: 'pos' }, String(pos).padStart(2, '0')),
         el('span', { class: 'who' }, el('span', { class: 'name' }, r.name || '(no name)'),
           el('span', { class: 'meta' }, batteryType(s.bak, slot) + (r.builtIn ? ', built-in' : ''), flag && el('b', { class: flag === 'needs fixing' ? 'bad' : 'edited' }, flag)))),
       // Next to the selected row, so that it is one Tab away from it.
-      !s.readOnly && !s.usb && !s.setup && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
+      !s.readOnly && !s.setup && slot === s.slot && s.bak.recordCount > 1 && el('button', { type: 'button', id: 'move-memory', 'aria-label': 'Move to position\u2026', title: 'Move to position\u2026', onclick: () => moveDialog(s, slot) }, 'Move\u2026')));
   });
   return el('nav', { class: 'side', 'aria-label': 'Memories' },
     el('div', { class: 'side-head' }, el('h2', {}, `Memories (${s.bak.recordCount})`),
@@ -793,7 +1147,7 @@ async function importJson(s: Session, file: File): Promise<void> {
     if (file.size > 1_000_000) throw new Error('This file is too large to be an export of this editor.');
     const text = await file.text();
     if (session !== s) return; // the file was closed meanwhile
-    draft = parseBak(s.bak.bytes); // copied after reading, so no edit made meanwhile is lost
+    draft = parseBak(s.bak.bytes, s.bak.charger); // copied after reading, so no edit made meanwhile is lost
     changed = applyJson(draft, text);
   } catch (e) {
     message('JSON not imported', `${(e as Error).message}. Nothing was changed.`);
@@ -895,6 +1249,9 @@ function reviewDialog(s: Session): void {
   if (changes.some((c) => c.memory === 'Charger setup' && c.slot === null)) warn.unshift(s.usb
     ? 'Writing the charger setup over USB has had little testing. Afterwards, check the System Menu before you connect a battery.'
     : 'Changed charger setup values have not been tried on a charger yet. After restoring, check them in the System Menu before you connect power or a battery.');
+  const order = s.bak.order.filter((x) => hasMemory(s.original, x)); // without the new memories
+  const moved = String(order) !== String(s.original.order);
+  if (s.usb && moved) warn.unshift('After moving memories, check the whole memory list on the charger.');
   if (retyped) warn.unshift('A changed battery type has not been tried on a charger yet. Afterwards, check that memory\u2019s type, cells, voltages and currents on the charger.');
   const check = el('input', { type: 'checkbox', id: 'ack', onchange: () => { save.disabled = !check.checked; } });
   const backup = backupOffer(s);
@@ -908,7 +1265,10 @@ function reviewDialog(s: Session): void {
       });
       const [before, after] = [setupBytes(s.original), setupBytes(s.bak)];
       const setup: MemoryWrite[] = sameBytes(before, after) ? [] : [{ kind: 'setup', slot: SETUP_SLOT, name: 'Charger setup', before, after }];
-      void writeMemories(s, [...writes.filter((w) => w.kind === 'edit'), ...writes.filter((w) => w.kind === 'add'), ...setup]);
+      const empty = new Uint8Array(0);
+      const move: MemoryWrite[] = moved ? [{ kind: 'order', slot: ORDER_SLOT, name: 'List order', before: empty, after: empty, order, previous: s.original.order }] : [];
+      // The order comes before the new memories, which are then added to the list as it is on screen.
+      void writeMemories(s, [...writes.filter((w) => w.kind === 'edit'), ...move, ...writes.filter((w) => w.kind === 'add'), ...setup]);
     } }, 'Write to charger')
     : el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => { if (download(s)) close(); } }, 'Download new .bak');
   dialog.replaceChildren(
@@ -960,6 +1320,15 @@ async function send(s: Session, charger: UsbCharger, w: MemoryWrite, undoing: bo
     for (const b of undoing ? [s.baseline, s.bak] : [s.baseline]) b.bytes.set(w.after, SYSTEM_OFFSET);
     return;
   }
+  if (w.kind === 'order') {
+    const next = listWith(list, w.order!);
+    await charger.writeOrder(list, next);
+    usb.order = next;
+    s.original = snapshotToBak(usb);
+    s.saved = Uint8Array.from(s.original.bytes);
+    if (undoing) reorder(s.bak, w.order!);
+    return;
+  }
   if (w.kind === 'edit') await charger.writeMemory(w.slot, w.before, w.after);
   else if (w.kind === 'add') {
     // A new memory is listed where it is on screen, next to the ones the charger has by now.
@@ -993,6 +1362,12 @@ async function send(s: Session, charger: UsbCharger, w: MemoryWrite, undoing: bo
   }
 }
 
+/** Puts the memories of `order` in that order, in the places they hold now. Any other memory stays where it is. */
+function reorder(bak: Bak, order: readonly number[]): void {
+  const next = [...order];
+  bak.order.map((x) => (order.includes(x) ? next.shift()! : x)).forEach((slot, pos) => moveInOrder(bak, slot, pos));
+}
+
 function deleteDialog(s: Session, slot: number): void {
   const dialog = byId('dialog') as HTMLDialogElement;
   const { name } = getDisplayName(s.original, slot);
@@ -1021,6 +1396,7 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   const dialog = byId('dialog') as HTMLDialogElement;
   const name = (w: MemoryWrite) => w.name || '(no name)';
   const deleting = !undoing && writes.every((w) => w.kind === 'delete');
+  const listOnly = writes.every((w) => w.kind === 'order');
   const status = el('p', { role: 'status' }, 'Starting\u2026');
   const show = (title: string, body: Child[], ...buttons: Child[]) => {
     dialog.replaceChildren(el('h2', { id: 'dialog-title' }, title), ...body.filter((c): c is Node | string => !!c),
@@ -1031,7 +1407,7 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   const mine = connection;
   // The last look before anything is sent: only known settings, and new memories made from one that was there.
   const problem = !mine ? 'The charger is not connected.'
-    : !undoing && (unexpectedChanges(s.original, s.bak).length || layoutProblems(parseBak(s.bak.bytes)).length || s.bak.recordCount < s.original.recordCount)
+    : !undoing && (unexpectedChanges(s.original, s.bak).length || layoutProblems(parseBak(s.bak.bytes, s.bak.charger)).length || s.bak.recordCount < s.original.recordCount)
       ? 'A safety check found a change outside the known settings. Please report this problem.' : null;
   if (!mine || problem) { show('Nothing was written', [el('p', {}, problem)], closeButton('Close')); return; }
 
@@ -1060,7 +1436,7 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   const verified = done.length > 0 && el('p', {}, `${undoing ? 'Put back' : deleting ? 'Deleted, and the list' : 'Written'} ${deleting ? 'was' : 'and'} read back without a difference: ${done.map(name).join(', ')}.`);
   if (!failure) {
     show(undoing ? 'The old version is back' : deleting ? 'Deleted from the charger' : 'Written to the charger',
-      [verified, el('p', {}, deleting ? 'Check the list on the charger.' : done.some((w) => w.kind === 'setup') ? 'Check the values and the System Menu on the charger before you connect a battery.' : 'Check the values on the charger before you connect a battery.')], closeButton('Done'));
+      [verified, el('p', {}, deleting || listOnly ? 'Check the list on the charger.' : done.some((w) => w.kind === 'setup') ? 'Check the values and the System Menu on the charger before you connect a battery.' : 'Check the values on the charger before you connect a battery.')], closeButton('Done'));
     return;
   }
   const { at, error } = failure;
@@ -1068,6 +1444,9 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
   const outcome = at.kind === 'setup' ? (!(error instanceof WriteError) ? 'The charger setup was not written.'
     : !error.maybeChanged ? 'The charger still has its old setup.'
       : 'The charger setup may be wrong. Do not connect a battery until you have checked the whole System Menu on the charger.')
+    : at.kind === 'order' ? (error instanceof WriteError && error.maybeChanged
+      ? 'The memory list may be damaged. Do not use the charger until you have checked every memory in its list.'
+      : 'The order was not changed.')
     : at.kind !== 'edit' ? (error instanceof WriteError && error.maybeChanged
     ? 'The memory list may be damaged. Do not use the charger until you have checked every memory in its list.'
     : `${name(at)} was not ${at.kind === 'delete' ? 'deleted' : 'added'}, and the list is as before.`)
@@ -1089,19 +1468,21 @@ function undoWriteDialog(s: Session): void {
   const names = (kind: MemoryWrite['kind']) => writes.filter((w) => w.kind === kind).map((w) => w.name).join(', ');
   const changedSince = (w: MemoryWrite) => (w.kind === 'setup'
     ? listSetupChanges(s) || [...s.invalid.keys()].some((k) => k.startsWith('setup:'))
+    : w.kind === 'order' ? String(s.bak.order.filter((x) => w.order!.includes(x))) !== String(s.original.order.filter((x) => w.order!.includes(x)))
     : RECORD_CHANGED(s, w.slot) || slotInvalid(s, w.slot));
   const edited = writes.some((w) => w.kind !== 'delete') && writes.some(changedSince);
   dialog.replaceChildren(el('h2', { id: 'dialog-title' }, 'Undo last write'),
     ...(names('edit') ? [el('p', {}, `This writes the previous version back to the charger: ${names('edit')}.`)] : []),
     ...(names('add') ? [el('p', {}, `This removes the new memory from the charger: ${names('add')}.`)] : []),
     ...(names('delete') ? [el('p', {}, `This puts the deleted memory back on the charger: ${names('delete')}.`)] : []),
+    ...(names('order') ? [el('p', {}, 'This puts the list back in its old order.')] : []),
     ...(names('setup') ? [el('p', {}, 'This writes the previous charger setup back to the charger.')] : []),
     ...(edited ? [el('p', { class: 'hint bad' }, 'You have changed this again since. Those unwritten changes will be lost.')] : []),
     el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
       el('button', { type: 'button', class: 'primary', id: 'undo-now', onclick: () => {
         forgetInvalid(s, writes.map((w) => w.slot));
-        const opposite = { edit: 'edit', add: 'delete', delete: 'add', setup: 'setup' } as const;
-        void writeMemories(s, [...writes].reverse().map((w) => ({ ...w, kind: opposite[w.kind], before: w.after, after: w.before })), true); // the last one added goes first
+        const opposite = { edit: 'edit', add: 'delete', delete: 'add', order: 'order', setup: 'setup' } as const;
+        void writeMemories(s, [...writes].reverse().map((w) => ({ ...w, kind: opposite[w.kind], before: w.after, after: w.before, ...(w.kind === 'order' && { order: w.previous!, previous: w.order! }) })), true); // the last one added goes first
       } }, 'Put back')));
   dialog.showModal();
 }
@@ -1173,7 +1554,11 @@ function render(): void {
     byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'),
       ...into.map((c) => el('option', { value: c.id }, c.name)));
   }
-  if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
+  if (!s) {
+    app.className = '';
+    app.replaceChildren(connection?.watching ? watchView(connection.watching) : startScreen());
+    return;
+  }
   app.className = 'workspace';
   const setup = !!s.setup && !!s.bak.charger.system;
   app.replaceChildren(...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(s.live ? [liveView()] : setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));

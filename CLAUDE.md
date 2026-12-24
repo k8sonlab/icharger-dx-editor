@@ -21,7 +21,7 @@ A browser editor in `web/` uses the same core. It is published to GitHub Pages; 
 - `npm run typecheck` — needs `npm install` first (typescript, @types/node)
 - `npm run dev` / `npm run build` — web editor
 - `node src/cli.ts show|export|import|set|move|diff ...` (see README)
-- Release: Actions > Release > "Run workflow" on `main`, kind `fix` or `minor` (creates the tag, the GitHub release and the Pages site)
+- Release: merging a PR into `main` titled `fix:` releases a fix, `feat:` a minor, anything else nothing. By hand: Actions > Release > "Run workflow" on `main`. A release publishes the Pages site.
 
 ## Current knowledge
 See `docs/format.md`. Confidence levels: high = confirmed by memory names / manual defaults, medium = inferred from other memories, low = guess.

@@ -1,14 +1,20 @@
-# Releases are made from the Actions tab: "Release" > "Run workflow".
+# Merging a pull request into main releases by its title:
+#   fix: ...   a fix release    (0.1.0 -> 0.1.1)
+#   feat: ...  a minor release  (0.1.1 -> 0.2.0)
+# Anything else (docs:, chore:, no prefix) releases nothing. You can also release by hand: "Release" >
+# "Run workflow" on main, and pick fix or minor.
 #
-# On main, pick "fix" (0.1.0 -> 0.1.1) or "minor" (0.1.1 -> 0.2.0). The workflow runs all checks, tags
-# that commit of main, publishes a GitHub release with the web page as a zip, and puts the same build on
-# GitHub Pages. The first release counts from the version in package.json; after that the tags count.
+# A release runs all checks, tags that commit of main, publishes a GitHub release with the web page as a
+# zip, and puts the same build on GitHub Pages. It includes everything on main at that commit. The first
+# release counts from the version in package.json; after that the tags count.
 #
-# On any other branch it makes a test release: <next version>-test-<short commit>, marked as a
-# pre-release, and the public page stays as it is.
+# Run by hand on any other branch, it makes a test release: <next version>-test-<short commit>, marked
+# as a pre-release, and the public page stays as it is.
 name: Release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       bump:
@@ -20,18 +26,52 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release # one at a time, so two runs cannot pick the same version
-
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      bump: ${{ steps.plan.outputs.bump }}
+    steps:
+      - name: Decide what to release
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            bump=$BUMP
+          else
+            # The pull request's title, because a squash merge can take the commit's title instead.
+            title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].title // ""')
+            case "$(sed -E 's/^([a-z]+)(\([^)]*\))?!?:.*/\1:/' <<< "$title")" in
+              fix:) bump=fix ;;
+              feat:) bump=minor ;;
+              *) bump= ;;
+            esac
+          fi
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          echo "Kind of release: ${bump:-none}" >> "$GITHUB_STEP_SUMMARY"
+
   checks:
+    needs: plan
+    if: needs.plan.outputs.bump != ''
     uses: ./.github/workflows/ci.yml
 
   release:
-    needs: checks
+    needs: [plan, checks]
     runs-on: ubuntu-latest
+    # One at a time, so two runs cannot pick the same version. Set here and not for the whole workflow,
+    # so that a merge that releases nothing cannot cancel a release that is waiting.
+    concurrency:
+      group: release
     permissions:
       contents: write # create the tag and the release
+      pull-requests: read
+    outputs:
+      version: ${{ steps.v.outputs.version }} # empty when there was nothing left to release
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,9 +79,30 @@ jobs:
       - name: Work out the version
         id: v
         env:
-          BUMP: ${{ inputs.bump }}
+          BUMP: ${{ needs.plan.outputs.bump }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           last=$(git tag -l 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$last" ]; then
+            # Also stops a late or re-run job from releasing an older commit under a higher version.
+            if git merge-base --is-ancestor "$GITHUB_SHA" "$last"; then
+              if [ "$GITHUB_EVENT_NAME" = push ]; then
+                echo "::notice::Nothing to release, $last already includes this commit."
+                exit 0
+              fi
+              echo "::error::This commit of main is already released, $last includes it."
+              exit 1
+            fi
+            # A release on merge also carries earlier merges still waiting, so one feat: among them makes
+            # it a minor release.
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$BUMP" = fix ]; then
+              for commit in $(git rev-list "$last..$GITHUB_SHA"); do
+                title=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
+                  --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].title // ""')
+                if grep -qE '^feat(\([^)]*\))?!?:' <<< "$title"; then BUMP=minor; break; fi
+              done
+            fi
+          fi
           # With no release tag yet, count from the version in package.json.
           from=${last:-v$(jq -r .version package.json)}
           IFS=. read -r major minor fix <<< "${from#v}"
@@ -50,21 +111,18 @@ jobs:
             minor) version="$major.$((minor + 1)).0" ;;
             *) echo "::error::Unknown kind of release: $BUMP"; exit 1 ;;
           esac
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$GITHUB_SHA" ]; then
-              echo "::error::This commit of main is already released as $last."
-              exit 1
-            fi
-          else
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
             version="$version-test-${GITHUB_SHA::7}"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Releasing $version" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@v7
+        if: steps.v.outputs.version != ''
         with:
           node-version: 22
           cache: npm
       - name: Build the web page
+        if: steps.v.outputs.version != ''
         env:
           APP_VERSION: ${{ steps.v.outputs.version }}
         run: |
@@ -74,11 +132,12 @@ jobs:
           mkdir out
           (cd dist && zip -qr "../out/icharger-dx-editor-web-$APP_VERSION.zip" .)
       - name: Keep the build for GitHub Pages
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.v.outputs.version != ''
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
       - name: Create the tag and the GitHub release
+        if: steps.v.outputs.version != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.v.outputs.version }}
@@ -90,14 +149,31 @@ jobs:
   # First set Settings > Pages > Source to "GitHub Actions".
   pages:
     needs: release
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.release.outputs.version != ''
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      # Checked here, while holding the lock: a late or re-run job must not replace a newer page.
+      - name: Check this is still the newest release
+        id: newest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.release.outputs.version }}
+        run: |
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.prerelease | not) | .tag_name' | sort -V | tail -n 1)
+          if [ "$newest" = "$TAG" ]; then
+            echo "deploy=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not publishing $TAG, $newest is newer."
+          fi
       - id: deploy
+        if: steps.newest.outputs.deploy == 'yes'
         uses: actions/deploy-pages@v5

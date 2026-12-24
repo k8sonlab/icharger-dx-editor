@@ -2,12 +2,16 @@
 // Frame layout and addresses come from Junsi's "iCharger MODBUS Protocol (V2.1)"; see docs/usb.md.
 //
 // Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory(),
-// addMemory(), deleteMemory() and writeSystem() change what is stored. Every write goes through mayWrite(), which
+// addMemory(), deleteMemory(), writeOrder() and writeSystem() change what is stored. stopChannel() and clearChannel()
+// give the stop order. Only startChannel() can start one, and answerQuestion() let one go on. Every write goes through mayWrite(), which
 // knows no other addresses.
 
 import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, validOrder, type Bak } from './bak.ts';
+import { CHARGERS, type Charger } from './chargers.ts';
+import { hasFailed, hasFinished, isAsking, isOpen, isReady } from './live.ts';
+import { PROGRAM_NUMBER, beyond, type Limits, type Program } from './start.ts';
 import { layoutProblems } from './review.ts';
-import { DX8_SYSTEM, getSystem, systemProblem, systemSize } from './system.ts';
+import { getSystem, systemProblem, systemSize } from './system.ts';
 
 export const USB_VENDOR = 0x0483;
 export const USB_PRODUCT = 0x5751; // shared by several models, so the model is read from the charger
@@ -23,16 +27,23 @@ const MAX_WRITE = 28;
 const SYSTEM = 0x8400;
 const ORDER = 0x8800;
 const MEMORY = 0x8c00;
+const SELECT_PROGRAM = 0x8000;
 const SELECT_MEMORY = 0x8001;
+const SELECT_CHANNEL = 0x8002; // 0 = CH-1, 1 = CH-2
 const ORDER_LOCK = 0x8003;
 const GIVE_ORDER = 0x8004;
 const UNLOCK = 0x55aa;
 const LOCK = 0;
+const YES = 8; // answers to a question on the charger's screen
+const NO = 9;
+const STOP = 0; // stops the selected channel; when it is stopped already, clears its results
+const RUN = 1; // starts the selected program with the selected memory on the selected channel
 const SAVE_SYSTEM = 3; // stores the setup at 0x8400 for good
 const SAVE_LIST = 4; // stores the list at 0x8800 for good
-const SAVE_MEMORY = 5; // stores the memory at 0x8C00 for good. 1 (run) and the others are not used.
+const SAVE_MEMORY = 5; // stores the memory at 0x8C00 for good. The others are not used.
 
 export const SYSTEM_BYTES = 0xb4; // the block at 0x0200 of a .bak
+const RUN_COUNTER = 0x3b; // two bytes in a memory, raised by every run
 const ORDER_BYTES = 2 + MAX_MEMORIES; // the table at 0x0A00
 export const MEMORY_BYTES = 0xc0; // the first part of a 256-byte record; the rest is 0xFF in a .bak
 
@@ -60,7 +71,7 @@ export interface UsbSnapshot {
 }
 
 export interface ChannelStatus {
-  run: number; // 0 = ready; the other codes are not documented
+  run: number; // 0 = ready; for the others see live.ts
   error: number;
   inputV: number;
   outputV: number;
@@ -69,29 +80,77 @@ export interface ChannelStatus {
   internalC: number;
   externalC: number;
   cellsMV: number[]; // only the cells that are connected
+  question: number; // the number of the question that waits on the charger's screen, or 0
+  // These stay from the last run while the channel is ready:
+  timeS: number;
+  powerW: number; // negative while discharging
+  cellsMOhm: number[]; // one for each of cellsMV; 0 where it is not measured
+  packMOhm: number; // of all cells together
+  lineMOhm: number; // of the wires; 0 where it is not measured
+  balancing: boolean; // any cell
+  cycles: number;
 }
 
-/** Device ID -> model. Only models read from a real charger belong here. */
-const MODELS: ReadonlyMap<number, string> = new Map([[0xa6, 'DX8']]);
+/** The profile of a device ID, if a charger with it has been read before. */
+const chargerOf = (deviceId: number): Charger | undefined => CHARGERS.find((c) => c.usb?.id === deviceId);
 
 /** 1109 is shown as 1.19 on the charger. */
 export const firmwareText = (v: number) => `${Math.floor(v / 1000)}.${Math.floor((v % 1000) / 100)}${v % 100}`;
 
-/** Firmware that writing was made for. Any other can be read only. */
-const WRITABLE: ReadonlyMap<number, readonly number[]> = new Map([[0xa6, [1109]]]);
-export const canWrite = (c: { deviceId: number; firmware: number }) => WRITABLE.get(c.deviceId)?.includes(c.firmware) ?? false;
+export const canWrite = (c: { deviceId: number; firmware: number }) => chargerOf(c.deviceId)?.usb?.write.includes(c.firmware) ?? false;
 
-/** The only registers this program may ever write. */
+/** Stopping a channel was tried with this model and firmware. */
+export const canStop = (c: { deviceId: number; firmware: number }) => chargerOf(c.deviceId)?.usb?.stop.includes(c.firmware) ?? false;
+
+/** Starting a channel was tried with this model and firmware. */
+export const canStart = (c: { deviceId: number; firmware: number }) => canStop(c) && (chargerOf(c.deviceId)?.usb?.start.includes(c.firmware) ?? false);
+
+/** Memories may be read while a channel runs with this model and firmware. */
+export const canReadRunning = (c: { deviceId: number; firmware: number }) => chargerOf(c.deviceId)?.usb?.readRunning?.includes(c.firmware) ?? false;
+
+/** Whether a running channel changed in a way that reading should never cause. A rise after a start is slower than this. */
+export function disturbed(before: ChannelStatus, now: ChannelStatus): boolean {
+  if (isReady(before) || hasFailed(before)) return false;
+  return hasFailed(now) || before.currentA * now.currentA < 0 || Math.abs(now.currentA) > Math.abs(before.currentA) * 1.2 + 0.3;
+}
+
+/** Why a memory cannot be started from here although its settings are fine, or null. */
+export function startNumberProblem(deviceId: number, slot: number, position: number): string | null {
+  return chargerOf(deviceId)?.usb?.startBy || slot === position ? null
+    : `It is in slot ${slot} but at position ${position} in the list, and which of the two the charger goes by has not been tried yet`;
+}
+
+/** The only registers this program may ever write. RUN and YES are checked once more in write(). */
 function mayWrite(address: number, values: readonly number[]): boolean {
+  if (address === SELECT_PROGRAM) return values.length === 1 && Object.values(PROGRAM_NUMBER).includes(values[0]!);
   if (address === SELECT_MEMORY) return values.length === 1 && values[0]! < MAX_MEMORIES;
+  if (address === SELECT_CHANNEL) return values.length === 1 && (values[0] === 0 || values[0] === 1);
   if (address === ORDER_LOCK) return values.length === 1 && (values[0] === UNLOCK || values[0] === LOCK);
-  if (address === GIVE_ORDER) return values.length === 1 && (values[0] === SAVE_MEMORY || values[0] === SAVE_LIST || values[0] === SAVE_SYSTEM);
+  if (address === GIVE_ORDER) return values.length === 1 && [STOP, RUN, YES, NO, SAVE_SYSTEM, SAVE_LIST, SAVE_MEMORY].includes(values[0]!);
   if (address >= SYSTEM && address < ORDER) return values.length > 0 && address + values.length <= SYSTEM + SYSTEM_BYTES / 2;
   if (address >= ORDER && address < MEMORY) return values.length > 0 && address + values.length <= ORDER + ORDER_BYTES / 2;
   return address >= MEMORY && values.length > 0 && address + values.length <= MEMORY + MEMORY_BYTES / 2;
 }
 
 /** A write that did not end as it should. */
+/** A start that failed after the order was given. `stopped`: the channel was stopped again, and its current is 0. */
+export class StartError extends Error {
+  readonly stopped: boolean;
+  constructor(message: string, stopped: boolean) {
+    super(message);
+    this.stopped = stopped;
+  }
+}
+
+export interface StartRequest {
+  channel: number; // 1 or 2
+  slot: number;
+  program: Program;
+  list: Uint8Array; // the list and the memory that the charger should hold now
+  memory: Uint8Array;
+  limits: Limits;
+}
+
 export class WriteError extends Error {
   /** What the charger holds now, when that is neither the old nor the new version. */
   readonly found: Uint8Array | null;
@@ -101,6 +160,13 @@ export class WriteError extends Error {
     super(message);
     this.maybeChanged = maybeChanged;
     this.found = found;
+  }
+}
+
+/** A channel is not ready, so memories and setup are not touched. Live values can still be read. */
+export class ChannelInUseError extends Error {
+  constructor(channel: number) {
+    super(`Channel ${channel} is in use. Stop it and go back to the main screen of the charger first`);
   }
 }
 
@@ -136,9 +202,9 @@ function extraSlot(less: Uint8Array, more: Uint8Array): number {
  * Why `next` may not replace `old` as the charger setup, or null. Only bytes of writable settings may differ, and
  * unless an earlier version is put back, a changed setting must be within its limits.
  */
-function setupProblem(old: Uint8Array, next: Uint8Array, putBack: boolean): string | null {
+function setupProblem(charger: Charger, old: Uint8Array, next: Uint8Array, putBack: boolean): string | null {
   const known = new Set<number>();
-  for (const d of DX8_SYSTEM) {
+  for (const d of charger.system ?? []) {
     if (!d.writable) continue;
     const at = d.offset - SYSTEM_OFFSET;
     let changed = false;
@@ -167,14 +233,39 @@ export class UsbCharger {
   private busy = false;
   private readonly link: HidLink;
   private readonly timeoutMs: number;
+  private readonly settleMs: number; // how long a stop may take to show
+  private runAllowed = false; // true only while startChannel() or answerQuestion() gives its order
+  private readonly stops = [0, 0, 0]; // by channel: how often a stop was asked for
+  /** Also stop and start on a model where that was not tried yet. For the first tests on a real charger only. */
+  trial = false;
 
-  constructor(link: HidLink, timeoutMs = 1500) {
+  constructor(link: HidLink, timeoutMs = 1500, settleMs = 4000) {
     this.link = link;
     this.timeoutMs = timeoutMs;
+    this.settleMs = settleMs;
   }
 
-  /** False once an answer was missed: connect again. */
+  private known: number | null = null; // the device ID of the first answer
+
+  /** False once an answer was missed: connect again, or recover(). */
   get usable(): boolean { return this.failed === null; }
+
+  /**
+   * Tries to go on after a missed answer, for reading live values only. Waits until a late reply must have come, then asks
+   * who is there. False when there is still no answer, or another charger.
+   */
+  async recover(): Promise<boolean> {
+    if (!this.failed) return true;
+    const failure = this.failed;
+    await new Promise((resolve) => setTimeout(resolve, this.timeoutMs));
+    if (this.failed !== failure) return this.failed === null;
+    this.failed = null;
+    try {
+      if ((await this.info()).deviceId === this.known) return true;
+    } catch { /* told by the result */ }
+    this.failed = failure;
+    return false;
+  }
 
   /** One request at a time: replies carry no number that says which request they belong to. */
   private exchange(pdu: number[], isReply: (r: Uint8Array) => boolean): Promise<Uint8Array> {
@@ -220,7 +311,7 @@ export class UsbCharger {
   }
 
   private async write(address: number, values: readonly number[]): Promise<void> {
-    if (values.length > MAX_WRITE || !mayWrite(address, values)) throw new Error(`Refused to write to 0x${address.toString(16)}`);
+    if (values.length > MAX_WRITE || !mayWrite(address, values) || (address === GIVE_ORDER && (values[0] === RUN || values[0] === YES) && !this.runAllowed)) throw new Error(`Refused to write to 0x${address.toString(16)}`);
     await this.exchange([WRITE, address >> 8, address & 0xff, 0, values.length, values.length * 2, ...values.flatMap((v) => [v >> 8, v & 0xff])],
       (r) => r[3] === address >> 8 && r[4] === (address & 0xff) && r[6] === values.length);
   }
@@ -234,7 +325,8 @@ export class UsbCharger {
 
   async info(): Promise<UsbInfo> {
     const r = await this.read(READ_INPUT, 0, 11); // 1 to 6 are the serial number, which is not kept
-    return { deviceId: r[0]!, model: MODELS.get(r[0]!) ?? null, firmware: r[7]!, hardware: r[8]!, systemBytes: r[9]!, memoryBytes: r[10]! };
+    this.known ??= r[0]!;
+    return { deviceId: r[0]!, model: chargerOf(r[0]!)?.name ?? null, firmware: r[7]!, hardware: r[8]!, systemBytes: r[9]!, memoryBytes: r[10]! };
   }
 
   /** `channel` is 1 or 2. */
@@ -243,17 +335,22 @@ export class UsbCharger {
     // The charger now and then answers with its "no value" mark instead of a status.
     for (let i = 0; i < 3 && r[55] === 0x8000; i++) r = await this.read(READ_INPUT, channel * 0x100, 58);
     if (r[55] === 0x8000) throw new Error(`Channel ${channel} gave no status`);
+    const cells = Array.from({ length: 16 }, (_, i) => i).filter((i) => r[11 + i]! > 0 && r[11 + i]! < 6000);
+    const mOhm = (v: number) => (v === 0x8000 ? 0 : v / 10);
     return {
       run: r[55]!, error: r[56]!, inputV: r[5]! / 1000, outputV: r[6]! / 1000, currentA: s16(r[4]!) / 100,
       capacityMAh: ((r[8]! << 16) | r[7]!), internalC: s16(r[9]!) / 10, externalC: s16(r[10]!) / 10,
-      cellsMV: r.slice(11, 19).filter((v) => v > 0 && v < 6000),
+      cellsMV: cells.map((i) => r[11 + i]!), question: r[55] !== 0 && s16(r[4]!) === 0 ? r[57]! & 0xff : 0, // the high byte holds something else, also without a question
+      timeS: ((r[1]! << 16) | r[0]!) / 1000, powerW: ((r[3]! << 16) | r[2]!) / 100,
+      cellsMOhm: cells.map((i) => mOhm(r[35 + i]!)), packMOhm: mOhm(r[51]!), lineMOhm: mOhm(r[52]!),
+      balancing: r.slice(27, 35).some((v) => v !== 0 && v !== 0x8000), cycles: r[53] === 0x8000 ? 0 : r[53]!,
     };
   }
 
   private async assertIdle(): Promise<void> {
     for (const n of [1, 2]) {
       const c = await this.channel(n);
-      if (c.run !== 0 || c.currentA !== 0) throw new Error(`Channel ${n} is in use. Stop it and go back to the main screen of the charger first`);
+      if (!isReady(c)) throw new ChannelInUseError(n);
     }
   }
 
@@ -264,18 +361,185 @@ export class UsbCharger {
     try { return await work(); } finally { this.busy = false; }
   }
 
-  /** Reads all settings and memories. Refused unless both channels are ready, because it selects each memory in turn. */
-  pull(progress: (done: number, total: number) => void = () => {}): Promise<UsbSnapshot> {
-    return this.alone(() => this.pullAll(progress));
+  /**
+   * Stops a channel (1 or 2) and waits until its current is 0. The results stay on the charger. Nothing is sent when it
+   * is not running, because a second stop would clear them; `starting` says that status 1 is a start under way. Any
+   * error means that the channel may still be running.
+   */
+  async stopChannel(channel: number, starting = false): Promise<ChannelStatus> {
+    if (channel === 1 || channel === 2) this.stops[channel]!++;
+    return this.giveStop(channel, (c) => isReady(c) || hasFinished(c) || (isOpen(c) && !starting), (c) => isReady(c) || hasFinished(c) || isOpen(c), 'still runs', starting);
   }
 
-  private async pullAll(progress: (done: number, total: number) => void): Promise<UsbSnapshot> {
+  /** Clears the results of a stopped or finished channel, which makes it ready again. Refused while it runs. */
+  async clearChannel(channel: number): Promise<ChannelStatus> {
+    // The first stop may only close the message about the end.
+    const closed = await this.giveStop(channel, (c) => !hasFinished(c), (c) => isReady(c) || isOpen(c), 'did not close the message about the end');
+    if (isReady(closed)) return closed;
+    return this.giveStop(channel, (c) => {
+      if (!isReady(c) && !isOpen(c)) throw new Error(`Channel ${channel} is running, so nothing was cleared`);
+      return isReady(c);
+    }, isReady, 'did not go back to ready');
+  }
+
+  private async giveStop(channel: number, nothingToDo: (c: ChannelStatus) => boolean, done: (c: ChannelStatus) => boolean, otherwise: string, starting = false): Promise<ChannelStatus> {
+    if (channel !== 1 && channel !== 2) throw new Error(`There is no channel ${channel}`);
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Both channels may be stopped right after each other: wait for the first one instead of refusing.
+    for (const end = Date.now() + this.settleMs + 1000; this.busy && Date.now() < end;) await pause(20);
+    return this.alone(async () => {
+      if (!this.mayUse(canStop, await this.info())) throw new Error('Stopping over USB is not supported for this charger or its firmware yet');
+      let now = await this.channel(channel);
+      // A start that was just given may not show yet.
+      for (const end = Date.now() + this.settleMs / 2; starting && isReady(now) && Date.now() < end; now = await this.channel(channel)) await pause(Math.min(100, this.settleMs));
+      if (nothingToDo(now)) return now;
+      const [selected] = await this.read(READ_HOLDING, SELECT_CHANNEL, 1);
+      await this.write(SELECT_CHANNEL, [channel - 1]);
+      const [is] = await this.read(READ_HOLDING, SELECT_CHANNEL, 1);
+      if (is !== channel - 1) throw new Error(`The charger did not select channel ${channel}`);
+      await this.giveOrder(STOP);
+      try {
+        // A start under way shows no current for a second or two, so it is watched longer and stopped once more if it runs
+        // after all. Not merely because the first stop does not show yet: a second one would then clear the results.
+        const sure = Date.now() + (starting ? this.settleMs * 0.75 : 0);
+        let again = starting;
+        let stopped = false;
+        for (let end = Date.now() + this.settleMs; ;) {
+          const c = await this.channel(channel);
+          if (done(c)) { stopped = true; if (Date.now() >= sure) return c; }
+          else if (again && (stopped || Date.now() >= end)) { again = false; end = Date.now() + this.settleMs; await this.giveOrder(STOP); }
+          else if (Date.now() >= end) throw new Error(`Channel ${channel} ${otherwise}`);
+          await pause(Math.min(200, this.settleMs));
+        }
+      } finally {
+        if (!this.failed && (selected === 0 || selected === 1)) await this.write(SELECT_CHANNEL, [selected]).catch(() => {});
+      }
+    });
+  }
+
+  private mayUse(can: (i: UsbInfo) => boolean, info: UsbInfo): boolean {
+    return can(info) || (this.trial && canWrite(info));
+  }
+
+  /**
+   * Starts a memory on a ready channel, then watches it for a while. Refused, with nothing started, unless the charger
+   * holds exactly the list and the memory that were shown. When anything is not as it should be after the order, the
+   * channel is stopped again and a StartError tells whether that worked. Stopping it meanwhile is not an error.
+   */
+  async startChannel({ channel, slot, program, list, memory, limits }: StartRequest): Promise<ChannelStatus> {
+    if (channel !== 1 && channel !== 2) throw new Error(`There is no channel ${channel}`);
+    const stops = this.stops[channel]!;
+    let ordered = false;
+    try {
+      await this.alone(async () => {
+        const info = await this.info();
+        if (!this.mayUse(canStart, info)) throw new Error('Starting over USB is not supported for this charger or its firmware yet');
+        const position = listed(list).indexOf(slot);
+        if (position < 0) throw new Error('This memory is not in the list');
+        const problem = startNumberProblem(info.deviceId, slot, position);
+        if (problem) throw new Error(problem);
+        const ready = async () => { if (!isReady(await this.channel(channel))) throw new Error(`Channel ${channel} is not ready`); };
+        await ready();
+        await this.assertList(list);
+        await this.selectMemory(slot);
+        const uncounted = (m: Uint8Array) => { const out = Uint8Array.from(m); out.fill(0, RUN_COUNTER, RUN_COUNTER + 2); return out; };
+        if (!same(uncounted(await this.readBytes(MEMORY, MEMORY_BYTES)), uncounted(memory))) throw new Error('This memory was changed on the charger since it was read. Connect again to get the current version');
+        const wanted = [PROGRAM_NUMBER[program], chargerOf(info.deviceId)?.usb?.startBy === 'position' ? position : slot, channel - 1];
+        for (const [i, v] of wanted.entries()) await this.write(SELECT_PROGRAM + i, [v]);
+        if (String(await this.read(READ_HOLDING, SELECT_PROGRAM, 3)) !== String(wanted)) throw new Error('The charger did not take the selection');
+        await ready();
+        if (this.stops[channel] !== stops) throw new Error('Stop was pressed');
+        this.runAllowed = true;
+        try { await this.giveOrder(RUN, () => { ordered = true; }); } finally { this.runAllowed = false; }
+      });
+      return await this.watchStart(channel, limits, () => this.stops[channel] !== stops);
+    } catch (e) {
+      if (!ordered) throw e;
+      let stopped = false;
+      if (!this.failed) { try { await this.stopChannel(channel, true); stopped = true; } catch { /* told by `stopped` */ } }
+      throw new StartError((e as Error).message, stopped);
+    }
+  }
+
+  /** The current rises slowly, so a start is watched well past the moment it begins. Others may use the charger meanwhile. */
+  private async watchStart(channel: number, limits: Limits, stopping: () => boolean): Promise<ChannelStatus> {
+    let ran = false;
+    for (let end = Date.now() + this.settleMs * 5; ;) {
+      const c = await this.channel(channel);
+      if (stopping()) return c;
+      if (isAsking(c)) end = Date.now() + this.settleMs * 5; // it begins only after the answer
+      const wrong = beyond(limits, c);
+      if (wrong) throw new Error(`Stopped because ${wrong}`);
+      const runs = !isReady(c) && !isOpen(c) && !hasFinished(c);
+      if ((ran && !runs) || hasFinished(c)) return c; // stopped on the charger, or done already
+      ran ||= runs;
+      if (Date.now() >= end) {
+        if (!ran) throw new Error(`Channel ${channel} did not start. The charger's screen may say why`);
+        return c;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(300, this.settleMs)));
+    }
+  }
+
+  /** Answers the question that waits on the charger's screen. Refused when it is another one than `question`, which the person has seen. */
+  async answerQuestion(channel: number, question: number, yes: boolean): Promise<ChannelStatus> {
+    if (channel !== 1 && channel !== 2) throw new Error(`There is no channel ${channel}`);
+    const stops = this.stops[channel]!;
+    return this.alone(async () => {
+      if (!this.mayUse(canStart, await this.info())) throw new Error('Answering over USB is not supported for this charger or its firmware yet');
+      await this.write(SELECT_CHANNEL, [channel - 1]);
+      const [is] = await this.read(READ_HOLDING, SELECT_CHANNEL, 1);
+      if (is !== channel - 1) throw new Error(`The charger did not select channel ${channel}`);
+      if (!question || (await this.channel(channel)).question !== question) throw new Error('The charger no longer asks this');
+      if (this.stops[channel] !== stops) throw new Error('Stop was pressed');
+      this.runAllowed = yes;
+      try { await this.giveOrder(yes ? YES : NO); } finally { this.runAllowed = false; }
+      for (const end = Date.now() + this.settleMs; ;) {
+        const c = await this.channel(channel);
+        if (c.question !== question) return c;
+        if (Date.now() >= end) throw new Error('The charger still asks. Answer it there');
+        await new Promise((resolve) => setTimeout(resolve, Math.min(100, this.settleMs)));
+      }
+    });
+  }
+
+  private async giveOrder(order: number, ordering: () => void = () => {}): Promise<void> {
+    await this.write(ORDER_LOCK, [UNLOCK]);
+    ordering();
+    try { await this.write(GIVE_ORDER, [order]); } finally { if (!this.failed) await this.write(ORDER_LOCK, [LOCK]); }
+  }
+
+  /**
+   * Reads all settings and memories. It selects each memory in turn, so it is refused unless both channels are ready.
+   * With `running` it also reads while one runs, where that is allowed, and stops that channel if it is disturbed.
+   */
+  async pull(progress: (done: number, total: number) => void = () => {}, running = false): Promise<UsbSnapshot> {
+    const odd: number[] = [];
+    try { return await this.alone(() => this.pullAll(progress, running, odd)); } catch (e) {
+      if (!odd.length || this.failed) throw e;
+      const n = odd[0]!;
+      const stopped = await this.stopChannel(n).then(() => true, () => false);
+      throw new Error(`${(e as Error).message}. ${stopped ? `CH-${n} was stopped` : `CH-${n} may be running. Stop it with the button on the charger`}`);
+    }
+  }
+
+  private async pullAll(progress: (done: number, total: number) => void, running: boolean, odd: number[]): Promise<UsbSnapshot> {
     const info = await this.info();
-    if (!info.model) throw new Error(`This model (ID ${info.deviceId}) is not known yet, so only its ID was read`);
+    if (!info.model) throw new Error(`This model (ID ${info.deviceId}) is not known yet, so only its ID was read. USB works with: ${CHARGERS.filter((c) => c.usb).map((c) => c.name).join(', ')}`);
     if (info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
       throw new Error(`This ${info.model} (firmware ${firmwareText(info.firmware)}) stores its memories in another layout`);
     }
-    await this.assertIdle();
+    if (!running || !this.mayUse(canReadRunning, info)) await this.assertIdle();
+    const stops = String(this.stops);
+    let last = [await this.channel(1), await this.channel(2)];
+    const watch = async () => {
+      if (String(this.stops) !== stops) throw new Error('Stop was pressed');
+      if (last.every(isReady)) return;
+      const now = [await this.channel(1), await this.channel(2)];
+      const i = now.findIndex((c, k) => disturbed(last[k]!, c));
+      if (i >= 0) { odd.push(i + 1); throw new Error(`CH-${i + 1} changed while the memories were read`); }
+      last = now;
+    };
     const system = await this.readBytes(SYSTEM, SYSTEM_BYTES);
     const order = await this.readBytes(ORDER, ORDER_BYTES);
     const count = order[0]!;
@@ -288,6 +552,7 @@ export class UsbCharger {
         progress(n, count);
         await this.selectMemory(slot);
         memories[slot] = await this.readBytes(MEMORY, MEMORY_BYTES);
+        await watch();
       }
     } finally {
       // Back to the memory that was selected; when the connection is gone there is nothing left to restore it on.
@@ -318,7 +583,7 @@ export class UsbCharger {
     try {
       await this.selectMemory(slot);
       if (!same(await this.readBytes(MEMORY, MEMORY_BYTES), expected)) {
-        throw new Error('This memory was changed on the charger since it was read. Connect again to get the current version');
+        throw new Error('This memory was changed on the charger since it was read (running it counts as a change). Connect again to get the current version');
       }
       started = true;
       await this.save(MEMORY, next, SAVE_MEMORY, () => { ordered = true; });
@@ -348,9 +613,8 @@ export class UsbCharger {
     return this.alone(async () => {
       if (expected.length !== SYSTEM_BYTES || next.length !== SYSTEM_BYTES) throw new Error('The charger setup has another size than expected');
       const [old, wanted] = [Uint8Array.from(expected), Uint8Array.from(next)]; // the caller may go on editing
-      const problem = setupProblem(old, wanted, putBack);
+      const problem = setupProblem(await this.assertWritable(), old, wanted, putBack);
       if (problem) throw new Error(problem);
-      await this.assertWritable();
       if (!same(await this.readBytes(SYSTEM, SYSTEM_BYTES), old)) {
         throw new Error('The charger setup was changed on the charger since it was read. Connect again to get the current version');
       }
@@ -358,12 +622,14 @@ export class UsbCharger {
     });
   }
 
-  private async assertWritable(): Promise<void> {
+  private async assertWritable(): Promise<Charger> {
     const info = await this.info();
-    if (!canWrite(info) || info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
+    const charger = chargerOf(info.deviceId);
+    if (!charger || !canWrite(info) || info.systemBytes !== SYSTEM_BYTES || info.memoryBytes !== MEMORY_BYTES) {
       throw new Error('Writing is not supported for this charger or its firmware yet');
     }
     await this.assertIdle();
+    return charger;
   }
 
   /** Sends a block and has it stored. `ordering` runs just before the point from which the stored bytes may change. */
@@ -373,9 +639,7 @@ export class UsbCharger {
       const n = Math.min(MAX_WRITE, bytes.length / 2 - at);
       await this.write(address + at, Array.from({ length: n }, (_, i) => bytes[2 * (at + i)]! | (bytes[2 * (at + i) + 1]! << 8)));
     }
-    await this.write(ORDER_LOCK, [UNLOCK]);
-    ordering();
-    try { await this.write(GIVE_ORDER, [order]); } finally { if (!this.failed) await this.write(ORDER_LOCK, [LOCK]); }
+    await this.giveOrder(order, ordering);
   }
 
   /**
@@ -418,12 +682,27 @@ export class UsbCharger {
       const [selected] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
       try {
         await this.selectMemory(slot);
-        if (!same(await this.readBytes(MEMORY, MEMORY_BYTES), memory)) throw new Error('This memory was changed on the charger since it was read. Connect again to get the current version');
+        if (!same(await this.readBytes(MEMORY, MEMORY_BYTES), memory)) throw new Error('This memory was changed on the charger since it was read (running it counts as a change). Connect again to get the current version');
         await this.selectMemory(other); // not the one that goes
         await this.saveBlock(ORDER, SAVE_LIST, before, after, 'list');
       } finally {
         if (!this.failed) await this.selectMemory(selected === slot ? other : selected!).catch(() => {});
       }
+    });
+  }
+
+  /**
+   * Changes the order of the list. `before` is the list the charger should hold now, `after` the same memories in
+   * another order. No memory is selected or written.
+   */
+  writeOrder(before: Uint8Array, after: Uint8Array): Promise<void> {
+    return this.alone(async () => {
+      const [old, next] = [Uint8Array.from(before), Uint8Array.from(after)]; // the caller may go on editing
+      const sorted = (list: Uint8Array) => String(listed(list).sort((a, b) => a - b));
+      if (sorted(old) !== sorted(next) || !same(listWith(old, listed(next)), next)) throw new Error('The new list changes more than the order');
+      await this.assertWritable();
+      await this.assertList(old);
+      await this.saveBlock(ORDER, SAVE_LIST, old, next, 'list');
     });
   }
 
@@ -468,7 +747,7 @@ export class UsbCharger {
   }
 }
 
-export const modelOf = (s: UsbSnapshot) => MODELS.get(s.deviceId) ?? 'Unknown charger';
+export const modelOf = (s: UsbSnapshot) => chargerOf(s.deviceId)?.name ?? 'Unknown charger';
 
 /**
  * The snapshot laid out like a .bak, so that the same forms and checks can show it. It is NOT a backup file:
@@ -479,7 +758,7 @@ export function snapshotToBak(s: UsbSnapshot): Bak {
   bytes.set(s.system, SYSTEM_OFFSET);
   bytes.set(s.order, ORDER_OFFSET);
   s.memories.forEach((m, slot) => { if (m) bytes.set(m, RECORDS_OFFSET + slot * RECORD_SIZE); });
-  const bak = parseBak(bytes);
+  const bak = parseBak(bytes, chargerOf(s.deviceId));
   if (String([...bak.order].sort((a, b) => a - b)) !== String(s.memories.flatMap((m, slot) => (m ? [slot] : [])))) throw new Error('The memory list does not match the number of memories');
   const problems = layoutProblems(bak);
   if (problems.length) throw new Error(problems.join(' '));
@@ -520,7 +799,7 @@ export function importSnapshot(text: string): UsbSnapshot {
     system: fromHex(d['system'], SYSTEM_BYTES, 'system'), order: fromHex(d['order'], ORDER_BYTES, 'order'),
     memories: d['memories'].map((m, i) => (m === null ? null : fromHex(m, MEMORY_BYTES, `memory ${i}`))),
   };
-  if (!MODELS.has(s.deviceId)) throw new Error('This USB backup is from a charger this editor does not know');
+  if (!chargerOf(s.deviceId)) throw new Error('This USB backup is from a charger this editor does not know');
   snapshotToBak(s);
   return s;
 }

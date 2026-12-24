@@ -1,14 +1,14 @@
 # Junsi iCharger Backup Editor
 
-> **Experimental.** On one DX8 (firmware 1.19), a file made by this tool has been loaded and checked:
-> new memories with their cell voltages, capacity and currents. Nothing has been confirmed on a DX12 or a Duo. The
+> **Beta.** On one DX8 (firmware 1.19), a file made by this tool has been loaded and checked:
+> new memories with their cell voltages, capacity and currents. No restored file has been confirmed on a DX12 or a Duo; on one DX12, writing over USB was tried and read back. The
 > tool is worked out from backups of the DX8 (1.19), DX12 (1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19). Keep your
 > original backup, check every value on the charger before you connect a battery, and
 > [report back](https://github.com/k8sonlab/icharger-dx-editor/issues) what worked and what did not.
 
 Unofficial web editor and command line tool for the battery memories in an iCharger DX8 `.bak`
 backup. Not affiliated with Junsi. The file formats were reverse-engineered from a few backups, so keep
-your original backups and treat this as experimental.
+your original backups and treat this as beta software.
 
 **Supported:** DX8 and DX12.
 
@@ -41,12 +41,17 @@ npm run build    # static site in dist/, can be served from any web host
 ```
 
 ## Releases
-Open Actions > Release > "Run workflow", keep the branch on `main` and pick the kind of release:
+Merging a pull request into `main` releases according to its title:
 
-| Kind  | Example        |
-|-------|----------------|
-| fix   | 0.1.0 -> 0.1.1 |
-| minor | 0.1.1 -> 0.2.0 |
+| Title starts with | Release | Example        |
+|-------------------|---------|----------------|
+| `fix:`            | fix     | 0.1.0 -> 0.1.1 |
+| `feat:`           | minor   | 0.1.1 -> 0.2.0 |
+| anything else     | none    |                |
+
+A release includes everything on `main`, also earlier merges that released nothing. If a `feat:` is
+among them, it is a minor release even when the merge that started it was a `fix:`. To release without
+a merge, open Actions > Release > "Run workflow", keep the branch on `main` and pick `fix` or `minor`.
 
 The workflow runs all checks, tags that commit of `main`, creates a GitHub release with the static
 site as a zip, and publishes the same build to GitHub Pages. The first release counts from the version in
@@ -58,16 +63,24 @@ as a pre-release. It does not change the published page.
 
 GitHub Pages needs one setting first: in Settings > Pages set the source to "GitHub Actions".
 
-### USB (DX8)
-In Chrome or Edge on a computer, "Connect a DX8 over USB" reads the memories, the charger setup and live channel
-values. Both channels must be ready, with the main screen showing. "Save USB backup" stores what was read; it opens
+### USB (DX8 and DX12)
+| Model | Over USB |
+|---|---|
+| DX8 and DX12, firmware 1.19 | read and write |
+| DX8 and DX12, other firmware | read only |
+| All others | not yet |
+
+In Chrome or Edge on a computer, "Connect to a USB charger" reads the memories, the charger setup and live channel
+values. Reading the memories needs both channels ready, with the main screen showing. While a channel is in use, the
+page connects with the live values only and offers to read the memories once both are ready. "Save USB backup" stores what was read; it opens
 again in the editor, but it is not a `.bak` and cannot be restored yet.
 
-On firmware 1.19 you can add memories, edit your own and use "Review and write", or delete one of your own. It offers a USB backup before the first
+On firmware 1.19 you can add memories, edit your own and use "Review and write", move memories in the list, or delete one of your own. It offers a USB backup before the first
 write, refuses while a channel is in use or when the memory was changed on the charger in the meantime, and reads every
 memory back to compare it. "Undo last write" puts the old version back while the page stays open. The charger setup is
-written the same way, for the settings the editor knows; only one change has been tried on a real DX8 so far. Built-in memories
-and the order of the list are view only over USB. How it works: `docs/usb.md`.
+written the same way, for the settings the editor knows; only one change each has been tried on a real DX8 and DX12 so far.
+Moving a memory was tried on one real DX12. On a DX8 and DX12 (firmware 1.19) the Live tab can also
+start a charge, storage or discharge with a lithium memory, stop a channel, clear its results and answer the charger's questions. It can also connect while a channel is running. Built-in memories cannot be edited over USB. How it works: `docs/usb.md`.
 
 ## Command line
 Needs Node.js >= 22.18 and no installed packages.

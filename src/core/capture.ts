@@ -2,6 +2,7 @@
 //
 // Unlike pull(), nothing here assumes a model or a layout: whatever cannot be read is noted and the rest goes on.
 // The only write is "Select MEMORY" (0x8001), which stores nothing and is put back. The serial number is left out.
+// A DX8 once froze while memories were selected and its screen was used, so the page asks to leave the charger alone.
 
 import { MAX_MEMORIES, NAME_END, NAME_OFFSET, validOrder } from './bak.ts';
 import { MEMORY_BYTES, SYSTEM_BYTES, type UsbCharger } from './usb.ts';
@@ -61,8 +62,14 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
   } catch (e) { note('Model', e); }
   if (!usb.usable) return capture;
 
+  const channel = async (n: number) => {
+    let r = await usb.read(READ_INPUT, n * 0x100, 58);
+    // The charger now and then answers with its "no value" mark instead of a status.
+    for (let i = 0; i < 3 && r[55] === 0x8000; i++) r = await usb.read(READ_INPUT, n * 0x100, 58);
+    return r;
+  };
   for (const n of [1, 2]) {
-    try { capture.channels[n - 1] = await usb.read(READ_INPUT, n * 0x100, 58); } catch (e) { note(`Channel ${n}`, e); }
+    try { capture.channels[n - 1] = await channel(n); } catch (e) { note(`Channel ${n}`, e); }
   }
 
   const size = (reported: number | undefined, usual: number, what: string) => {
@@ -100,6 +107,11 @@ export async function captureCharger(usb: UsbCharger, appVersion: string, create
       if (!usb.usable) break;
       progress(`Reading memory ${n + 1} of ${slots.length}\u2026`);
       try {
+        // Someone may start a program on the charger meanwhile: then no further memory is selected.
+        if ((await channel(1))[55] !== 0 || (await channel(2))[55] !== 0) {
+          note('Memories', 'stopped, because a channel is no longer ready. Stop both channels, go to the main screen and try again');
+          break;
+        }
         await usb.selectMemory(slot);
       } catch (e) { note(`Memory ${slot}`, e); continue; }
       const data = await block(`Memory ${slot}`, 0x8c00, length);

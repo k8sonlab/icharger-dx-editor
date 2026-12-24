@@ -50,3 +50,16 @@ test('saves a file that names the problem when nothing is answered', async () =>
   assert.equal(c.info, null);
   assert.match(c.problems.join(), /did not answer/);
 });
+
+test('selects no further memory once a channel starts', async () => {
+  const f = fake();
+  const select = f.send.bind(f);
+  f.send = async (q) => {
+    await select(q);
+    if (f.writes.length === 1) f.input.set(0x100 + 55, 7); // started on the charger after the first memory
+  };
+  const c = await run(f);
+  assert.equal(c.memories.length, 1);
+  assert.equal(f.selected, 2);
+  assert.match(c.problems.join(), /no longer ready/);
+});

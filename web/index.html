@@ -11,7 +11,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><strong>Junsi iCharger Backup Editor</strong> <button type="button" class="beta" popovertarget="beta-info">Experimental</button> <span id="filename"></span> <span id="device" class="badge" hidden></span></div>
+  <div class="brand"><strong>Junsi iCharger Backup Editor</strong> <button type="button" class="beta" popovertarget="beta-info">Beta <span aria-hidden="true">&#9432;</span></button> <span id="filename"></span> <span id="device" class="badge" hidden></span></div>
   <div class="actions">
     <div class="actions" id="actions" hidden>
       <!-- Filled from the open file: see render() in main.ts. -->
@@ -30,11 +30,21 @@
       <option value="dark">Theme: Dark</option>
     </select>
   </div>
-  <div id="beta-info" class="beta-info" popover>
-    <p><strong>Confirmed on one DX8 (firmware 1.19): loading new memories with their cell voltages, capacity and currents. Nothing on a Duo yet.</strong></p>
-    <p>Worked out from backups of the DX8 (firmware 1.19), 406 Duo (2.18 and 2.19) and 4010 Duo (2.19).</p>
-    <p>Keep your original backup. After restoring, check every value on the charger before you connect a battery.</p>
-    <p><a href="https://github.com/k8sonlab/icharger-dx-editor/issues" target="_blank" rel="noreferrer">Report back</a></p>
+  <div id="beta-info" class="beta-info" popover aria-labelledby="beta-title">
+    <h2 id="beta-title">This editor is in beta</h2>
+    <p class="care">Keep your original backup. Check every value on the charger before you connect a battery.</p>
+    <h3>Tried on a charger</h3>
+    <ul class="tried">
+      <li><strong>DX8:</strong> restoring a file with edited voltages, capacity, currents and discharge switches</li>
+      <li><strong>DX8:</strong> writing memories and charger setup over USB, starting and stopping a channel with a 1S LiPo, and connecting while one is running</li>
+      <li><strong>DX12:</strong> writing over USB, checked by reading it back, moving a memory, and starting and stopping a channel with a 1S LiPo</li>
+    </ul>
+    <h3>Not tried yet</h3>
+    <ul>
+      <li>Restoring an edited file on a DX12, DX6, 406 Duo or 4010 Duo</li>
+      <li>Changing a memory&rsquo;s type, writing Power memories back, moving memories over USB on a DX8, starting a pack of more than one cell over USB, reading the memories of a DX12 while a channel is running</li>
+    </ul>
+    <p class="from">USB and the DX8 were tried on firmware 1.19. <a href="https://github.com/k8sonlab/icharger-dx-editor/issues" target="_blank" rel="noreferrer">Report what worked</a></p>
   </div>
 </header>
 <p class="notice" id="notice" role="alert" hidden></p>

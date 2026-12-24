@@ -20,6 +20,14 @@ export class FakeCharger implements HidLink {
   listCopy = new Uint8Array(66);
   onList: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the list does, then 'store'
   unlocked = false;
+  channel = 0; // as selected for an order
+  onStop: 'stop' | 'ignore' = 'stop';
+  closesTo = 0; // status after a stop closes the message about the end
+  stopMs = 0; // how long a stop takes to show, up to a second on a real charger
+  program = 9;
+  started: string[] = []; // program, memory number and channel of each start
+  onStart: 'run' | 'ignore' | 'ask' = 'run';
+  startCurrent = 45; // in 10 mA
   systemCopy = new Uint8Array(0xb4);
   onSystem: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the setup does, then 'store'
   requests = 0;
@@ -34,9 +42,14 @@ export class FakeCharger implements HidLink {
     }
   }
 
+  /** As seen on a DX8 before a storage without a balance lead. */
+  ask(channel: number, question = 18, run = 11): void { this.input.set(channel * 0x100 + 55, run); this.input.set(channel * 0x100 + 4, 0); this.input.set(channel * 0x100 + 57, question); }
+
   private holding(a: number): number | null {
     const word = (at: number) => this.bak[at]! | (this.bak[at + 1]! << 8);
+    if (a === 0x8000) return this.program;
     if (a === 0x8001) return this.selected;
+    if (a === 0x8002) return this.channel;
     if (a >= 0x8400 && a < 0x8400 + 90) {
       this.systemCopy = this.bak.slice(0x200, 0x2b4);
       return word(0x200 + (a - 0x8400) * 2);
@@ -74,12 +87,41 @@ export class FakeCharger implements HidLink {
       const value = values[0]!;
       this.writes.push([address, value]);
       if (address === 0x8001 && !this.ignoreSelect) this.selected = value;
+      if (address === 0x8000) this.program = value;
+      if (address === 0x8002) this.channel = value;
       if (address === 0x8003) this.unlocked = value === 0x55aa;
       if (address >= 0x8400 && address < 0x8800) values.forEach((v, i) => { this.systemCopy[(address - 0x8400 + i) * 2] = v & 0xff; this.systemCopy[(address - 0x8400 + i) * 2 + 1] = v >> 8; });
       if (address >= 0x8c00) values.forEach((v, i) => { this.copy[(address - 0x8c00 + i) * 2] = v & 0xff; this.copy[(address - 0x8c00 + i) * 2 + 1] = v >> 8; });
       if (address >= 0x8800 && address < 0x8c00) values.forEach((v, i) => { this.listCopy[(address - 0x8800 + i) * 2] = v & 0xff; this.listCopy[(address - 0x8800 + i) * 2 + 1] = v >> 8; });
-      if (address === 0x8004) assert.ok(value === 3 || value === 4 || value === 5, 'an order that this program must never give');
+      if (address === 0x8004) assert.ok([0, 1, 3, 4, 5, 8, 9].includes(value), 'an order that this program must never give');
       if (address === 0x8004 && !this.unlocked) { answer(fn | 0x80, 4); return; }
+      if (address === 0x8004 && value === 0 && this.onStop === 'stop') { // as seen on a DX12
+        const at = 0x100 * (this.channel + 1);
+        const act = () => {
+          const running = this.input.get(at + 55) !== 1;
+          if (this.input.get(at + 55) === 40) { this.input.set(at + 55, this.closesTo); return; }
+          this.input.set(at + 55, running ? 1 : 0);
+          this.input.set(at + 4, 0);
+          if (!running) this.input.set(at + 7, 0);
+        };
+        if (this.stopMs) setTimeout(act, this.stopMs); else act();
+      }
+      if (address === 0x8004 && value === 1) {
+        this.started.push(`${this.program},${this.selected},${this.channel}`);
+        if (this.onStart === 'run') {
+          const at = 0x100 * (this.channel + 1);
+          this.input.set(at + 55, this.startCurrent < 0 ? 13 : 7);
+          this.input.set(at + 4, this.startCurrent & 0xffff);
+        }
+        if (this.onStart === 'ask') this.ask(this.channel + 1);
+      }
+      if (address === 0x8004 && (value === 8 || value === 9)) {
+        const at = 0x100 * (this.channel + 1);
+        assert.ok([11, 12].includes(this.input.get(at + 55)!), 'an answer without a question');
+        this.input.set(at + 57, 0);
+        this.input.set(at + 55, value === 9 ? 1 : 13);
+        if (value === 8) this.input.set(at + 4, this.startCurrent & 0xffff);
+      }
       if (address === 0x8004 && value === 3) {
         const does = this.onSystem.shift() ?? 'store';
         if (does === 'damage') this.systemCopy[0xa0]! ^= 1; // a byte that is no known setting
