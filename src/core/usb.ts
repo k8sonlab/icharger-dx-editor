@@ -3,7 +3,8 @@
 //
 // Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory(),
 // addMemory(), deleteMemory(), writeOrder() and writeSystem() change what is stored. stopChannel() and clearChannel()
-// give the stop order. Only startChannel() can start one, and answerQuestion() let one go on. Every write goes through mayWrite(), which
+// give the stop order. Only startChannel() can start one, answerQuestion() let one go on, and changeChargeCurrent()
+// change what one may draw. Every write goes through mayWrite(), which
 // knows no other addresses.
 
 import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, validOrder, type Bak } from './bak.ts';
@@ -32,12 +33,14 @@ const SELECT_MEMORY = 0x8001;
 const SELECT_CHANNEL = 0x8002; // 0 = CH-1, 1 = CH-2
 const ORDER_LOCK = 0x8003;
 const GIVE_ORDER = 0x8004;
+const LIMITS = 0x8005; // limit current, then limit voltage, of the run that order 2 changes. Units not documented
 const UNLOCK = 0x55aa;
 const LOCK = 0;
 const YES = 8; // answers to a question on the charger's screen
 const NO = 9;
 const STOP = 0; // stops the selected channel; when it is stopped already, clears its results
 const RUN = 1; // starts the selected program with the selected memory on the selected channel
+const MODIFY = 2; // takes the two limits over for the running channel
 const SAVE_SYSTEM = 3; // stores the setup at 0x8400 for good
 const SAVE_LIST = 4; // stores the list at 0x8800 for good
 const SAVE_MEMORY = 5; // stores the memory at 0x8C00 for good. The others are not used.
@@ -143,7 +146,8 @@ function mayWrite(address: number, values: readonly number[]): boolean {
   if (address === SELECT_MEMORY) return values.length === 1 && values[0]! < MAX_MEMORIES;
   if (address === SELECT_CHANNEL) return values.length === 1 && (values[0] === 0 || values[0] === 1);
   if (address === ORDER_LOCK) return values.length === 1 && (values[0] === UNLOCK || values[0] === LOCK);
-  if (address === GIVE_ORDER) return values.length === 1 && [STOP, RUN, YES, NO, SAVE_SYSTEM, SAVE_LIST, SAVE_MEMORY].includes(values[0]!);
+  if (address === GIVE_ORDER) return values.length === 1 && [STOP, RUN, MODIFY, YES, NO, SAVE_SYSTEM, SAVE_LIST, SAVE_MEMORY].includes(values[0]!);
+  if (address === LIMITS) return values.length === 2 && values.every((v) => Number.isInteger(v) && v > 0 && v <= 0xffff);
   if (address >= SYSTEM && address < ORDER) return values.length > 0 && address + values.length <= SYSTEM + SYSTEM_BYTES / 2;
   if (address >= ORDER && address < MEMORY) return values.length > 0 && address + values.length <= ORDER + ORDER_BYTES / 2;
   return address >= MEMORY && values.length > 0 && address + values.length <= MEMORY + MEMORY_BYTES / 2;
@@ -166,6 +170,16 @@ export interface StartRequest {
   list: Uint8Array; // the list and the memory that the charger should hold now
   memory: Uint8Array;
   limits: Limits;
+}
+
+export interface ModifyRequest {
+  channel: number; // 1 or 2
+  from: number; // the current limit in A that the charger should hold now
+  to: number;
+  maxA: number; // the current saved in the memory
+  fullMV: number; // to charge each cell to, as saved in the memory
+  cells: number;
+  maxV: number; // the pack voltage that must not be passed
 }
 
 export class WriteError extends Error {
@@ -259,6 +273,7 @@ export class UsbCharger {
   private readonly timeoutMs: number;
   private readonly settleMs: number; // how long a stop may take to show
   private runAllowed = false; // true only while startChannel() or answerQuestion() gives its order
+  private modifyAllowed = false; // true only while changeChargeCurrent() gives its order
   private readonly stops = [0, 0, 0]; // by channel: how often a stop was asked for
   private waiting = 0; // stops that wait for a read to end
   /** Also stop and start on a model where that was not tried yet. For the first tests on a real charger only. */
@@ -370,7 +385,7 @@ export class UsbCharger {
   }
 
   private async write(address: number, values: readonly number[]): Promise<void> {
-    if (values.length > MAX_WRITE || !mayWrite(address, values) || (address === GIVE_ORDER && (values[0] === RUN || values[0] === YES) && !this.runAllowed)) throw new Error(`Refused to write to 0x${address.toString(16)}`);
+    if (values.length > MAX_WRITE || !mayWrite(address, values) || (address === GIVE_ORDER && (values[0] === RUN || values[0] === YES) && !this.runAllowed) || (address === GIVE_ORDER && values[0] === MODIFY && !this.modifyAllowed)) throw new Error(`Refused to write to 0x${address.toString(16)}`);
     await this.exchange([WRITE, address >> 8, address & 0xff, 0, values.length, values.length * 2, ...values.flatMap((v) => [v >> 8, v & 0xff])],
       (r) => r[3] === address >> 8 && r[4] === (address & 0xff) && r[6] === values.length);
   }
@@ -600,6 +615,71 @@ export class UsbCharger {
         await new Promise((resolve) => setTimeout(resolve, Math.min(100, this.settleMs)));
       }
     });
+  }
+
+  /**
+   * Changes the current of a running charge, never above `maxA`. Junsi's document names order 2 and its two registers
+   * but not their units, so nothing is changed unless the charger reports the current limit and the voltage that are
+   * expected. The voltage is written back as it was read. `followed`: the measured current is at the new value.
+   * A StartError means that the order was given and then something was wrong, so the channel was stopped.
+   */
+  async changeChargeCurrent({ channel, from, to, maxA, fullMV, cells, maxV }: ModifyRequest): Promise<{ status: ChannelStatus; followed: boolean }> {
+    if (channel !== 1 && channel !== 2) throw new Error(`There is no channel ${channel}`);
+    if (!(to >= 0.05 && to <= maxA)) throw new Error(`The current must be from 0.05 to ${maxA} A`);
+    const stops = this.stops[channel]!;
+    const stopping = () => this.stops[channel] !== stops;
+    // Both directions of a change stay below the higher of the two.
+    const limits: Limits = { chargeA: Math.max(from, to), dischargeA: 0, maxV };
+    let ordered = false;
+    try {
+      await this.alone(async () => {
+        if (!this.mayUse(canStart, await this.info())) throw new Error('Changing the current is not supported for this charger or its firmware yet');
+        const charging = async () => {
+          const c = await this.channel(channel);
+          if (c.run !== 7 || c.currentA <= 0 || isAsking(c)) throw new Error(`Channel ${channel} is not charging`);
+          const wrong = beyond(limits, c);
+          if (wrong) throw new Error(`Nothing was changed, but ${wrong}. Check the charger`);
+        };
+        await charging();
+        const [selected] = await this.read(READ_HOLDING, SELECT_CHANNEL, 1);
+        await this.write(SELECT_CHANNEL, [channel - 1]);
+        try {
+          const [is] = await this.read(READ_HOLDING, SELECT_CHANNEL, 1);
+          if (is !== channel - 1) throw new Error(`The charger did not select channel ${channel}`);
+          const [amps, volts] = await this.read(READ_HOLDING, LIMITS, 2);
+          this.log(`CH-${channel} limits on the charger: current ${amps}, voltage ${volts}. Expected ${from} A and ${fullMV} mV x ${cells}`);
+          const unit = [100, 1000].find((u) => amps === Math.round(from * u));
+          if (!unit || (volts !== fullMV && volts !== fullMV * cells)) {
+            throw new Error(`The charger reports limits that are not understood (current ${amps}, voltage ${volts}), so nothing was changed. Please save the USB debug log and report it`);
+          }
+          const wanted = [Math.round(to * unit), volts!];
+          await this.write(LIMITS, wanted);
+          if (String(await this.read(READ_HOLDING, LIMITS, 2)) !== String(wanted)) throw new Error('The charger did not take the new current');
+          await charging();
+          if (stopping()) throw new Error('Stop was pressed');
+          this.modifyAllowed = true;
+          try { await this.giveOrder(MODIFY, () => { ordered = true; }); } finally { this.modifyAllowed = false; }
+        } finally {
+          if (!this.failed && (selected === 0 || selected === 1)) await this.write(SELECT_CHANNEL, [selected]).catch(() => {});
+        }
+      });
+      // Watched outside alone(), so that a Stop does not have to wait.
+      const followed = (c: ChannelStatus) => Math.abs(c.currentA - to) <= 0.05 + to * 0.02;
+      for (let end = Date.now() + this.settleMs * 3; ;) {
+        const c = await this.channel(channel);
+        if (stopping()) return { status: c, followed: false };
+        const wrong = beyond(limits, c);
+        if (wrong) throw new Error(`Stopped because ${wrong}`);
+        if (c.run !== 7) return { status: c, followed: false }; // it ended, or was stopped on the charger
+        if (followed(c) || Date.now() >= end) return { status: c, followed: followed(c) };
+        await new Promise((resolve) => setTimeout(resolve, Math.min(300, this.settleMs)));
+      }
+    } catch (e) {
+      if (!ordered) throw e;
+      let stopped = false;
+      if (!this.failed) { try { await this.stopChannel(channel); stopped = true; } catch { /* told by `stopped` */ } }
+      throw new StartError((e as Error).message, stopped);
+    }
   }
 
   private async giveOrder(order: number, ordering: () => void = () => {}): Promise<void> {
