@@ -175,6 +175,8 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .number { display: inline-flex; align-items: center; gap: .5rem; }
 .unit, .zero { color: var(--soft); }
 .zero { margin-left: .8rem; }
+.usb-log { padding: .6rem 1.25rem; border-top: 1px solid var(--line); font-size: .85rem; }
+.usb-log pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hint { color: var(--soft); font-size: .85rem; margin-top: .15rem; }
 .hint:empty { display: none; }
 .was { color: var(--changed); font-size: .85rem; }

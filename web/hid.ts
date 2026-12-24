@@ -56,7 +56,7 @@ export async function openCharger(gone: () => void): Promise<OpenLink | null> {
       }
       return reports.shift() ?? null;
     },
-    drain() { reports = []; },
+    drain() { const old = reports; reports = []; return old; },
     async close() {
       device.removeEventListener('inputreport', onReport);
       hid.removeEventListener('disconnect', onDisconnect);

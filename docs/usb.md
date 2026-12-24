@@ -52,6 +52,8 @@ not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 outp
   `recover()` waits until a late reply must have come, then checks that the same model answers. Reading the memories sends an unanswered read, or memory
   selection, at most twice more. Writes and orders are never repeated. The live values are given up after five tries in a row without an answer; a charger
   that answers with something unusable stays connected.
+- The page keeps a debug log of odd, slow, late, refused and missing answers, status changes and why a connection ended (`web/usblog.ts`). Of a reply only
+  the first four bytes are logged, so no serial number or memory contents. It lives in the page until it is reloaded, and is only saved by the person.
 - The serial number is not kept and not saved.
 - A model gets a `usb` entry only after reading a real one, and a firmware under `write` only after writing to a real one.
 

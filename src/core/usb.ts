@@ -55,7 +55,7 @@ export interface HidLink {
   /** The next report, or null when none came in time. */
   receive(timeoutMs: number): Promise<Uint8Array | null>;
   /** Drops reports that arrived without being asked for. */
-  drain(): void;
+  drain(): Uint8Array[] | void; // the dropped reports, when the link can tell
 }
 
 export interface UsbInfo { deviceId: number; model: string | null; firmware: number; hardware: number; systemBytes: number; memoryBytes: number }
@@ -90,6 +90,19 @@ export interface ChannelStatus {
   balancing: boolean; // any cell
   cycles: number;
 }
+
+/** The start of a report, for the debug log. Never its data, which can hold the serial number. */
+const head = (r: Uint8Array) => Array.from(r.subarray(0, 4), (v) => v.toString(16).padStart(2, '0')).join(' ');
+
+const hex = (v: number) => `0x${v.toString(16).padStart(4, '0')}`;
+
+/** A request in words. */
+function asked(pdu: readonly number[]): string {
+  const at = hex((pdu[1]! << 8) | pdu[2]!);
+  return pdu[0] === WRITE ? `write ${at} = ${pdu.slice(6, 8).map((v) => v.toString(16).padStart(2, '0')).join('')}\u2026 x${pdu[4]}` : `read ${pdu[0] === READ_INPUT ? 'input' : 'holding'} ${at} x${pdu[4]}`;
+}
+
+const SLOW_MS = 500; // an answer that took longer is worth a line in the log
 
 /** The profile of a device ID, if a charger with it has been read before. */
 const chargerOf = (deviceId: number): Charger | undefined => CHARGERS.find((c) => c.usb?.id === deviceId);
@@ -239,6 +252,9 @@ export class UsbCharger {
   private readonly stops = [0, 0, 0]; // by channel: how often a stop was asked for
   /** Also stop and start on a model where that was not tried yet. For the first tests on a real charger only. */
   trial = false;
+  /** Told what was odd on the connection, for a debug log. Holds no serial number. */
+  log: (text: string) => void = () => {};
+  private readonly last: string[] = []; // by channel: the status last told to the log
 
   constructor(link: HidLink, timeoutMs = 3000, settleMs = 4000) {
     this.link = link;
@@ -264,8 +280,9 @@ export class UsbCharger {
     const reading = this.reading;
     this.reading = false; // this question is not asked again
     try {
-      if ((await this.info()).deviceId === this.known) return true;
-    } catch { /* told by the result */ }
+      if ((await this.info()).deviceId === this.known) { this.log('The charger answers again'); return true; }
+      this.log('Another charger answers');
+    } catch (e) { this.log(`Still no answer: ${(e as Error).message}`); }
     finally { this.reading = reading; }
     this.failed = failure;
     return false;
@@ -277,16 +294,32 @@ export class UsbCharger {
       if (this.failed) throw this.failed;
       const report = new Uint8Array(REPORT_SIZE);
       report.set([pdu.length + 2, FRAME_TYPE, ...pdu]);
-      this.link.drain();
-      await this.link.send(report);
-      const end = Date.now() + this.timeoutMs;
+      for (const r of this.link.drain() || []) {
+        if (r[1] === FRAME_TYPE) this.log(`A late or unasked answer was dropped before ${asked(pdu)}: ${head(r)}`);
+      }
+      const began = Date.now();
+      try { await this.link.send(report); } catch (e) {
+        this.log(`Could not send ${asked(pdu)}: ${(e as Error).message}`);
+        this.failed = new Error(`The request could not be sent to the charger (${(e as Error).message})`);
+        throw this.failed;
+      }
+      const end = began + this.timeoutMs;
+      let other = 0; // reports that are no answers
       for (let left = this.timeoutMs; left > 0; left = end - Date.now()) {
         const r = await this.link.receive(left);
         if (!r) break;
-        if (r.length < 4 || r[1] !== FRAME_TYPE) continue; // log output for other software
-        if (r[2] === (pdu[0]! | 0x80)) throw new Error(`The charger refused a request (code ${r[3]})`);
-        if (r[2] === pdu[0] && isReply(r)) return r;
+        if (r.length < 4 || r[1] !== FRAME_TYPE) { other++; continue; } // log output for other software
+        if (r[2] === (pdu[0]! | 0x80)) {
+          this.log(`Refused (code ${r[3]}): ${asked(pdu)}`);
+          throw new Error(`The charger refused a request (code ${r[3]})`);
+        }
+        if (r[2] === pdu[0] && isReply(r)) {
+          if (Date.now() - began >= SLOW_MS) this.log(`Slow answer, ${Date.now() - began} ms: ${asked(pdu)}`);
+          return r;
+        }
+        this.log(`An answer that does not fit ${asked(pdu)}: ${head(r)}`);
       }
+      this.log(`No answer in ${this.timeoutMs} ms: ${asked(pdu)}${other ? ` (${other} other reports came)` : ''}`);
       // A late reply could be taken for the answer to a later request, so this connection is not used again.
       this.failed = new Error('The charger did not answer. Unplug the cable, plug it in and connect again');
       throw this.failed;
@@ -301,6 +334,7 @@ export class UsbCharger {
     for (let left = 2; ; left--) {
       try { return await request(); } catch (e) {
         if (!this.reading || this.usable || !left || !(await this.recover())) throw e;
+        this.log('Asking again');
       }
     }
   }
@@ -344,10 +378,15 @@ export class UsbCharger {
   async channel(channel: number): Promise<ChannelStatus> {
     let r = await this.read(READ_INPUT, channel * 0x100, 58);
     // The charger now and then answers with its "no value" mark instead of a status.
-    for (let i = 0; i < 3 && r[55] === 0x8000; i++) r = await this.read(READ_INPUT, channel * 0x100, 58);
+    for (let i = 0; i < 3 && r[55] === 0x8000; i++) {
+      this.log(`CH-${channel} gave no status`);
+      r = await this.read(READ_INPUT, channel * 0x100, 58);
+    }
     if (r[55] === 0x8000) throw new Error(`Channel ${channel} gave no status`);
     const cells = Array.from({ length: 16 }, (_, i) => i).filter((i) => r[11 + i]! > 0 && r[11 + i]! < 6000);
     const mOhm = (v: number) => (v === 0x8000 ? 0 : v / 10);
+    const status = `status ${r[55]}, error ${r[56]}, ${cells.length} cells`;
+    if (status !== this.last[channel]) this.log(`CH-${channel} ${this.last[channel] = status} (${s16(r[4]!) / 100} A, ${r[6]! / 1000} V)`);
     return {
       run: r[55]!, error: r[56]!, inputV: r[5]! / 1000, outputV: r[6]! / 1000, currentA: s16(r[4]!) / 100,
       capacityMAh: ((r[8]! << 16) | r[7]!), internalC: s16(r[9]!) / 10, externalC: s16(r[10]!) / 10,

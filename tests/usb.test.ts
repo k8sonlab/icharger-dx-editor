@@ -233,6 +233,33 @@ test('USB: a pull asks again after a missed answer', async () => {
   }
 });
 
+test('USB: odd and missing answers are logged, without the serial number', async () => {
+  const fake = new FakeCharger();
+  for (let r = 1; r <= 6; r++) fake.input.set(r, 0x5a5a);
+  const usb = new UsbCharger(fake, 20);
+  const log: string[] = [];
+  usb.log = (text) => log.push(text);
+  await usb.info();
+  await usb.channel(1);
+  await usb.channel(1);
+  fake.dropped = [fake.requests + 1];
+  await assert.rejects(usb.channel(1), /did not answer/);
+  await usb.recover();
+  assert.deepEqual(log.filter((l) => l.startsWith('CH-1')), ['CH-1 status 0, error 0, 0 cells (0 A, 0 V)']);
+  assert.ok(log.includes('No answer in 20 ms: read input 0x0100 x30'));
+  assert.ok(log.includes('The charger answers again'));
+  assert.ok(!/5a ?5a|23130/i.test(log.join('\n')));
+});
+
+test('USB: a request that cannot be sent counts as a missed answer', async () => {
+  const fake = new FakeCharger();
+  const usb = new UsbCharger(fake, 20);
+  await usb.info();
+  fake.send = () => Promise.reject(new Error('Failed to write the report'));
+  await assert.rejects(usb.channel(1), /could not be sent/);
+  assert.equal(usb.usable, false);
+});
+
 test('USB: a pull gives up on a charger that stays silent', async () => {
   const fake = new FakeCharger();
   fake.lostAt = 5;
