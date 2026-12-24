@@ -13,6 +13,7 @@ import { CHARGERS, type Charger } from '../src/core/chargers.ts';
 import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
+import { setUpMenu } from './menu.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { logUsb, setUpUsbLog } from './usblog.ts';
 import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
@@ -1734,6 +1735,7 @@ function render(): void {
   const app = byId('app');
   const scroll = document.querySelector('.memories')?.scrollTop ?? 0;
   byId('actions').hidden = !s;
+  if (!s) byId('review').hidden = true;
   byId('filename').textContent = s ? s.fileName : '';
   const device = byId('device');
   device.hidden = !s;
@@ -1788,6 +1790,7 @@ function updateReviewButton(s: Session): void {
 
 
 setUpTheme(byId('theme') as HTMLSelectElement);
+setUpMenu(byId('menu'), byId('menu-button'));
 setUpUsbLog((text) => saveFile(text, 'text/plain', `usb-log-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.txt`));
 byId('close').addEventListener('click', closeFile);
 byId('convert').addEventListener('change', (e) => {
