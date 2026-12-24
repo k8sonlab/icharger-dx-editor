@@ -608,19 +608,19 @@ function checkPanel(index: number, slot: number, program: Program): void {
   const problems = [...plan.problems, ...(number ? [number] : []),
     ...(RECORD_CHANGED(s, slot) || slotInvalid(s, slot) ? ['This memory has changes that are not written to the charger yet. Write or undo them first'] : [])];
   const fits = el('input', { type: 'checkbox', id: `start-fits-${n}` });
-  const go = el('button', { type: 'button', class: 'primary', id: `start-now-${n}`, disabled: true, onclick: () => void startNow(index, slot, program) }, `Start ${PROGRAM_NAME[program].toLowerCase()} on CH-${n}`);
+  const go = el('button', { type: 'button', class: 'primary', id: `start-now-${n}`, disabled: true, onclick: () => void startNow(index, slot, program, plan.cells) }, `Start ${PROGRAM_NAME[program].toLowerCase()} on CH-${n}`);
   fits.addEventListener('change', () => { go.disabled = !fits.checked; });
   const title = el('h3', { tabindex: '-1' }, getDisplayName(s.original, slot).name || '(no name)');
   byId(`start-panel-${n}`).replaceChildren(title,
     el('dl', { class: 'live' }, ...plan.rows.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
     ...plan.notes.map((x) => el('p', { class: 'hint' }, x)),
     ...problems.map((x) => el('p', { class: 'hint bad', role: 'alert' }, `Cannot start: ${x}.`)),
-    ...(problems.length ? [] : [el('label', { class: 'ack', for: fits.id }, fits, el('span', {}, `The battery on CH-${n} matches this type, number of cells and capacity.`))]),
+    ...(problems.length ? [] : [el('label', { class: 'ack', for: fits.id }, fits, el('span', {}, plan.counted ? `The battery on CH-${n} has ${plan.cells} cell${plan.cells > 1 ? 's' : ''} and matches this type and capacity.` : `The battery on CH-${n} matches this type, number of cells and capacity.`))]),
     el('div', { class: 'orders' }, el('button', { type: 'button', onclick: () => choosePanel(index, slot, program) }, 'Back'), problems.length === 0 && go));
   title.focus();
 }
 
-async function startNow(index: number, slot: number, program: Program): Promise<void> {
+async function startNow(index: number, slot: number, program: Program, cells: number): Promise<void> {
   const s = session;
   const mine = connection;
   const own = mine?.channels[index];
@@ -628,11 +628,11 @@ async function startNow(index: number, slot: number, program: Program): Promise<
   const n = index + 1;
   // Looked at once more: the battery may have been changed since the check was shown.
   const plan = planStart(s.original, slot, program, own.now);
-  if (plan.problems.length || own.seen?.state !== 'ready') { checkPanel(index, slot, program); return; }
+  if (plan.problems.length || plan.cells !== cells || own.seen?.state !== 'ready') { checkPanel(index, slot, program); return; }
   own.busy = 'start';
   own.problem = '';
   own.job = `${getDisplayName(s.original, slot).name || '(no name)'}: ${plan.rows.filter(([label]) => /^(Program|Charge to|Bring to|Discharge to)$/.test(label)).map(([label, value]) => (label === 'Program' ? value : `to ${value}`)).join(' ')}`;
-  own.cells = plan.rows.find(([label]) => label === 'Cells')?.[1] ?? '';
+  own.cells = plan.counted ? `${plan.cells}S` : plan.rows.find(([label]) => label === 'Cells')?.[1] ?? '';
   closePanel(n);
   const stop = byId(`stop-${n}`) as HTMLButtonElement;
   stop.disabled = false;

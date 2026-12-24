@@ -18,16 +18,19 @@ export interface StartPlan {
   rows: [label: string, value: string][];
   problems: string[]; // any of these: it may not be started
   notes: string[];
+  cells: number; // as in the memory, or counted from the balance lead when the memory says Auto; 0: not known
+  counted: boolean; // from the balance lead
   limits: Limits;
 }
 
+const LEAD_SLACK_V = 0.3; // between the cells together and the channel; a cell that is not read is off by far more
 const LITHIUM: readonly string[] = ['LiPo', 'LiIo', 'LiFe', 'LiHV', 'LTO'];
 /** Only these can be checked against the measured voltage. */
 export const canBeStarted = (bak: Bak, slot: number) => LITHIUM.includes(batteryType(bak, slot));
 
 export function planStart(bak: Bak, slot: number, program: Program, now: ChannelStatus): StartPlan {
   const type = batteryType(bak, slot);
-  if (!canBeStarted(bak, slot)) return { rows: [], problems: [`A ${type} memory can only be started on the charger`], notes: [], limits: { chargeA: 0, dischargeA: 0, maxV: 0 } };
+  if (!canBeStarted(bak, slot)) return { rows: [], problems: [`A ${type} memory can only be started on the charger`], notes: [], cells: 0, counted: false, limits: { chargeA: 0, dischargeA: 0, maxV: 0 } };
   const field = (key: string): FieldDef => fieldFor(FIELD_BY_KEY.get(key)!, type, bak.charger);
   const value = (key: string) => (appliesTo(FIELD_BY_KEY.get(key)!, type, bak.charger) ? getField(bak, slot, FIELD_BY_KEY.get(key)!) : 0);
   const text = (key: string) => formatChoice(bak, slot, FIELD_BY_KEY.get(key)!);
@@ -35,7 +38,12 @@ export function planStart(bak: Bak, slot: number, program: Program, now: Channel
 
   const lithium = type as BatteryType;
   const charge = VOLTAGES.charge[lithium]!, storage = VOLTAGES.storage[lithium]!, discharge = VOLTAGES.discharge[lithium]!;
-  const cells = value('cells');
+  // With Auto the balance lead tells the number of cells, but only if its cells make up the voltage on the channel.
+  const set = value('cells');
+  const lead = now.cellsMV;
+  const total = lead.reduce((a, b) => a + b, 0) / 1000;
+  const counted = !set && lead.length > 0 && Math.abs(total - now.outputV) <= LEAD_SLACK_V;
+  const cells = set || (counted ? lead.length : 0);
   const cell = cells ? (now.outputV * 1000) / cells : 0; // mV
   const charges = program !== 'discharge', discharges = program !== 'charge';
   const problems: string[] = [];
@@ -45,7 +53,7 @@ export function planStart(bak: Bak, slot: number, program: Program, now: Channel
     if (v < range.min || v > range.max) problems.push(`${field(key).label} is ${volts(v)}, outside ${volts(range.min)} to ${volts(range.max)} for ${type}`);
   };
 
-  const rows: StartPlan['rows'] = [['Program', PROGRAM_NAME[program]], ['Battery type', type], ['Cells', text('cells')], ['Capacity', text('capacity_mAh')]];
+  const rows: StartPlan['rows'] = [['Program', PROGRAM_NAME[program]], ['Battery type', type], ['Cells', counted ? `${cells}S, counted from the balance lead` : text('cells')], ['Capacity', text('capacity_mAh')]];
   if (charges) rows.push(['Charge current', `up to ${text('charge_current_A')}`]);
   if (discharges) rows.push(['Discharge current', `up to ${text('discharge_current_A')}`]);
   if (program === 'charge') { rows.push(['Charge to', `${volts(value('full_charge_mV'))} per cell`]); within('full_charge_mV', charge); }
@@ -54,8 +62,11 @@ export function planStart(bak: Bak, slot: number, program: Program, now: Channel
   rows.push(['Measured now', `${now.outputV.toFixed(2)} V${cells > 1 ? `, ${volts(cell)} per cell` : ''}`]);
 
   if (now.outputV < 0.5) problems.push('No battery voltage is measured on this channel');
-  else if (!cells) problems.push('Cells is set to Auto. Set the number of cells in the memory first, so that it can be checked');
+  else if (!cells && !lead.length) problems.push('Cells is set to Auto and no balance lead is read on this channel. Connect one, or set the number of cells in the memory');
+  else if (!cells) problems.push(`Cells is set to Auto and the balance lead does not add up: it shows ${lead.length} cell${lead.length > 1 ? 's' : ''} with ${total.toFixed(2)} V together, but the channel measures ${now.outputV.toFixed(2)} V`);
   else if (cell > charge.max + 50 || cell < discharge.min) problems.push(`${now.outputV.toFixed(2)} V does not fit a ${type} battery with ${cells} cell${cells > 1 ? 's' : ''}`);
+  // The average can hide a cell that is far off.
+  if (counted) lead.forEach((mV, i) => { if (mV > charge.max + 50 || mV < discharge.min) problems.push(`Cell ${i + 1} reads ${volts(mV)}, which does not fit a ${type} battery`); });
   if (cells > 1 && now.cellsMV.length > 0 && now.cellsMV.length !== cells) problems.push(`The balance lead shows ${now.cellsMV.length} cells, but the memory is for ${cells}`);
   if (cells > 1 && now.cellsMV.length === 0) notes.push('No balance lead is connected, so the number of cells cannot be checked.');
   if (value('channel_mode') !== 0) problems.push('This memory uses both channels together (synchronous). Start it on the charger');
@@ -69,7 +80,7 @@ export function planStart(bak: Bak, slot: number, program: Program, now: Channel
   if (discharges && value('discharge_current_A') * 1000 > value('capacity_mAh') * 3 && value('capacity_mAh') > 0) notes.push(`Discharge current is above 3C for a ${value('capacity_mAh')} mAh battery.`);
 
   return {
-    rows, problems, notes,
+    rows, problems, notes, cells, counted,
     limits: { chargeA: charges ? value('charge_current_A') : 0, dischargeA: discharges ? value('discharge_current_A') : 0, maxV: (cells * (charge.max + 50)) / 1000 },
   };
 }
