@@ -18,13 +18,14 @@ export const hasFailed = (c: ChannelStatus) => c.run === 41;
 /** Status 1 without current: a program is open, but nothing runs. */
 export const isOpen = (c: ChannelStatus) => c.run === 1 && c.currentA === 0;
 /** The charger shows a question and waits for the answer. Its number is in `question`. */
-export const isAsking = (c: ChannelStatus) => c.run === 11 && c.question > 0; // the number can follow a second after the status
+export const isAsking = (c: ChannelStatus) => c.question > 0; // seen at status 11 and 12, up to a second after the status
 
 /** The program came to its end by itself. The results wait on the charger's screen. */
 export const hasFinished = (c: ChannelStatus) => c.run === 40;
 
 /** The questions whose number is known. Only the number comes over USB, not the text or the values shown with it. */
 export const QUESTION: Readonly<Record<number, string>> = {
+  1: 'Regenerative discharge. This type of input does not support it. Yes discharges normally instead, No stops.',
   18: 'Check cells. The charger cannot tell the number of cells for sure, for example without a balance lead. Yes runs with the number set in the memory.',
 };
 

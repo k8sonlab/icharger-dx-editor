@@ -428,12 +428,12 @@ function showQuestion(mine: Connection, index: number, c: ChannelStatus): void {
   // An unknown question is answered only after it was read on the charger.
   const buttons = !usb || !(canStart(usb) || (TRIAL && canWrite(usb))) ? [] : [
     el('button', { type: 'button', disabled: !text, onclick: () => void reply(false) }, 'No'),
-    el('button', { type: 'button', disabled: !text, onclick: () => void reply(true) }, text && own.cells ? `Yes, run as ${own.cells}` : 'Yes')];
+    el('button', { type: 'button', disabled: !text, onclick: () => void reply(true) }, c.question === 1 ? 'Yes, discharge normally' : c.question === 18 && own.cells ? `Yes, run as ${own.cells}` : 'Yes')];
   const wasRead = el('input', { type: 'checkbox', id: `question-read-${n}` });
   wasRead.addEventListener('change', () => { for (const b of buttons) b.disabled = !wasRead.checked; });
   box.replaceChildren(el('h3', {}, 'The charger is asking ', el('small', {}, `No. ${c.question}`)),
     el('p', { class: 'hint', role: 'alert' }, text ?? 'This question is not known here yet. Read it on the charger\u2019s screen, and note its exact text before you answer.'),
-    ...(text ? [el('p', { class: 'hint' }, `${own.cells ? `Set: ${own.cells}. ` : 'The charger shows the number that is set. '}Measured: ${c.outputV.toFixed(2)} V. A wrong number of cells can cause a fire.`)] : []),
+    ...(c.question === 18 ? [el('p', { class: 'hint' }, `${own.cells ? `Set: ${own.cells}. ` : 'The charger shows the number that is set. '}Measured: ${c.outputV.toFixed(2)} V. A wrong number of cells can cause a fire.`)] : []),
     ...(!text && buttons.length ? [el('label', { class: 'ack', for: wasRead.id }, wasRead, el('span', {}, 'I have read the question on the charger, and know what Yes and No do.'))] : []),
     ...(buttons.length ? [el('div', { class: 'orders' }, ...buttons)] : [el('p', { class: 'hint' }, 'Answer it on the charger.')]), problem);
 }

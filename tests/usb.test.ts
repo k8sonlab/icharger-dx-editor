@@ -49,7 +49,7 @@ class FakeCharger implements HidLink {
   }
 
   /** As seen on a DX8 before a storage without a balance lead. */
-  ask(channel: number, question = 18): void { this.input.set(channel * 0x100 + 55, 11); this.input.set(channel * 0x100 + 57, question); }
+  ask(channel: number, question = 18, run = 11): void { this.input.set(channel * 0x100 + 55, run); this.input.set(channel * 0x100 + 4, 0); this.input.set(channel * 0x100 + 57, question); }
 
   private holding(a: number): number | null {
     const word = (at: number) => this.bak[at]! | (this.bak[at + 1]! << 8);
@@ -123,7 +123,7 @@ class FakeCharger implements HidLink {
       }
       if (address === 0x8004 && (value === 8 || value === 9)) {
         const at = 0x100 * (this.channel + 1);
-        assert.equal(this.input.get(at + 55), 11, 'an answer without a question');
+        assert.ok([11, 12].includes(this.input.get(at + 55)!), 'an answer without a question');
         this.input.set(at + 57, 0);
         this.input.set(at + 55, value === 9 ? 1 : 13);
         if (value === 8) this.input.set(at + 4, this.startCurrent & 0xffff);
@@ -861,6 +861,10 @@ test('USB: a question of the charger is answered, only the one that was shown, a
   fake.ask(2, 0x7012); // as channel 2 of a DX8 asks question 18
   assert.equal((await usb.channel(2)).question, 18);
   assert.equal((await usb.answerQuestion(2, 18, true)).question, 0);
+  fake.ask(2, 0x7001, 12); // as it asks question 1, about regenerative discharge
+  assert.equal((await usb.answerQuestion(2, 1, true)).question, 0);
+  fake.ask(1, 0x0100, 12); // seen on channel 1 without a question
+  assert.equal((await usb.channel(1)).question, 0);
   fake.ask(1);
   fake.input.set(0, 0xa5);
   usb.trial = false;

@@ -1,6 +1,6 @@
 ---
 name: charger-question
-description: Add a question that an iCharger shows on its screen (status 11, "Waiting for an answer") to the Live tab, so that it can be answered over USB. Use when someone reports a question number, an unknown question, or status 11.
+description: Add a question that an iCharger shows on its screen (status 11 or 12, "Waiting for an answer") to the Live tab, so that it can be answered over USB. Use when someone reports a question number, an unknown question, or status 11.
 ---
 
 # Add a question of the charger
@@ -25,8 +25,7 @@ If any of these is missing, ask for it. Never guess the text for a number.
 1. `QUESTION` in `src/core/live.ts`: the number and one or two short sentences: what is asked, and what Yes does.
    Once listed, the answers need no tick any more. If Yes overrides a protection, say so in the text, or leave the question out and
    explain it in `docs/usb.md`: the page then keeps asking the person to read it on the charger first.
-2. `showQuestion()` in `web/main.ts` adds a line about the number of cells, which fits question 18. Make that line depend on the number
-   when another question is added.
+2. `showQuestion()` in `web/main.ts` can give a question its own Yes text or an extra line, as for 1 and 18.
 3. `docs/usb.md`: number, exact text, model, firmware, date, and what was not tried.
 4. Add it to the table below.
 5. Run `npm run typecheck`, `npm test` and `npm run build`.
@@ -35,9 +34,10 @@ If any of these is missing, ask for it. Never guess the text for a number.
 - Only with the person at the charger and their clear yes: Yes can start a charge or discharge.
 - Only one program may use the USB connection. Close the page before running a script, or the answers get mixed up.
 - Reports whose second byte is 0x10 are the charger's own log lines from a running channel. Answers have 0x30.
-- Only the lower twelve bits of register 57 are the number: 0x7012 on channel 2 was question 18. It counts only at status 11. Read it again right before answering, as `answerQuestion()` does.
+- Only the low byte of register 57 is the number: 0x7012 on channel 2 was question 18. It counts only while the channel is not ready and no current flows. Read it again right before answering, as `answerQuestion()` does.
 
 ## Known so far
 | No. | On the screen | Seen on | Yes | No |
 |---|---|---|---|---|
+| 1 | Regenerative DCHG: Input type don't support! Yes normal dchg, No stop | DX8 1.19, channel 2, status 12 | not tried over USB | not tried over USB |
 | 18 | Check Cells: User Set 01S, Auto Check 01-02S. Yes can run by user set | DX8 1.19, storage, 1S LiPo, no balance lead | runs with the cells set in the memory | worked; which status followed was not noted |

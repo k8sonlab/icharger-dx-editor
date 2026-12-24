@@ -338,7 +338,7 @@ export class UsbCharger {
     return {
       run: r[55]!, error: r[56]!, inputV: r[5]! / 1000, outputV: r[6]! / 1000, currentA: s16(r[4]!) / 100,
       capacityMAh: ((r[8]! << 16) | r[7]!), internalC: s16(r[9]!) / 10, externalC: s16(r[10]!) / 10,
-      cellsMV: cells.map((i) => r[11 + i]!), question: r[55] === 11 ? r[57]! & 0x0fff : 0, // the top four bits hold something else, also without a question
+      cellsMV: cells.map((i) => r[11 + i]!), question: r[55] !== 0 && s16(r[4]!) === 0 ? r[57]! & 0xff : 0, // the high byte holds something else, also without a question
       timeS: ((r[1]! << 16) | r[0]!) / 1000, powerW: ((r[3]! << 16) | r[2]!) / 100,
       cellsMOhm: cells.map((i) => mOhm(r[35 + i]!)), packMOhm: mOhm(r[51]!), lineMOhm: mOhm(r[52]!),
       balancing: r.slice(27, 35).some((v) => v !== 0 && v !== 0x8000), cycles: r[53] === 0x8000 ? 0 : r[53]!,

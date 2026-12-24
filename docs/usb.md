@@ -147,12 +147,14 @@ which was at position 2, as its run counter shows. A DX8 (firmware 1.19, same da
 ran, which was at position 12. This is `usb.startBy`; for a model without it, only a memory where both are the same can be started.
 
 ### Questions of the charger
-A channel can wait at run status 11 for an answer to a question on the charger's screen; register 57 then holds its number. The number can follow up to a second after the status. At other times
-that register holds other values (0x4000 and 0x7000 were seen), so it counts only at status 11. The top four bits
-stay set with a question: channel 2 of a DX8 gave 0x7012 for question 18, so only the lower twelve are the number. What the top bits mean is not known. Orders 8 (yes) and 9 (no) answer it for the selected channel.
+A channel can wait at run status 11 or 12 for an answer to a question on the charger's screen; register 57 then holds its number. The number can follow up to a second after the status. At other times
+that register holds other values (0x0100, 0x4000 and 0x7000 were seen). The high byte
+stays set with a question: channel 2 of a DX8 gave 0x7012 for question 18, so only the low byte is the number, and 0 means no question. It counts only
+while the channel is not ready and no current flows. What the high byte means is not known. Orders 8 (yes) and 9 (no) answer it for the selected channel.
 Seen on one DX8 (firmware 1.19, 2026-12-24) with a storage on a 1S LiPo without a balance lead: number 18, "Check Cells: User Set 01S, Auto Check 01-02S.
 Yes can run by user set". Order 8 was accepted, and the storage began two to three seconds later (status 12, then 13) while the other channel kept charging.
-The owner then used both No and Yes on the page with the same DX8, and they worked. Stop while a question waits has not been tried. The numbers on the screen do not come over USB. Known questions are in `QUESTION`. For others the page shows the number, asks the person to read the text on the charger first, and keeps the number after the answer. How to add one: `.claude/skills/charger-question/SKILL.md`.
+The owner then used both No and Yes on the page with the same DX8, and they worked. Stop while a question waits has not been tried. The numbers on the screen do not come over USB. Number 1, on channel 2 of the same DX8 at status 12: "Regenerative DCHG: Input type don't support! Yes normal dchg, No stop". Its answers over USB have not been tried.
+Known questions are in `QUESTION`. For others the page shows the number, asks the person to read the text on the charger first, and keeps the number after the answer. How to add one: `.claude/skills/charger-question/SKILL.md`.
 
 ### Trying it on a real charger
 Open the page from your own test server as `http://localhost:4173/?trial`. That shows Stop and Start for every model and firmware that can be
