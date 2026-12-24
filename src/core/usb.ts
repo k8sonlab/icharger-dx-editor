@@ -338,7 +338,8 @@ export class UsbCharger {
     for (let left = 2; ; left--) {
       try { return await request(); } catch (e) {
         // A waiting Stop goes first: the connection is recovered for it, and the request is not sent again.
-        if (!this.reading || this.usable || !left || !(await this.recover()) || this.waiting) throw e;
+        // After the last try the connection is still recovered when a Stop needs it.
+        if (!this.reading || this.usable || (!left && !this.waiting) || !(await this.recover()) || this.waiting || !left) throw e;
         this.log('Asking again');
       }
     }

@@ -270,6 +270,21 @@ test('USB: Stop pressed while a pull waits out a missed answer still gets throug
   assert.equal(usb.usable, true);
 });
 
+test('USB: Stop pressed during the last try of a read still gets through', async () => {
+  const fake = new FakeCharger();
+  fake.dropped = [8, 10, 12]; // the read, and both times it is sent again
+  const usb = new UsbCharger(fake, 30, 10);
+  const send = fake.send.bind(fake);
+  let stop: Promise<ChannelStatus> | undefined;
+  fake.send = (q) => {
+    const sent = send(q);
+    if (fake.requests === 12) stop = usb.stopChannel(1);
+    return sent;
+  };
+  await assert.rejects(usb.pull(), /did not answer/);
+  assert.equal((await stop!).run, 0);
+});
+
 test('USB: the log shows no memory contents of a write', async () => {
   const fake = new FakeCharger();
   const { old, next } = edit(fake);

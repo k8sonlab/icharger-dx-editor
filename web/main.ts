@@ -282,9 +282,11 @@ async function pollLive(mine: Connection): Promise<void> {
       // Each channel is shown by itself: one that gives no usable answer does not hold back the other one.
       const failed: number[] = [];
       let error: Error | null = null;
+      let got = 0;
       for (const i of [0, 1]) {
         try {
           const c = await mine.usb.channel(i + 1);
+          got++;
           if (connection === mine) showChannel(mine, i, c);
         } catch (e) {
           error = e as Error;
@@ -302,7 +304,7 @@ async function pollLive(mine: Connection): Promise<void> {
         // One missed or odd answer is no reason to give up the Stop button. While an order is given, its own code decides.
         // A charger that answers, but oddly, is never given up on. One that stays silent is, after five tries in a row.
         const silent = !mine.usb.usable;
-        missed = silent ? missed + 1 : 0;
+        missed = silent && !got ? missed + 1 : 0;
         if (missed <= 5) {
           linkState(`${silent ? 'No answer' : 'No usable answer'}${answered ? ` since ${answered}` : ''}. Trying again. Old values may be shown, so check the charger.`, false);
           for (const n of silent ? [1, 2] : failed) {
