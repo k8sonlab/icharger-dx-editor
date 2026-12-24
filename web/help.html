@@ -97,7 +97,8 @@
     <p>The <strong>Live</strong> tab shows both channels about once a second. It can:</p>
     <ul>
       <li><strong>Start</strong> a charge, storage or discharge with a lithium memory. Read the memories first. The memory needs a fixed number of cells that fits the measured voltage. With Cells on Auto, connect a balance lead: the page counts the cells from it, checks that they add up to the measured voltage and asks you to confirm the number.</li>
-      <li>Show the charger&rsquo;s status number next to the state, and while current flows what limits it, as on the charger&rsquo;s screen, such as <em>O.CC</em> (holding the output current), <em>B.CV</em> (holding the cell voltage) or <em>C.CP</em> (at the charger&rsquo;s power limit). If the screen shows something else, please report it; the USB debug log records each number.</li>
+      <li>While current flows, show what limits it, as on the charger&rsquo;s screen, such as <em>O.CC</em> (holding the output current), <em>B.CV</em> (holding the cell voltage) or <em>C.CP</em> (at the charger&rsquo;s power limit). A status or limit that the page does not know shows as a number. Please report it with what the screen says, also when a name differs from the screen; the USB debug log records each number.</li>
+      <li>When a program ends with an error, show the message from the DX8 manual with the charger&rsquo;s code. Check the charger&rsquo;s screen: only the low-battery-voltage message has been compared with a charger.</li>
       <li><strong>Stop</strong> a channel. <strong>Clear results</strong> then makes it ready again.</li>
       <li>Answer a question that the charger asks. Read the question on the charger&rsquo;s screen if the page only shows its number.</li>
     </ul>

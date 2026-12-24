@@ -68,6 +68,45 @@ const CONTROL: Readonly<Record<number, string>> = {
 /** Empty when the screen shows nothing for the number. */
 export const controlText = (control: number) => CONTROL[control] ?? `control ${control}`;
 
+// The error messages of the DX8 manual ("Error Messages", numbered 02XX to 32XX). The number is the high byte of the
+// error register: 1280 = 0x0500 = 05XX, seen with no battery connected. No other one has been seen on a charger, and
+// from 10XX on it is taken that the manual counts in decimal.
+const ERRORS: Readonly<Record<number, string>> = {
+  2: 'Input over voltage',
+  3: 'Input under voltage',
+  4: 'Output over voltage',
+  5: 'Low battery voltage',
+  6: 'High battery voltage',
+  7: 'Output over current (+)',
+  8: 'Output over current (-)',
+  9: 'Input over current (+)',
+  10: 'Input over current (-)',
+  11: 'Internal temperature too high',
+  12: 'Internal temperature too low',
+  13: 'Connection check error',
+  15: 'Battery polarity reversed',
+  16: 'Internal control error',
+  17: 'Safe time limit exceeded',
+  18: 'Safe capacity limit exceeded',
+  19: 'Safe temperature range exceeded',
+  20: 'Output connection broken',
+  21: 'Balance port connection error',
+  22: 'Low cell voltage on the balance port',
+  23: 'High cell voltage on the balance port',
+  24: 'Balance port sum is lower than the output voltage',
+  25: 'Balance port sum is higher than the output voltage',
+  26: 'Number of cells does not match the setting',
+  27: 'Number of cells setting appears low',
+  28: 'Number of cells setting appears high',
+  29: 'Balance not needed, remove the balance port connection',
+  30: 'Balance required: the balance port is unplugged',
+  31: 'Auto cell count failed: connect a balance lead or set the cells',
+  32: 'AD watchdog error',
+};
+
+/** Empty when the manual does not list the number. */
+export const errorText = (error: number) => ERRORS[error >> 8] ?? '';
+
 /** As on the charger: 1:15, or 1:02:03 from an hour. */
 export function timeText(seconds: number): string {
   const s = Math.floor(seconds);
@@ -75,6 +114,9 @@ export function timeText(seconds: number): string {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
   return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
 }
+
+// The run status numbers that have a name on the page.
+export const isKnownStatus = (run: number) => [0, 1, 2, 5, 7, 11, 12, 13, 14, 17, 40, 41].includes(run);
 
 export function stateText(s: Seen, c: ChannelStatus): string {
   if (s.state === 'ready') return 'Ready';

@@ -129,7 +129,7 @@ Run status, as seen on one DX12 (firmware 1.19, 2026-12-23) with a 1S LiPo on ea
 | 17 | balance only (named by the owner, 2026-12-24) |
 | 41 | ended by an error, which waits on the screen; a stop dismisses it |
 
-The error code (register 56) stays after that, also during the next run, so only status 41 tells of an error. Started without a
+The error code (register 56) stays after that, also during the next run, so only status 41 tells of an error. Its high byte seems to be the number in the DX8 manual's "Error Messages" (02XX to 32XX; 1280 = 05XX, low battery voltage, seen with no battery). The page shows that message with the code. Only 05XX has been seen on a charger. Started without a
 battery, the code is 1280.
 
 The first stop ends the current within a second, only on the selected channel, and leaves the results (status 1). A second
