@@ -38,6 +38,14 @@ not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 outp
 9 internal and 10 external temperature (0.1 C), 11-26 cell voltages (mV; 0x8000 for cells the model does not have, so a DX8 uses 8 and a DX12 12), 55 run status (0 = ready), 56 error.
 0x8000 means "no value". Cell voltages have not been read from a pack with a balance lead yet; the current's scale was checked with a charge (see Stopping a channel).
 
+## Capture from a model that is not known
+`web/capture.html` (`src/core/capture.ts`) is a page for someone who has such a charger. It reads the model registers
+without the serial number, both channels, the setup, the list and every listed memory, using the sizes the charger
+reports, and saves them as a JSON file to send by hand. The only write is the memory selection, which is put back; it
+is left out when a channel does not read as ready. What is refused or missing is named in the file. It has not been run
+on any charger yet. Selecting memories while the charger's screen is used most likely froze a DX8, so the page asks to leave the
+charger alone, and checks that both channels are still ready before each selection. A `.bak` saved by the same charger on the same day lets the two layouts be compared.
+
 ## Safety
 - Reading writes only 0x8001, the memory selection. It is put back afterwards.
 - `mayWrite()` lists every register and value that can be written: the memory selection, the 96 registers of the
