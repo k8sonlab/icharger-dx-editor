@@ -132,16 +132,23 @@ static int next_state(const chg_channel_track_t *t, const chg_status_t *s, uint3
   return s->run == 7 ? CHARGING : s->run == 13 ? DISCHARGING : BUSY;
 }
 
-/** The limit that holds the channel back, with the charger's name for it where the owner read it off the screen. */
-static void control_value(json_t *j, int state, uint16_t control) {
-  // It only means something while a program runs. 0 is shown as nothing on the screen.
-  if ((state != CHARGING && state != DISCHARGING && state != BALANCING && state != BUSY) || control == 0 || control == 0x8000) {
+/**
+ * The number of the limit that holds the channel back, and its name on the charger. 2, 3 and 4 were read off a screen by
+ * the owner; the other names follow the order of the table in the X8 manual and have not been seen.
+ */
+static void control_values(json_t *j, int state, uint16_t control) {
+  static const char *const NAME[] = { NULL, "O.CV", "B.CV", "O.CC", "C.CP", "C.TP", "I.CV", "I.CC", "I.CP", "O.C0", "O.CP", "C.BL", "O.PC" };
+  if (control == 0x8000) {
+    json_key(j, "control_status");
+    json_raw(j, "null");
+  } else json_int(j, "control_status", control);
+  // The name only means something while a program runs, and 0 is shown as nothing on the screen.
+  bool runs = state == CHARGING || state == DISCHARGING || state == BALANCING || state == BUSY;
+  if (runs && control > 0 && control < sizeof NAME / sizeof *NAME) json_str(j, "control", NAME[control]);
+  else {
     json_key(j, "control");
     json_raw(j, "null");
-  } else if (control == 3) json_str(j, "control", "O.CC");
-  else if (control == 2) json_str(j, "control", "B.CV");
-  else if (control == 4) json_str(j, "control", "C.CP");
-  else json_int(j, "control", control);
+  }
 }
 
 static void live_topic(chg_bridge_t *b, int n, int state, const chg_status_t *s) {
@@ -151,7 +158,7 @@ static void live_topic(chg_bridge_t *b, int n, int state, const chg_status_t *s)
   json_int(&j, "status", s->run);
   json_int(&j, "error", s->run == 41 ? s->error : 0); // the code stays after the error, so only status 41 tells
   json_int(&j, "question", state == QUESTION ? s->question : 0);
-  control_value(&j, state, s->control);
+  control_values(&j, state, s->control);
   json_num(&j, "current_A", s->current_a, 2);
   json_num(&j, "output_V", s->output_v, 3);
   json_num(&j, "input_V", s->input_v, 3);
