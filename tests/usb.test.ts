@@ -96,7 +96,7 @@ test('USB: odd and missing answers are logged, without the serial number', async
   fake.dropped = [fake.requests + 1];
   await assert.rejects(usb.channel(1), /did not answer/);
   await usb.recover();
-  assert.deepEqual(log.filter((l) => l.startsWith('CH-1')), ['CH-1 status 0, error 0, 0 cells (0 A, 0 V)']);
+  assert.deepEqual(log.filter((l) => l.startsWith('CH-1')), ['CH-1 status 0, control 0, error 0, 0 cells (0 A, 0 V)']);
   assert.ok(log.includes('No answer in 20 ms: read input 0x0100 x30'));
   assert.ok(log.includes('The charger answers again'));
   assert.ok(!/5a ?5a|23130/i.test(log.join('\n')));
@@ -258,7 +258,7 @@ test('USB: channel values', async () => {
   const set = (r: number, v: number) => fake.input.set(0x100 + r, v);
   set(4, 0x10000 - 726); set(6, 12281); set(7, 0xfff7); set(8, 0xffff); set(11, 4095); set(12, 4093); set(13, 4093); set(55, 13);
   const c = await new UsbCharger(fake).channel(1);
-  assert.deepEqual(c, { run: 13, error: 0, inputV: 11.292, outputV: 12.281, currentA: -7.26, capacityMAh: -9, internalC: 29.4, externalC: 0, cellsMV: [4095, 4093, 4093], question: 0, timeS: 0, powerW: 0, cellsMOhm: [0, 0, 0], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [false, false, false], cycles: 0 });
+  assert.deepEqual(c, { run: 13, error: 0, inputV: 11.292, outputV: 12.281, currentA: -7.26, capacityMAh: -9, internalC: 29.4, externalC: 0, cellsMV: [4095, 4093, 4093], question: 0, timeS: 0, powerW: 0, cellsMOhm: [0, 0, 0], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [false, false, false], cycles: 0, control: 0 });
 });
 
 test('USB: backup file round trip, and damaged files are refused', async () => {
@@ -917,7 +917,7 @@ test('USB: time, power and resistances of a channel', async () => {
 });
 
 test('Live: status 1 means starting, stopped or neither, depending on what came before', () => {
-  const at = (run: number, currentA = 0): ChannelStatus => ({ run, error: 0, inputV: 0, outputV: 0, currentA, capacityMAh: 0, internalC: 0, externalC: 0, cellsMV: [], question: 0, timeS: 0, powerW: 0, cellsMOhm: [], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [], cycles: 0 });
+  const at = (run: number, currentA = 0): ChannelStatus => ({ run, error: 0, inputV: 0, outputV: 0, currentA, capacityMAh: 0, internalC: 0, externalC: 0, cellsMV: [], question: 0, timeS: 0, powerW: 0, cellsMOhm: [], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [], cycles: 0, control: 0 });
   const play = (steps: [ms: number, c: ChannelStatus][]) => {
     let seen: Seen | null = null;
     return steps.map(([ms, c]) => { seen = follow(seen, c, ms); return stateText(seen, c) + (canClear(seen, ms) ? '+clear' : ''); });

@@ -90,6 +90,7 @@ export interface ChannelStatus {
   balancing: boolean; // any cell
   cellsBalancing: boolean[]; // one for each of cellsMV
   cycles: number;
+  control: number | null; // the charger's number for what limits it (O.CC, O.CV, I.CC…); which number is which is not known
 }
 
 /** The start of a report, for the debug log. Never its data, which can hold the serial number. */
@@ -399,7 +400,8 @@ export class UsbCharger {
     if (r[55] === 0x8000) throw new Error(`Channel ${channel} gave no status`);
     const cells = Array.from({ length: 16 }, (_, i) => i).filter((i) => r[11 + i]! > 0 && r[11 + i]! < 6000);
     const mOhm = (v: number) => (v === 0x8000 ? 0 : v / 10);
-    const status = `status ${r[55]}, error ${r[56]}, ${cells.length} cells`;
+    const control = r[54] === 0x8000 ? null : r[54]!;
+    const status = `status ${r[55]}, control ${control ?? 'none'}, error ${r[56]}, ${cells.length} cells`;
     if (status !== this.last[channel]) this.log(`CH-${channel} ${this.last[channel] = status} (${s16(r[4]!) / 100} A, ${r[6]! / 1000} V)`);
     return {
       run: r[55]!, error: r[56]!, inputV: r[5]! / 1000, outputV: r[6]! / 1000, currentA: s16(r[4]!) / 100,
@@ -409,7 +411,7 @@ export class UsbCharger {
       cellsMOhm: cells.map((i) => mOhm(r[35 + i]!)), packMOhm: mOhm(r[51]!), lineMOhm: mOhm(r[52]!),
       balancing: r.slice(27, 35).some((v) => v !== 0 && v !== 0x8000),
       // A byte for each cell, the low byte of register 27 first, as Data Explorer reads it. Not seen on a charger yet.
-      cellsBalancing: cells.map((i) => { const v = r[27 + (i >> 1)]!; return v !== 0x8000 && ((i & 1 ? v >> 8 : v) & 0xff) !== 0; }), cycles: r[53] === 0x8000 ? 0 : r[53]!,
+      cellsBalancing: cells.map((i) => { const v = r[27 + (i >> 1)]!; return v !== 0x8000 && ((i & 1 ? v >> 8 : v) & 0xff) !== 0; }), cycles: r[53] === 0x8000 ? 0 : r[53]!, control,
     };
   }
 
