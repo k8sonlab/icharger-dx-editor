@@ -33,7 +33,7 @@ The match with the `.bak` was checked by content (known defaults, input sources,
 comparing a `.bak` and a USB read of the same charger at the same time. The file header, 0x0000 to 0x01FF, was not
 found over USB, so a USB backup is not a complete `.bak`.
 
-Live values, by register offset: 0-1 run time (ms), 2-3 power (10 mW, signed), 27-34 balancing (a byte for each cell; not seen yet), 53 cycles, 35-50 resistance of each cell, 51 of all cells and 52 of the wires (0.1 mOhm; assumed,
+Live values, by register offset: 0-1 run time (ms), 2-3 power (10 mW, signed), 27-34 balancing (a byte for each cell, cell 1 in the low byte of 27, as Data Explorer reads it; not seen yet), 53 cycles, 35-50 resistance of each cell, 51 of all cells and 52 of the wires (0.1 mOhm; assumed,
 not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 output voltage (mV), 7-8 capacity (mAh),
 9 internal and 10 external temperature (0.1 C), 11-26 cell voltages (mV; 0x8000 for cells the model does not have, so a DX8 uses 8 and a DX12 12), 55 run status (0 = ready), 56 error.
 0x8000 means "no value". Cell voltages have not been read from a pack with a balance lead yet; the current's scale was checked with a charge (see Stopping a channel).
@@ -149,7 +149,9 @@ on the charger are what the page shows (only the run counter may differ), and re
 watches the channel for 20 seconds, because the current takes about 25 seconds to rise. A wrong direction, too much
 current or voltage, an error code or no start ends in a stop. A stop can take up to a second to show, so another one is given
 only when the channel runs again after it, or still runs four seconds later: a second stop clears the results. `planStart()` holds what must fit beforehand: lithium types only,
-a fixed number of cells that fits the measured voltage, and no program that uses both channels.
+a number of cells that fits the measured voltage, and no program that uses both channels. With Cells on Auto
+the number is counted from the balance lead, whose cells must each fit the type and add up to the channel's voltage within 0.3 V
+(not tried on a charger); without a balance lead, Auto is refused.
 
 The owner tried it from the page on one DX12 and one DX8 (firmware 1.19, 2026-12-24) with 1S LiPos: charge, storage and discharge, stopping them,
 and a charge on both channels with only one of them stopped. Not tried: packs of more cells, a balance lead, and other lithium types.

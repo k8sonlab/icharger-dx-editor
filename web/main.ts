@@ -16,6 +16,8 @@ import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { logUsb, setUpUsbLog } from './usblog.ts';
 import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
+import { addSample, recordingCsv, type Recording } from '../src/core/record.ts';
+import { drawCells, drawCharts } from './chart.ts';
 import { PROGRAM_NAME, canBeStarted, planStart, type Program } from '../src/core/start.ts';
 import { canReadRunning, MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, StartError, canStart, canStop, canWrite, startNumberProblem, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbInfo, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
@@ -63,6 +65,13 @@ const starts = (usb: UsbInfo | UsbSnapshot) => usb === session?.usb && (canStart
 const readsRunning = (usb: UsbInfo) => canReadRunning(usb) || (TRIAL && canWrite(usb));
 
 let writing = false; // a memory is being written: no live values, and no leaving the page unasked
+
+// The graphs. Kept apart from the connection, so that a run stays after a lost connection and goes on after the next one.
+let recordings: Recording[] = [[], []];
+let recordedFrom = 0; // the device ID of the charger they came from
+let links = 0; // counts the connections, so that a graph shows where one was lost
+const hovered: (number | null)[] = [null, null];
+const graphShown = [true, true]; // the checkbox of each channel; a hidden graph is still recorded
 
 /** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
 interface LiveChannel { seen: Seen | null; busy: 'start' | 'stop' | 'clear' | null; problem: string; now: ChannelStatus | null; job: string /* what was started from here */; cells: string /* set in its memory */; reply: string /* to the last question */ }
@@ -240,12 +249,15 @@ async function connectUsb(): Promise<void> {
     usb.log = logUsb;
     mine = { usb, channels: [1, 2].map(() => ({ seen: null, busy: null, problem: '', now: null, job: '', cells: '', reply: '' })), close: () => link.close() };
     connection = mine;
+    links++;
     // Only reads: the charger may be in use on its own screen. Reading the memories selects each one, so that waits for a click.
     const info = await usb.info();
     logUsb(`Connected: ${info.model ?? `unknown ID ${info.deviceId}`}, firmware ${firmwareText(info.firmware)}, hardware ${info.hardware}`);
     if (!info.model) await usb.pull(); // says why this charger cannot be used, before anything is selected
     if (connection !== mine) return;
     mine.watching = info;
+    if (info.deviceId !== recordedFrom) recordings = [[], []];
+    recordedFrom = info.deviceId;
     session = null;
     notice(null);
     render();
@@ -273,13 +285,16 @@ async function openUsbBackup(file: File): Promise<void> {
 
 const isJson = (f: File) => /\.json$/i.test(f.name);
 
+/** A run is going on, so it is read for the graph also while another tab or window is shown. */
+const recording = (mine: Connection) => mine.channels.some((c) => c.seen?.state === 'running' || c.seen?.state === 'starting');
+
 /** Refreshes the live values about once a second, for as long as this connection is open. */
 async function pollLive(mine: Connection): Promise<void> {
   let missed = 0;
   let answered = '';
   let first = 0; // the channel asked first
   while (connection === mine) {
-    if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
+    if ((recording(mine) || ((session?.live || mine.watching) && !document.hidden)) && !mine.reading && !writing) {
       // Each channel is shown by itself: one that gives no usable answer does not hold back the other one.
       const failed: number[] = [];
       let error: Error | null = null;
@@ -337,6 +352,24 @@ function linkState(text: string, ok: boolean): void {
   line.className = ok ? 'hint' : 'hint bad';
 }
 
+function graphSwitch(index: number): HTMLElement {
+  const n = index + 1;
+  const box = el('input', { type: 'checkbox', id: `graph-on-${n}`, checked: graphShown[index] });
+  box.addEventListener('change', () => { graphShown[index] = box.checked; showGraph(index); });
+  return el('label', { class: 'graph-on', for: box.id }, box, `Live graph of CH-${n}`);
+}
+
+/** The cells added up over the run. Opens on a click. */
+function cellDetail(index: number): HTMLElement {
+  const n = index + 1;
+  const detail = el('details', { class: 'cell-detail', id: `detail-${n}`, hidden: true },
+    el('summary', {}, `Cell details of CH-${n}`),
+    el('p', { class: 'hint' }, 'The cells are added on top of each other, up to the pack voltage. In the dots below, a large one is a minute in which the charger reported the cell as balancing; that was not tried on a charger yet.'),
+    el('div', { id: `cell-charts-${n}` }));
+  detail.addEventListener('toggle', () => showGraph(index));
+  return detail;
+}
+
 /** The part of the page for one channel. Its buttons stay in place: they are switched on and off, never replaced. */
 function channelView(index: number): HTMLElement {
   const usb = session?.usb ?? connection?.watching;
@@ -353,7 +386,12 @@ function channelView(index: number): HTMLElement {
       starts(usb) && el('button', { type: 'button', id: `start-${n}`, disabled: true, 'aria-label': `Start channel ${n}`, onclick: () => choosePanel(index) }, 'Start\u2026'),
       el('button', { type: 'button', id: `stop-${n}`, class: 'stop', disabled: true, 'aria-label': `Stop channel ${n}`, onclick: () => void order(index, 'stop') }, 'Stop'),
       el('button', { type: 'button', id: `clear-${n}`, disabled: true, 'aria-label': `Clear the results of channel ${n}`, onclick: () => void order(index, 'clear') }, 'Clear results')),
-    el('p', { class: 'hint bad', id: `problem-${n}`, role: 'alert' }));
+    el('p', { class: 'hint bad', id: `problem-${n}`, role: 'alert' }),
+    graphSwitch(index),
+    el('div', { class: 'graph', id: `graph-${n}`, role: 'group', 'aria-label': `Graphs of channel ${n}`, hidden: true },
+      el('div', { id: `charts-${n}` }),
+      el('button', { type: 'button', id: `csv-${n}`, 'aria-label': `Save the graph values of channel ${n} as CSV`, onclick: () => saveCsv(index) }, 'Save as CSV')),
+    cellDetail(index));
 }
 
 function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
@@ -363,6 +401,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const before = own.seen?.state;
   own.seen = follow(own.seen, c, now);
   own.now = c;
+  recordings[index] = addSample(recordings[index]!, c, now, links);
   // "May be running" stays until the channel is seen to be ready, or to have stopped since; any other problem until it runs.
   const state = own.seen.state;
   if (!own.busy && (own.problem.includes(' may ') ? state === 'ready' || (state === 'stopped' && before !== 'stopped') : state === 'running')) own.problem = '';
@@ -397,6 +436,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const read = document.getElementById('read-memories') as HTMLButtonElement | null;
   if (read) read.disabled = !!mine.reading || !(mine.watching && readsRunning(mine.watching)) && !mine.channels.every((other) => other.seen?.state === 'ready');
   byId(`no-cells-${n}`).hidden = cells.length > 0;
+  showGraph(index);
   byId(`problem-${n}`).textContent = own.problem;
   const stop = document.getElementById(`stop-${n}`) as HTMLButtonElement | null;
   if (!stop) return;
@@ -407,6 +447,32 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   if (own.busy === 'start') { stop.disabled = false; return; } // Stop must work from the first moment
   stop.disabled = own.busy !== null || (own.seen.state !== 'running' && own.seen.state !== 'starting');
   (byId(`clear-${n}`) as HTMLButtonElement).disabled = own.busy !== null || !canClear(own.seen, now);
+}
+
+/** Once the charger is gone there is no Live tab, but what was recorded can still be saved. */
+function savedRuns(): HTMLElement | false {
+  const runs = recordings.flatMap((rec, index) => (rec.length > 0 ? [el('button', { type: 'button', id: `saved-csv-${index + 1}`, onclick: () => saveCsv(index) }, `Save CH-${index + 1} graph as CSV`)] : []));
+  return !connection && runs.length > 0 && el('p', { class: 'saved-runs' }, el('span', { class: 'hint' }, 'Recorded before the connection ended:'), ...runs);
+}
+
+/** The graphs of a channel, from what was recorded of its last run. */
+function showGraph(index: number): void {
+  const n = index + 1;
+  const rec = recordings[index]!;
+  const box = document.getElementById(`graph-${n}`);
+  if (!box) return;
+  const onHover = (timeS: number | null) => { hovered[index] = timeS; showGraph(index); };
+  box.hidden = !graphShown[index] || rec.length === 0;
+  if (!box.hidden) drawCharts(byId(`charts-${n}`), rec, hovered[index]!, onHover);
+  // Drawn only while open. It does not depend on the checkbox of the graph.
+  const detail = byId(`detail-${n}`) as HTMLDetailsElement;
+  detail.hidden = rec.length === 0 || !rec.some((s) => s.cellsMV.length > 0);
+  if (!detail.hidden && detail.open) drawCells(byId(`cell-charts-${n}`), rec, hovered[index]!, onHover);
+}
+
+function saveCsv(index: number): void {
+  const rec = recordings[index]!;
+  if (rec.length) saveFile(recordingCsv(rec), 'text/csv', `icharger-CH${index + 1}-${new Date(rec[0]!.at).toISOString().slice(0, 16).replace(':', '')}.csv`);
 }
 
 /** The question on the charger's screen, with its answers. Drawn once for each question, so that its buttons stay in place. */
@@ -542,19 +608,19 @@ function checkPanel(index: number, slot: number, program: Program): void {
   const problems = [...plan.problems, ...(number ? [number] : []),
     ...(RECORD_CHANGED(s, slot) || slotInvalid(s, slot) ? ['This memory has changes that are not written to the charger yet. Write or undo them first'] : [])];
   const fits = el('input', { type: 'checkbox', id: `start-fits-${n}` });
-  const go = el('button', { type: 'button', class: 'primary', id: `start-now-${n}`, disabled: true, onclick: () => void startNow(index, slot, program) }, `Start ${PROGRAM_NAME[program].toLowerCase()} on CH-${n}`);
+  const go = el('button', { type: 'button', class: 'primary', id: `start-now-${n}`, disabled: true, onclick: () => void startNow(index, slot, program, plan.cells) }, `Start ${PROGRAM_NAME[program].toLowerCase()} on CH-${n}`);
   fits.addEventListener('change', () => { go.disabled = !fits.checked; });
   const title = el('h3', { tabindex: '-1' }, getDisplayName(s.original, slot).name || '(no name)');
   byId(`start-panel-${n}`).replaceChildren(title,
     el('dl', { class: 'live' }, ...plan.rows.flatMap(([label, value]) => [el('dt', {}, label), el('dd', {}, value)])),
     ...plan.notes.map((x) => el('p', { class: 'hint' }, x)),
     ...problems.map((x) => el('p', { class: 'hint bad', role: 'alert' }, `Cannot start: ${x}.`)),
-    ...(problems.length ? [] : [el('label', { class: 'ack', for: fits.id }, fits, el('span', {}, `The battery on CH-${n} matches this type, number of cells and capacity.`))]),
+    ...(problems.length ? [] : [el('label', { class: 'ack', for: fits.id }, fits, el('span', {}, plan.counted ? `The battery on CH-${n} has ${plan.cells} cell${plan.cells > 1 ? 's' : ''} and matches this type and capacity.` : `The battery on CH-${n} matches this type, number of cells and capacity.`))]),
     el('div', { class: 'orders' }, el('button', { type: 'button', onclick: () => choosePanel(index, slot, program) }, 'Back'), problems.length === 0 && go));
   title.focus();
 }
 
-async function startNow(index: number, slot: number, program: Program): Promise<void> {
+async function startNow(index: number, slot: number, program: Program, cells: number): Promise<void> {
   const s = session;
   const mine = connection;
   const own = mine?.channels[index];
@@ -562,11 +628,11 @@ async function startNow(index: number, slot: number, program: Program): Promise<
   const n = index + 1;
   // Looked at once more: the battery may have been changed since the check was shown.
   const plan = planStart(s.original, slot, program, own.now);
-  if (plan.problems.length || own.seen?.state !== 'ready') { checkPanel(index, slot, program); return; }
+  if (plan.problems.length || plan.cells !== cells || own.seen?.state !== 'ready') { checkPanel(index, slot, program); return; }
   own.busy = 'start';
   own.problem = '';
   own.job = `${getDisplayName(s.original, slot).name || '(no name)'}: ${plan.rows.filter(([label]) => /^(Program|Charge to|Bring to|Discharge to)$/.test(label)).map(([label, value]) => (label === 'Program' ? value : `to ${value}`)).join(' ')}`;
-  own.cells = plan.rows.find(([label]) => label === 'Cells')?.[1] ?? '';
+  own.cells = plan.counted ? `${plan.cells}S` : plan.rows.find(([label]) => label === 'Cells')?.[1] ?? '';
   closePanel(n);
   const stop = byId(`stop-${n}`) as HTMLButtonElement;
   stop.disabled = false;
@@ -607,6 +673,7 @@ function liveView(): HTMLElement {
     el('p', { class: 'hint' }, usb && stops(usb)
       ? `Read about once a second. ${starts(usb) ? '' : 'Start on the charger. '}Stop works here only while this page is connected, so stay near the charger\u2019s own button and never leave a battery unattended.`
       : 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
+    el('p', { class: 'hint' }, 'The graphs hold what this page has read of a run. They are lost when you close or reload it, so save what you want to keep.'),
     el('p', { id: 'link-state', class: 'hint' }, 'Reading\u2026'),
     el('div', { id: 'live', class: 'channels' }, channelView(0), channelView(1)));
 }
@@ -1592,11 +1659,14 @@ function render(): void {
   if (!s) {
     app.className = '';
     app.replaceChildren(connection?.watching ? watchView(connection.watching) : startScreen());
+    const runs = savedRuns();
+    if (runs) app.prepend(runs);
     return;
   }
   app.className = 'workspace';
   const setup = !!s.setup && !!s.bak.charger.system;
-  app.replaceChildren(...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(s.live ? [liveView()] : setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));
+  const runs = savedRuns();
+  app.replaceChildren(...(runs ? [runs] : []), ...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(s.live ? [liveView()] : setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));
   const list = document.querySelector('.memories');
   if (list) list.scrollTop = scroll;
   const tabs = document.querySelector<HTMLElement>('.tabs');

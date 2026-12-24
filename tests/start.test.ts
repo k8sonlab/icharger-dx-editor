@@ -5,7 +5,7 @@ import { beyond, canBeStarted, planStart, type Program } from '../src/core/start
 import type { ChannelStatus } from '../src/core/usb.ts';
 import { syntheticBak } from './helpers.ts';
 
-const live = (outputV: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({ run: 0, error: 0, inputV: 12, outputV, currentA: 0, capacityMAh: 0, internalC: 25, externalC: 25, cellsMV: [], question: 0, timeS: 0, powerW: 0, cellsMOhm: [], packMOhm: 0, lineMOhm: 0, balancing: false, cycles: 0, ...over });
+const live = (outputV: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({ run: 0, error: 0, inputV: 12, outputV, currentA: 0, capacityMAh: 0, internalC: 25, externalC: 25, cellsMV: [], question: 0, timeS: 0, powerW: 0, cellsMOhm: [], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [], cycles: 0, ...over });
 
 function memory(fields: Record<string, number> = {}) {
   const bak = parseBak(syntheticBak());
@@ -37,6 +37,18 @@ test('Start: refused when the battery does not fit the memory', () => {
   refused(plan('charge', live(12.6, { cellsMV: [4200, 4200, 4200] }), { cells: 4 }), /balance lead shows 3 cells/);
   assert.match(plan('charge', live(15.6), { cells: 4 }).notes.join(), /No balance lead/);
   refused(plan('discharge', live(3.4)), /already at or below/);
+});
+
+test('Start: with Cells on Auto the balance lead gives the number', () => {
+  const p = plan('charge', live(11.6, { cellsMV: [3850, 3900, 3860] }), { cells: 0 });
+  assert.deepEqual(p.problems, []);
+  assert.deepEqual([p.cells, p.counted, p.limits.maxV], [3, true, 13.2]);
+  assert.ok(p.rows.some(([k, v]) => k === 'Cells' && v === '3S, counted from the balance lead'));
+  assert.ok(p.rows.some(([k, v]) => k === 'Measured now' && v === '11.60 V, 3.87 V per cell'));
+  // a cell that is not read, a cell far off, and no lead at all
+  refused(plan('charge', live(11.6, { cellsMV: [3850, 3900] }), { cells: 0 }), /does not add up/);
+  refused(plan('charge', live(11.6, { cellsMV: [4500, 3900, 3200] }), { cells: 0 }), /Cell 1 reads 4.50 V/);
+  refused(plan('charge', live(11.6), { cells: 0 }), /no balance lead/);
 });
 
 test('Start: refused for what can only be done on the charger', () => {
