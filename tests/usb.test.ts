@@ -7,155 +7,8 @@ import { FIELD_BY_KEY, fieldFor } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
 import { ChannelInUseError, MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, startNumberProblem, StartError, type ChannelStatus, type HidLink, type StartRequest } from '../src/core/usb.ts';
+import { FakeCharger } from './fake-charger.ts';
 import { syntheticSetupBak } from './helpers.ts';
-
-/**
- * A DX8 as far as reading and writing a memory goes, holding the synthetic backup. Records every write it receives.
- * As described by Junsi, 0x8C00 is a copy: reading it loads the stored memory, and only order 5 stores the copy.
- */
-class FakeCharger implements HidLink {
-  bak = syntheticSetupBak();
-  input = new Map<number, number>([[0, 0xa6], [7, 1109], [8, 1000], [9, 0xb4], [10, 0xc0]]);
-  selected = 2;
-  writes: [address: number, value: number][] = [];
-  replies: Uint8Array[] = [];
-  silent = false;
-  ignoreSelect = false;
-  chatter = false; // log reports between the answers
-  copy = new Uint8Array(MEMORY_BYTES);
-  listCopy = new Uint8Array(66);
-  onList: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the list does, then 'store'
-  unlocked = false;
-  channel = 0; // as selected for an order
-  onStop: 'stop' | 'ignore' = 'stop';
-  closesTo = 0; // status after a stop closes the message about the end
-  stopMs = 0; // how long a stop takes to show, up to a second on a real charger
-  program = 9;
-  started: string[] = []; // program, memory number and channel of each start
-  onStart: 'run' | 'ignore' | 'ask' = 'run';
-  startCurrent = 45; // in 10 mA
-  systemCopy = new Uint8Array(0xb4);
-  onSystem: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the setup does, then 'store'
-  requests = 0;
-  lostAt = Infinity; // nothing is answered from this request on; a write that is lost has still arrived
-  silentAfter = Infinity; // stops answering once it has received this many writes
-  onOrder: 'store' | 'ignore' | 'damage' = 'store';
-
-  constructor() {
-    for (const c of [0x100, 0x200]) {
-      this.input.set(c + 5, 11292); this.input.set(c + 9, 294);
-      for (let r = 19; r < 27; r++) this.input.set(c + r, 0x8000);
-    }
-  }
-
-  /** As seen on a DX8 before a storage without a balance lead. */
-  ask(channel: number, question = 18, run = 11): void { this.input.set(channel * 0x100 + 55, run); this.input.set(channel * 0x100 + 4, 0); this.input.set(channel * 0x100 + 57, question); }
-
-  private holding(a: number): number | null {
-    const word = (at: number) => this.bak[at]! | (this.bak[at + 1]! << 8);
-    if (a === 0x8000) return this.program;
-    if (a === 0x8001) return this.selected;
-    if (a === 0x8002) return this.channel;
-    if (a >= 0x8400 && a < 0x8400 + 90) {
-      this.systemCopy = this.bak.slice(0x200, 0x2b4);
-      return word(0x200 + (a - 0x8400) * 2);
-    }
-    if (a >= 0x8800 && a < 0x8800 + 33) this.listCopy = this.bak.slice(ORDER_OFFSET, ORDER_OFFSET + 66);
-    if (a >= 0x8800 && a < 0x8800 + 33) return word(ORDER_OFFSET + (a - 0x8800) * 2);
-    if (a >= 0x8c00 && a < 0x8c00 + 96) {
-      const at = RECORDS_OFFSET + this.selected * RECORD_SIZE;
-      this.copy = this.bak.slice(at, at + MEMORY_BYTES);
-      return word(at + (a - 0x8c00) * 2);
-    }
-    return null;
-  }
-
-  async send(q: Uint8Array): Promise<void> {
-    assert.equal(q.length, 64);
-    assert.equal(q[1], 0x30);
-    if (this.silent) return;
-    if (++this.requests >= this.lostAt) this.silent = true; // this one still arrives, but its answer does not
-    const fn = q[2]!;
-    const address = (q[3]! << 8) | q[4]!;
-    const count = q[6]!;
-    const answer = (...bytes: number[]) => {
-      if (this.silent) return;
-      const r = new Uint8Array(64);
-      r.set([bytes.length + 2, 0x30, ...bytes]);
-      if (this.chatter) this.replies.push(Uint8Array.of(40, 0x10, 1, ...new Array<number>(61).fill(0)));
-      this.replies.push(r);
-    };
-    if (fn === 0x10) {
-      assert.equal(q[0], 8 + count * 2);
-      assert.equal(q[7], count * 2);
-      assert.ok(count <= 28, 'more registers than fit in a report');
-      const values = Array.from({ length: count }, (_, i) => (q[8 + 2 * i]! << 8) | q[9 + 2 * i]!);
-      const value = values[0]!;
-      this.writes.push([address, value]);
-      if (address === 0x8001 && !this.ignoreSelect) this.selected = value;
-      if (address === 0x8000) this.program = value;
-      if (address === 0x8002) this.channel = value;
-      if (address === 0x8003) this.unlocked = value === 0x55aa;
-      if (address >= 0x8400 && address < 0x8800) values.forEach((v, i) => { this.systemCopy[(address - 0x8400 + i) * 2] = v & 0xff; this.systemCopy[(address - 0x8400 + i) * 2 + 1] = v >> 8; });
-      if (address >= 0x8c00) values.forEach((v, i) => { this.copy[(address - 0x8c00 + i) * 2] = v & 0xff; this.copy[(address - 0x8c00 + i) * 2 + 1] = v >> 8; });
-      if (address >= 0x8800 && address < 0x8c00) values.forEach((v, i) => { this.listCopy[(address - 0x8800 + i) * 2] = v & 0xff; this.listCopy[(address - 0x8800 + i) * 2 + 1] = v >> 8; });
-      if (address === 0x8004) assert.ok([0, 1, 3, 4, 5, 8, 9].includes(value), 'an order that this program must never give');
-      if (address === 0x8004 && !this.unlocked) { answer(fn | 0x80, 4); return; }
-      if (address === 0x8004 && value === 0 && this.onStop === 'stop') { // as seen on a DX12
-        const at = 0x100 * (this.channel + 1);
-        const act = () => {
-          const running = this.input.get(at + 55) !== 1;
-          if (this.input.get(at + 55) === 40) { this.input.set(at + 55, this.closesTo); return; }
-          this.input.set(at + 55, running ? 1 : 0);
-          this.input.set(at + 4, 0);
-          if (!running) this.input.set(at + 7, 0);
-        };
-        if (this.stopMs) setTimeout(act, this.stopMs); else act();
-      }
-      if (address === 0x8004 && value === 1) {
-        this.started.push(`${this.program},${this.selected},${this.channel}`);
-        if (this.onStart === 'run') {
-          const at = 0x100 * (this.channel + 1);
-          this.input.set(at + 55, this.startCurrent < 0 ? 13 : 7);
-          this.input.set(at + 4, this.startCurrent & 0xffff);
-        }
-        if (this.onStart === 'ask') this.ask(this.channel + 1);
-      }
-      if (address === 0x8004 && (value === 8 || value === 9)) {
-        const at = 0x100 * (this.channel + 1);
-        assert.ok([11, 12].includes(this.input.get(at + 55)!), 'an answer without a question');
-        this.input.set(at + 57, 0);
-        this.input.set(at + 55, value === 9 ? 1 : 13);
-        if (value === 8) this.input.set(at + 4, this.startCurrent & 0xffff);
-      }
-      if (address === 0x8004 && value === 3) {
-        const does = this.onSystem.shift() ?? 'store';
-        if (does === 'damage') this.systemCopy[0xa0]! ^= 1; // a byte that is no known setting
-        if (does !== 'ignore') this.bak.set(this.systemCopy, 0x200);
-      }
-      if (address === 0x8004 && value === 4) {
-        const does = this.onList.shift() ?? 'store';
-        if (does === 'damage') this.listCopy[2]! ^= 1;
-        if (does !== 'ignore') this.bak.set(this.listCopy, ORDER_OFFSET);
-      }
-      if (address === 0x8004 && value === 5) {
-        if (this.onOrder === 'damage') this.copy[0x62]! ^= 1;
-        if (this.onOrder !== 'ignore') this.bak.set(this.copy, RECORDS_OFFSET + this.selected * RECORD_SIZE);
-      }
-      if (this.writes.length >= this.silentAfter) { this.silent = true; return; }
-      answer(fn, q[3]!, q[4]!, 0, count);
-      return;
-    }
-    assert.equal(q[0], 7);
-    assert.ok(count <= 30, 'more registers than fit in a report');
-    const regs = Array.from({ length: count }, (_, i) => (fn === 4 ? this.input.get(address + i) ?? 0 : this.holding(address + i)));
-    if (regs.includes(null)) answer(fn | 0x80, 2);
-    else answer(fn, count * 2, ...regs.flatMap((v) => [v! >> 8, v! & 0xff]));
-  }
-
-  async receive(): Promise<Uint8Array | null> { return this.replies.shift() ?? null; }
-  drain(): void { this.replies = []; }
-}
 
 test('USB: a pull gives the same memories, order and setup as the backup of that charger', async () => {
   const fake = new FakeCharger();
@@ -217,6 +70,90 @@ test('USB: after a missing answer the connection is not used again', async () =>
   await assert.rejects(usb.info(), /did not answer/);
   fake.silent = false;
   await assert.rejects(usb.info(), /did not answer/);
+});
+
+test('USB: a pull asks again after a missed answer', async () => {
+  const clean = new FakeCharger();
+  const expected = await new UsbCharger(clean, 20).pull();
+  for (let n = 1; n <= clean.requests; n++) {
+    const fake = new FakeCharger();
+    fake.dropped = [n];
+    assert.deepEqual(await new UsbCharger(fake, 20).pull(), expected, `request ${n} unanswered`);
+    assert.equal(fake.selected, 2);
+    assert.ok(fake.writes.every(([address]) => address === 0x8001));
+  }
+});
+
+test('USB: odd and missing answers are logged, without the serial number', async () => {
+  const fake = new FakeCharger();
+  for (let r = 1; r <= 6; r++) fake.input.set(r, 0x5a5a);
+  const usb = new UsbCharger(fake, 20);
+  const log: string[] = [];
+  usb.log = (text) => log.push(text);
+  await usb.info();
+  await usb.channel(1);
+  await usb.channel(1);
+  fake.dropped = [fake.requests + 1];
+  await assert.rejects(usb.channel(1), /did not answer/);
+  await usb.recover();
+  assert.deepEqual(log.filter((l) => l.startsWith('CH-1')), ['CH-1 status 0, error 0, 0 cells (0 A, 0 V)']);
+  assert.ok(log.includes('No answer in 20 ms: read input 0x0100 x30'));
+  assert.ok(log.includes('The charger answers again'));
+  assert.ok(!/5a ?5a|23130/i.test(log.join('\n')));
+});
+
+test('USB: a request that cannot be sent counts as a missed answer', async () => {
+  const fake = new FakeCharger();
+  const usb = new UsbCharger(fake, 20);
+  await usb.info();
+  fake.send = () => Promise.reject(new Error('Failed to write the report'));
+  await assert.rejects(usb.channel(1), /could not be sent/);
+  assert.equal(usb.usable, false);
+});
+
+test('USB: Stop pressed while a pull waits out a missed answer still gets through', async () => {
+  const fake = new FakeCharger();
+  fake.dropped = [8];
+  const usb = new UsbCharger(fake, 1200, 10); // recovering takes longer than a stop used to wait
+  const pull = assert.rejects(usb.pull(), /did not answer/);
+  assert.equal((await usb.stopChannel(1)).run, 0);
+  await pull;
+  assert.equal(usb.usable, true);
+});
+
+test('USB: Stop pressed during the last try of a read still gets through', async () => {
+  const fake = new FakeCharger();
+  fake.dropped = [8, 10, 12]; // the read, and both times it is sent again
+  const usb = new UsbCharger(fake, 30, 10);
+  const send = fake.send.bind(fake);
+  let stop: Promise<ChannelStatus> | undefined;
+  fake.send = (q) => {
+    const sent = send(q);
+    if (fake.requests === 12) stop = usb.stopChannel(1);
+    return sent;
+  };
+  await assert.rejects(usb.pull(), /did not answer/);
+  assert.equal((await stop!).run, 0);
+  assert.equal(fake.writes.filter(([address]) => address === 0x8001).length, 0); // nothing selected while the Stop waited
+});
+
+test('USB: the log shows no memory contents of a write', async () => {
+  const fake = new FakeCharger();
+  const { old, next } = edit(fake);
+  const usb = new UsbCharger(fake, 20);
+  const log: string[] = [];
+  usb.log = (text) => log.push(text);
+  fake.silentAfter = 2; // the first block of the memory gets no answer
+  await assert.rejects(usb.writeMemory(1, old, next));
+  assert.ok(log.some((l) => /write 0x8c00 x28$/.test(l)), log.join('\n'));
+});
+
+test('USB: a pull gives up on a charger that stays silent', async () => {
+  const fake = new FakeCharger();
+  fake.lostAt = 5;
+  const usb = new UsbCharger(fake, 20);
+  await assert.rejects(usb.pull(), /did not answer/);
+  assert.equal(usb.usable, false);
 });
 
 test('USB: live values go on after a missed answer, but only with the same model', async () => {

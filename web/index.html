@@ -51,6 +51,15 @@
 </header>
 <p class="notice" id="notice" role="alert" hidden></p>
 <main id="app"></main>
+<details id="usb-log" class="usb-log" hidden>
+  <summary>USB debug log</summary>
+  <p class="hint">Odd, late and missing answers of the charger, and why a connection ended. No serial number or memory contents. Save it and attach it to a report.</p>
+  <div class="buttons">
+    <button type="button" id="usb-log-save">Save to a file</button>
+    <button type="button" id="usb-log-clear">Clear</button>
+  </div>
+  <pre></pre>
+</details>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <footer>
   <p><strong>K8sOnLab</strong> &copy; 2026 &middot; Unofficial tool, not affiliated with Junsi. Use at your own risk.</p>

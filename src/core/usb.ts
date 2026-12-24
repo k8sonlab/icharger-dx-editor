@@ -55,7 +55,7 @@ export interface HidLink {
   /** The next report, or null when none came in time. */
   receive(timeoutMs: number): Promise<Uint8Array | null>;
   /** Drops reports that arrived without being asked for. */
-  drain(): void;
+  drain(): Uint8Array[] | void; // the dropped reports, when the link can tell
 }
 
 export interface UsbInfo { deviceId: number; model: string | null; firmware: number; hardware: number; systemBytes: number; memoryBytes: number }
@@ -91,6 +91,22 @@ export interface ChannelStatus {
   cellsBalancing: boolean[]; // one for each of cellsMV
   cycles: number;
 }
+
+/** The start of a report, for the debug log. Never its data, which can hold the serial number. */
+const head = (r: Uint8Array) => Array.from(r.subarray(0, 4), (v) => v.toString(16).padStart(2, '0')).join(' ');
+
+const hex = (v: number) => `0x${v.toString(16).padStart(4, '0')}`;
+
+/** A request in words. */
+function asked(pdu: readonly number[]): string {
+  const address = (pdu[1]! << 8) | pdu[2]!;
+  const at = hex(address);
+  if (pdu[0] !== WRITE) return `read ${pdu[0] === READ_INPUT ? 'input' : 'holding'} ${at} x${pdu[4]}`;
+  // Only the control registers show their value. The others hold memories, the list and the setup.
+  return address < SYSTEM ? `write ${at} = ${(pdu[6]! << 8) | pdu[7]!}` : `write ${at} x${pdu[4]}`;
+}
+
+const SLOW_MS = 500; // an answer that took longer is worth a line in the log
 
 /** The profile of a device ID, if a charger with it has been read before. */
 const chargerOf = (deviceId: number): Charger | undefined => CHARGERS.find((c) => c.usb?.id === deviceId);
@@ -228,19 +244,30 @@ const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every(
 
 const s16 = (v: number) => (v >= 0x8000 ? v - 0x10000 : v);
 
+/** See UsbCharger.inspect(). `fn` 3 reads holding registers, 4 input registers. */
+export interface RawAccess {
+  read(fn: 3 | 4, address: number, count: number): Promise<number[]>;
+  selectMemory(slot: number): Promise<void>;
+}
+
 export class UsbCharger {
   private queue: Promise<unknown> = Promise.resolve();
   private failed: Error | null = null;
   private busy = false;
+  private reading = false; // true during a pull, when an unanswered request may be sent again
   private readonly link: HidLink;
   private readonly timeoutMs: number;
   private readonly settleMs: number; // how long a stop may take to show
   private runAllowed = false; // true only while startChannel() or answerQuestion() gives its order
   private readonly stops = [0, 0, 0]; // by channel: how often a stop was asked for
+  private waiting = 0; // stops that wait for a read to end
   /** Also stop and start on a model where that was not tried yet. For the first tests on a real charger only. */
   trial = false;
+  /** Told what was odd on the connection, for a debug log. Holds no serial number. */
+  log: (text: string) => void = () => {};
+  private readonly last: string[] = []; // by channel: the status last told to the log
 
-  constructor(link: HidLink, timeoutMs = 1500, settleMs = 4000) {
+  constructor(link: HidLink, timeoutMs = 3000, settleMs = 4000) {
     this.link = link;
     this.timeoutMs = timeoutMs;
     this.settleMs = settleMs;
@@ -252,7 +279,7 @@ export class UsbCharger {
   get usable(): boolean { return this.failed === null; }
 
   /**
-   * Tries to go on after a missed answer, for reading live values only. Waits until a late reply must have come, then asks
+   * Tries to go on after a missed answer, for reading only. Waits until a late reply must have come, then asks
    * who is there. False when there is still no answer, or another charger.
    */
   async recover(): Promise<boolean> {
@@ -261,9 +288,13 @@ export class UsbCharger {
     await new Promise((resolve) => setTimeout(resolve, this.timeoutMs));
     if (this.failed !== failure) return this.failed === null;
     this.failed = null;
+    const reading = this.reading;
+    this.reading = false; // this question is not asked again
     try {
-      if ((await this.info()).deviceId === this.known) return true;
-    } catch { /* told by the result */ }
+      if ((await this.info()).deviceId === this.known) { this.log('The charger answers again'); return true; }
+      this.log('Another charger answers');
+    } catch (e) { this.log(`Still no answer: ${(e as Error).message}`); }
+    finally { this.reading = reading; }
     this.failed = failure;
     return false;
   }
@@ -274,16 +305,32 @@ export class UsbCharger {
       if (this.failed) throw this.failed;
       const report = new Uint8Array(REPORT_SIZE);
       report.set([pdu.length + 2, FRAME_TYPE, ...pdu]);
-      this.link.drain();
-      await this.link.send(report);
-      const end = Date.now() + this.timeoutMs;
+      for (const r of this.link.drain() || []) {
+        if (r[1] === FRAME_TYPE) this.log(`A late or unasked answer was dropped before ${asked(pdu)}: ${head(r)}`);
+      }
+      const began = Date.now();
+      try { await this.link.send(report); } catch (e) {
+        this.log(`Could not send ${asked(pdu)}: ${(e as Error).message}`);
+        this.failed = new Error(`The request could not be sent to the charger (${(e as Error).message})`);
+        throw this.failed;
+      }
+      const end = began + this.timeoutMs;
+      let other = 0; // reports that are no answers
       for (let left = this.timeoutMs; left > 0; left = end - Date.now()) {
         const r = await this.link.receive(left);
         if (!r) break;
-        if (r.length < 4 || r[1] !== FRAME_TYPE) continue; // log output for other software
-        if (r[2] === (pdu[0]! | 0x80)) throw new Error(`The charger refused a request (code ${r[3]})`);
-        if (r[2] === pdu[0] && isReply(r)) return r;
+        if (r.length < 4 || r[1] !== FRAME_TYPE) { other++; continue; } // log output for other software
+        if (r[2] === (pdu[0]! | 0x80)) {
+          this.log(`Refused (code ${r[3]}): ${asked(pdu)}`);
+          throw new Error(`The charger refused a request (code ${r[3]})`);
+        }
+        if (r[2] === pdu[0] && isReply(r)) {
+          if (Date.now() - began >= SLOW_MS) this.log(`Slow answer, ${Date.now() - began} ms: ${asked(pdu)}`);
+          return r;
+        }
+        this.log(`An answer that does not fit ${asked(pdu)}: ${head(r)}`);
       }
+      this.log(`No answer in ${this.timeoutMs} ms: ${asked(pdu)}${other ? ` (${other} other reports came)` : ''}`);
       // A late reply could be taken for the answer to a later request, so this connection is not used again.
       this.failed = new Error('The charger did not answer. Unplug the cable, plug it in and connect again');
       throw this.failed;
@@ -293,12 +340,24 @@ export class UsbCharger {
     return result;
   }
 
+  /** During a pull, sends an unanswered request again, twice at most. Only for what does no harm twice: reads and the memory selection. */
+  private async again<T>(request: () => Promise<T>): Promise<T> {
+    for (let left = 2; ; left--) {
+      try { return await request(); } catch (e) {
+        // A waiting Stop goes first: the connection is recovered for it, and the request is not sent again.
+        // After the last try the connection is still recovered when a Stop needs it.
+        if (!this.reading || this.usable || (!left && !this.waiting) || !(await this.recover()) || this.waiting || !left) throw e;
+        this.log('Asking again');
+      }
+    }
+  }
+
   private async read(fn: number, address: number, count: number): Promise<number[]> {
     const out: number[] = [];
     while (out.length < count) {
       const n = Math.min(MAX_READ, count - out.length);
       const at = address + out.length;
-      const r = await this.exchange([fn, at >> 8, at & 0xff, 0, n], (x) => x[3] === n * 2 && x.length >= 4 + n * 2);
+      const r = await this.again(() => this.exchange([fn, at >> 8, at & 0xff, 0, n], (x) => x[3] === n * 2 && x.length >= 4 + n * 2));
       for (let i = 0; i < n; i++) out.push((r[4 + 2 * i]! << 8) | r[5 + 2 * i]!);
     }
     return out;
@@ -317,7 +376,8 @@ export class UsbCharger {
   }
 
   private async selectMemory(slot: number): Promise<void> {
-    await this.write(SELECT_MEMORY, [slot]);
+    if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_MEMORIES) throw new Error(`There is no memory ${slot}`);
+    await this.again(() => this.write(SELECT_MEMORY, [slot]));
     const [now] = await this.read(READ_HOLDING, SELECT_MEMORY, 1);
     if (now !== slot) throw new Error(`The charger did not select memory ${slot}`);
   }
@@ -332,10 +392,15 @@ export class UsbCharger {
   async channel(channel: number): Promise<ChannelStatus> {
     let r = await this.read(READ_INPUT, channel * 0x100, 58);
     // The charger now and then answers with its "no value" mark instead of a status.
-    for (let i = 0; i < 3 && r[55] === 0x8000; i++) r = await this.read(READ_INPUT, channel * 0x100, 58);
+    for (let i = 0; i < 3 && r[55] === 0x8000; i++) {
+      this.log(`CH-${channel} gave no status`);
+      r = await this.read(READ_INPUT, channel * 0x100, 58);
+    }
     if (r[55] === 0x8000) throw new Error(`Channel ${channel} gave no status`);
     const cells = Array.from({ length: 16 }, (_, i) => i).filter((i) => r[11 + i]! > 0 && r[11 + i]! < 6000);
     const mOhm = (v: number) => (v === 0x8000 ? 0 : v / 10);
+    const status = `status ${r[55]}, error ${r[56]}, ${cells.length} cells`;
+    if (status !== this.last[channel]) this.log(`CH-${channel} ${this.last[channel] = status} (${s16(r[4]!) / 100} A, ${r[6]! / 1000} V)`);
     return {
       run: r[55]!, error: r[56]!, inputV: r[5]! / 1000, outputV: r[6]! / 1000, currentA: s16(r[4]!) / 100,
       capacityMAh: ((r[8]! << 16) | r[7]!), internalC: s16(r[9]!) / 10, externalC: s16(r[10]!) / 10,
@@ -363,6 +428,35 @@ export class UsbCharger {
   }
 
   /**
+   * Plain register reads and the memory selection, for capture.ts. Nothing else runs meanwhile: a read or a selection
+   * in the middle of a write could change what gets stored.
+   */
+  inspect<T>(work: (raw: RawAccess) => Promise<T>): Promise<T> {
+    return this.alone(async () => {
+      let open = true;
+      const sent: Promise<unknown>[] = [];
+      const allow = <R>(op: () => Promise<R>): Promise<R> => {
+        if (!open) return Promise.reject(new Error('The inspection is over'));
+        const result = op();
+        sent.push(result.catch(() => {}));
+        return result;
+      };
+      try {
+        return await work({
+          read: (fn, address, count) => allow(async () => {
+            if (fn !== READ_HOLDING && fn !== READ_INPUT) throw new Error(`Function ${fn} does not read`);
+            return this.read(fn, address, count);
+          }),
+          selectMemory: (slot) => allow(() => this.selectMemory(slot)),
+        });
+      } finally {
+        open = false;
+        await Promise.all(sent); // also what was not waited for: nothing else may start before it is done
+      }
+    });
+  }
+
+  /**
    * Stops a channel (1 or 2) and waits until its current is 0. The results stay on the charger. Nothing is sent when it
    * is not running, because a second stop would clear them; `starting` says that status 1 is a start under way. Any
    * error means that the channel may still be running.
@@ -387,7 +481,11 @@ export class UsbCharger {
     if (channel !== 1 && channel !== 2) throw new Error(`There is no channel ${channel}`);
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     // Both channels may be stopped right after each other: wait for the first one instead of refusing.
-    for (const end = Date.now() + this.settleMs + 1000; this.busy && Date.now() < end;) await pause(20);
+    // A read under way may first have to wait out a missed answer and recover.
+    this.waiting++;
+    try {
+      for (const end = Date.now() + this.settleMs + 1000 + 3 * this.timeoutMs; this.busy && Date.now() < end;) await pause(20);
+    } finally { this.waiting--; }
     return this.alone(async () => {
       if (!this.mayUse(canStop, await this.info())) throw new Error('Stopping over USB is not supported for this charger or its firmware yet');
       let now = await this.channel(channel);
@@ -516,7 +614,12 @@ export class UsbCharger {
    */
   async pull(progress: (done: number, total: number) => void = () => {}, running = false): Promise<UsbSnapshot> {
     const odd: number[] = [];
-    try { return await this.alone(() => this.pullAll(progress, running, odd)); } catch (e) {
+    try {
+      return await this.alone(async () => {
+        this.reading = true;
+        try { return await this.pullAll(progress, running, odd); } finally { this.reading = false; }
+      });
+    } catch (e) {
       if (!odd.length || this.failed) throw e;
       const n = odd[0]!;
       const stopped = await this.stopChannel(n).then(() => true, () => false);
@@ -557,7 +660,8 @@ export class UsbCharger {
       }
     } finally {
       // Back to the memory that was selected; when the connection is gone there is nothing left to restore it on.
-      if (!this.failed) await this.selectMemory(selected!);
+      // A waiting Stop does not wait for this, which could take another missed answer and recovery.
+      if (!this.failed && !this.waiting) await this.selectMemory(selected!);
     }
     progress(count, count);
     const snapshot = { deviceId: info.deviceId, firmware: info.firmware, hardware: info.hardware, system, order, memories };
