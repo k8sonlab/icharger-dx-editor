@@ -40,6 +40,13 @@ button:disabled { opacity: .5; cursor: default; }
 .badge[hidden] { display: none; }
 #convert, #theme { padding: .42rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; font: inherit; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.top .actions { margin-left: auto; }
+.menu { position: fixed; inset: auto; margin: 0; min-width: 13rem; max-height: calc(100dvh - 5rem); overflow-y: auto; padding: .35rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+.menu-group { display: grid; gap: .15rem; }
+.menu-group + .menu-group { margin-top: .35rem; padding-top: .35rem; border-top: 1px solid var(--line); }
+#actions[hidden] + .menu-group { margin-top: 0; padding-top: 0; border-top: 0; }
+.menu button, .menu .button, .menu select { width: 100%; text-align: left; text-decoration: none; border-color: transparent; }
+.menu button:hover:not(:disabled), .menu .button:hover, .menu select:hover:not(:disabled) { border-color: transparent; background: var(--pick); }
 .notice { padding: .7rem 1.25rem; background: var(--bad-bg); color: var(--bad); }
 main { flex: 1; min-height: 0; }
 footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1.5rem; padding: .9rem 1.25rem; background: var(--panel); border-top: 1px solid var(--line); color: var(--soft); font-size: .85rem; }
@@ -246,7 +253,6 @@ a.button { text-decoration: none; }
 .help .care { padding: .6rem .8rem; border-radius: 6px; background: var(--changed-bg); color: var(--changed); font-weight: 600; }
 
 @media (max-width: 860px) {
-  #actions { display: contents; }
   .top .actions { gap: .35rem; }
   .top button, .top .button, #convert, #theme { padding: .35rem .6rem; font-size: .9rem; }
   .workspace { grid-template-columns: minmax(0, 1fr); padding: .75rem; }

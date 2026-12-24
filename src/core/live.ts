@@ -1,6 +1,6 @@
 // What a channel is doing, told from its run status over time. Browser-safe, no Node-only APIs.
 //
-// Seen on a DX12 (firmware 1.19): 0 ready, 1 a program is open but nothing runs, 7 charging, 13 discharging, 2 and 5 checks before a
+// Seen on a DX12 (firmware 1.19): 0 ready, 1 a program is open but nothing runs, 7 charging, 13 discharging, 17 balance only, 2 and 5 checks before a
 // program begins, 40 ended by itself (seen on a DX8), 41 stopped by an error. The error code stays after that, also in the next run, so only 41 tells. Status 1
 // comes both for a moment after a start and after a stop, so it only has a meaning together with what came before.
 
@@ -60,6 +60,7 @@ export function stateText(s: Seen, c: ChannelStatus): string {
   if (s.state === 'stopped') return 'Stopped';
   if (s.state === 'finished') return 'Finished';
   if (s.state === 'open') return 'Not running';
+  if (c.run === 17) return 'Balancing only'; // before the current: balancing moves some
   if (c.currentA > 0) return 'Charging';
   if (c.currentA < 0) return 'Discharging';
   if (hasFailed(c)) return 'Error';

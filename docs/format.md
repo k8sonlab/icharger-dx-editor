@@ -12,7 +12,7 @@ leaves them alone. After a deletion the old record can stay in the file, and its
 ## File map
 | Offset | Size | Content |
 |---|---|---|
-| 0x0000 | 0x50 | Header: magic/version bytes, 10-digit ASCII serial-like string at 0x10, ~15 u16 values near 0x8000 from 0x20 (possibly calibration offsets, unverified) |
+| 0x0000 | 0x50 | Header: magic/version bytes, the charger's serial number at 0x10 (10 ASCII digits, then zero; confirmed on one DX12 against its owner's number, not present in the Duo files seen), ~15 u16 values near 0x8000 from 0x20 (possibly calibration offsets, unverified) |
 | 0x0050 | | Padding |
 | 0x0200 | 0xB4 | Global settings block (partly decoded, see Charger setup) |
 | 0x0A00 | 2 + N | Order table: byte0 = record count N, byte1 = pad, then N bytes = display order of records |

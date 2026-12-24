@@ -11,26 +11,31 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><strong>Junsi iCharger Backup Editor</strong> <button type="button" class="beta" popovertarget="beta-info">Beta <span aria-hidden="true">&#9432;</span></button> <span id="filename"></span> <span id="device" class="badge" hidden></span></div>
+  <div class="brand"><strong>Junsi iCharger Backup Editor</strong> <button type="button" class="beta" popovertarget="beta-info">Beta <span aria-hidden="true">&#9432;</span></button> <span id="filename"></span> <span id="device" class="badge" hidden></span> <span id="serial" title="Serial number of the charger, from the file" hidden></span></div>
   <div class="actions">
-    <div class="actions" id="actions" hidden>
+    <button type="button" id="review" class="primary" hidden>Review and save</button>
+    <button type="button" id="menu-button" popovertarget="menu">Menu <span aria-hidden="true">&#9662;</span></button>
+  </div>
+  <div id="menu" class="menu" popover aria-label="Menu">
+    <div id="actions" class="menu-group" hidden>
       <!-- Filled from the open file: see render() in main.ts. -->
       <select id="convert" aria-label="Convert to another charger"></select>
-      <button type="button" id="close">Close</button>
       <button type="button" id="export-json">Export JSON</button>
       <button type="button" id="import-json">Import JSON</button>
       <input type="file" id="json-file" accept=".json,application/json" hidden>
       <button type="button" id="save-usb" hidden>Save USB backup</button>
       <button type="button" id="undo-write" hidden>Undo last write</button>
-      <button type="button" id="review" class="primary">Review and save</button>
+      <button type="button" id="close">Close file</button>
     </div>
-    <!-- A new tab, so that open edits and a USB connection are not lost. -->
-    <a class="button" href="./help.html" target="_blank" rel="noopener">Help</a>
-    <select id="theme" aria-label="Light or dark mode">
-      <option value="auto">Theme: Auto</option>
-      <option value="light">Theme: Light</option>
-      <option value="dark">Theme: Dark</option>
-    </select>
+    <div class="menu-group">
+      <!-- A new tab, so that open edits and a USB connection are not lost. -->
+      <a class="button" href="./help.html" target="_blank" rel="noopener">Help</a>
+      <select id="theme" aria-label="Light or dark mode">
+        <option value="auto">Theme: Auto</option>
+        <option value="light">Theme: Light</option>
+        <option value="dark">Theme: Dark</option>
+      </select>
+    </div>
   </div>
   <div id="beta-info" class="beta-info" popover aria-labelledby="beta-title">
     <h2 id="beta-title">This editor is in beta</h2>

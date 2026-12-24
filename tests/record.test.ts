@@ -5,7 +5,7 @@ import type { ChannelStatus } from '../src/core/usb.ts';
 
 const status = (timeS: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({
   run: 7, error: 0, inputV: 12, outputV: 3.8, currentA: 1, capacityMAh: 5, internalC: 30, externalC: 0, cellsMV: [3800, 3812],
-  question: 0, timeS, powerW: 3.8, cellsMOhm: [0, 0], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [false, true], cycles: 0, ...over,
+  question: 0, timeS, powerW: 3.8, cellsMOhm: [0, 0], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [false, true], cycles: 0, control: 0, ...over,
 });
 
 test('record: only a running channel is recorded, not what is left from the last run', () => {
