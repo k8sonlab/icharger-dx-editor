@@ -44,6 +44,20 @@ export function addSample(rec: Recording, c: ChannelStatus, now: number): Record
 /** Highest minus lowest cell, or null for fewer than two cells. */
 export const cellDifference = (s: Sample) => (s.cellsMV.length > 1 ? Math.max(...s.cellsMV) - Math.min(...s.cellsMV) : null);
 
+export interface Minute { minute: number; balancing: boolean[] } // of the charger's run time
+
+/** For each minute with a sample, which cells were balanced at some moment of it. */
+export function balancingByMinute(rec: Recording): Minute[] {
+  const out: Minute[] = [];
+  for (const s of rec) {
+    const minute = Math.floor(s.timeS / 60);
+    let last = out.at(-1);
+    if (!last || last.minute !== minute) out.push(last = { minute, balancing: [] });
+    for (let i = 0; i < s.cellsMV.length; i++) last.balancing[i] = last.balancing[i] === true || s.balancing[i] === true;
+  }
+  return out;
+}
+
 export function recordingCsv(rec: Recording): string {
   const cells = rec.reduce((n, s) => Math.max(n, s.cellsMV.length), 0);
   const head = ['time_s', 'voltage_V', 'current_A', 'capacity_mAh', 'charger_C', 'sensor_C', ...Array.from({ length: cells }, (_, i) => `cell${i + 1}_mV`), ...Array.from({ length: cells }, (_, i) => `cell${i + 1}_balancing`)];

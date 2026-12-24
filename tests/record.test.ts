@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_SAMPLES, addSample, cellDifference, recordingCsv, type Recording } from '../src/core/record.ts';
+import { MAX_SAMPLES, addSample, balancingByMinute, cellDifference, recordingCsv, type Recording } from '../src/core/record.ts';
 import type { ChannelStatus } from '../src/core/usb.ts';
 
 const status = (timeS: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({
@@ -38,4 +38,12 @@ test('record: CSV and the difference between cells', () => {
   assert.equal(cellDifference(rec[0]!), 12);
   assert.equal(cellDifference(rec[1]!), null);
   assert.equal(recordingCsv(rec), 'time_s,voltage_V,current_A,capacity_mAh,charger_C,sensor_C,cell1_mV,cell2_mV,cell1_balancing,cell2_balancing\r\n1.5,3.800,1.00,5,30.0,,3800,3812,0,1\r\n2.5,3.800,1.00,5,30.0,21.3,,,,\r\n');
+});
+
+test('record: balancing by minute lights a cell that balanced at any moment of it', () => {
+  let rec = addSample([], status(58, { cellsBalancing: [false, false] }), 58_000);
+  rec = addSample(rec, status(61, { cellsBalancing: [true, false] }), 61_000);
+  rec = addSample(rec, status(62, { cellsBalancing: [false, false] }), 62_000);
+  rec = addSample(rec, status(200, { cellsBalancing: [false, true] }), 200_000);
+  assert.deepEqual(balancingByMinute(rec), [{ minute: 0, balancing: [false, false] }, { minute: 1, balancing: [true, false] }, { minute: 3, balancing: [false, true] }]);
 });

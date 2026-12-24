@@ -1,7 +1,7 @@
 // Graphs of a recorded run: one small chart for each measure, on a shared time axis. Drawn as SVG; all styling is in
 // style.css, because the page's Content-Security-Policy refuses style attributes.
 
-import { cellDifference, type Recording, type Sample } from '../src/core/record.ts';
+import { balancingByMinute, cellDifference, type Recording, type Sample } from '../src/core/record.ts';
 import { timeText } from '../src/core/live.ts';
 
 const W = 480, H = 110, LEFT = 46, RIGHT = 8, TOP = 8, BOTTOM = 18;
@@ -11,8 +11,6 @@ const MAX_POINTS = 600;
 interface Measure {
   key: string; title: string; unit: string; digits: number; minSpan: number;
   value: (s: Sample) => number | null;
-  marked?: (s: Sample) => boolean; // drawn as a bar along the time axis, and named in the caption
-  range?: [low: number, high: number]; // instead of the lowest and highest value of this chart
 }
 const MEASURES: readonly Measure[] = [
   { key: 'voltage', title: 'Voltage', unit: 'V', digits: 2, value: (s) => s.voltageV, minSpan: 0.1 },
@@ -42,7 +40,7 @@ function stack(rec: Recording, cells: number, hover: number | null, onHover: (ti
   const first = rec[0]!.timeS;
   const span = Math.max(rec.at(-1)!.timeS - first, 10);
   const x = (t: number) => LEFT + ((t - first) / span) * (W - LEFT - RIGHT);
-  const shown = hover === null ? rec.at(-1)! : rec.reduce((a, b) => (Math.abs(b.timeS - hover) < Math.abs(a.timeS - hover) ? b : a));
+  const shown = at(rec, hover);
   const every = Math.ceil(rec.length / MAX_POINTS);
   const drawn = every === 1 ? rec : rec.filter((_, i) => i % every === 0 || i === rec.length - 1);
   const sum = (s: Sample, n: number) => s.cellsMV.slice(0, n).reduce((a, mv) => a + mv / 1000, 0);
@@ -67,13 +65,6 @@ function stack(rec: Recording, cells: number, hover: number | null, onHover: (ti
   const band = (part: Sample[], n: number) => (part.length < 2 ? '' : `M${line(part, n + 1).join('L')}L${line(part, n).reverse().join('L')}Z`);
   for (let n = 0; n < cells; n++) {
     root.append(svg('path', { d: parts.map((part) => band(part, n)).join(''), class: n % 2 ? 'band odd' : 'band' }));
-    // The times at which this cell was balanced, over all samples so that a short one is not left out.
-    let marked = '';
-    for (let i = 0; i + 1 < rec.length; i++) {
-      const pair = [rec[i]!, rec[i + 1]!];
-      if (pair[0]!.balancing[n] && pair[1]!.timeS - pair[0]!.timeS <= GAP_S) marked += band(pair, n);
-    }
-    if (marked) root.append(svg('path', { d: marked, class: 'band balancing' }));
   }
   for (let n = 0; n < cells; n++) {
     const mv = shown.cellsMV[n];
@@ -110,43 +101,77 @@ function figure(key: string, title: string, value: string, root: SVGElement): HT
   return box;
 }
 
-/** One chart for each cell, on the same scale, so that they can be compared. */
+/** The cells added up, with the time it shows. */
 export function drawCells(box: HTMLElement, rec: Recording, hover: number | null, onHover: (timeS: number | null) => void): void {
-  let low = Infinity, high = -Infinity, cells = 0;
-  for (const s of rec) {
-    cells = Math.max(cells, s.cellsMV.length);
-    for (const mv of s.cellsMV) { low = Math.min(low, mv / 1000); high = Math.max(high, mv / 1000); }
-  }
-  const summed = document.createElement('div');
-  if (cells > 1) summed.append(stack(rec, cells, hover, onHover));
-  draw(box, rec, hover, onHover, Array.from({ length: cells }, (_, i): Measure => ({
-    key: 'cell', title: `Cell ${i + 1}`, unit: 'V', digits: 3, minSpan: 0.05, range: [low, high],
-    value: (s) => (s.cellsMV[i] === undefined ? null : s.cellsMV[i] / 1000), marked: (s) => s.balancing[i] === true,
-  })));
-  box.querySelector('p')!.after(summed);
+  const cells = rec.reduce((n, s) => Math.max(n, s.cellsMV.length), 0);
+  const shown = at(rec, hover);
+  const when = document.createElement('p');
+  when.className = 'hint';
+  when.textContent = `${hover === null ? 'Latest, at' : 'At'} ${timeText(shown.timeS)}`;
+  // It scrolls sideways on a long run. It stays at the newest minute unless the person has scrolled back.
+  const old = box.querySelector('.dots');
+  const back = old && old.scrollLeft + old.clientWidth < old.scrollWidth - 4 ? old.scrollLeft : null;
+  const dots = matrix(rec, cells);
+  box.replaceChildren(when, stack(rec, cells, hover, onHover), dots);
+  const scroll = dots.querySelector('.dots')!;
+  scroll.scrollLeft = back ?? scroll.scrollWidth;
 }
+
+const DOT = 14, NAMES = 46;
+
+/** A row of dots for each cell, one dot a minute, lit when the cell was balanced in that minute. No dot without a reading. */
+function matrix(rec: Recording, cells: number): HTMLElement {
+  const minutes = balancingByMinute(rec);
+  const first = minutes[0]!.minute;
+  const width = (minutes.at(-1)!.minute - first + 1) * DOT;
+  const height = cells * DOT + 16;
+  const names = svg('svg', { width: NAMES, height, class: 'plot', 'aria-hidden': 'true' });
+  for (let n = 0; n < cells; n++) names.append(svg('text', { x: 0, y: n * DOT + 11, class: 'tick' }, `Cell ${n + 1}`));
+  const lit = Array.from({ length: cells }, (_, n) => `cell ${n + 1}: ${minutes.filter((m) => m.balancing[n]).length}`);
+  const root = svg('svg', { width, height, class: 'plot', role: 'img', 'aria-label': `Minutes of balancing, ${lit.join(', ')}` });
+  for (const m of minutes) {
+    const x = (m.minute - first) * DOT + DOT / 2;
+    m.balancing.forEach((on, n) => {
+      const dot = svg('circle', { cx: x, cy: n * DOT + DOT / 2, r: on ? 5 : 2.5, class: on ? 'lit' : 'unlit' });
+      dot.append(svg('title', {}, `Cell ${n + 1}, minute ${m.minute + 1}: ${on ? 'balancing' : 'not balancing'}`));
+      root.append(dot);
+    });
+    if (m.minute === first || (m.minute + 1) % 5 === 0) root.append(svg('text', { x, y: height - 3, class: 'tick middle' }, String(m.minute + 1)));
+  }
+  const scroll = document.createElement('div');
+  scroll.className = 'dots';
+  scroll.tabIndex = 0;
+  scroll.append(root);
+  const row = document.createElement('div');
+  row.className = 'matrix';
+  row.append(names, scroll);
+  const box = document.createElement('figure');
+  const caption = document.createElement('figcaption');
+  caption.textContent = 'Balancing, one dot a minute';
+  box.append(caption, row);
+  return box;
+}
+
+/** The sample under the pointer, or the latest one. */
+const at = (rec: Recording, hover: number | null) => (hover === null ? rec.at(-1)! : rec.reduce((a, b) => (Math.abs(b.timeS - hover) < Math.abs(a.timeS - hover) ? b : a)));
 
 /**
  * Draws the record into the box, replacing what is there. `hover` is the time under the pointer, or null; `onHover` is
  * told when it moves, so that every chart shows the same moment.
  */
 export function drawCharts(box: HTMLElement, rec: Recording, hover: number | null, onHover: (timeS: number | null) => void): void {
-  draw(box, rec, hover, onHover, MEASURES);
-}
-
-function draw(box: HTMLElement, rec: Recording, hover: number | null, onHover: (timeS: number | null) => void, measures: readonly Measure[]): void {
   const first = rec[0]!.timeS;
   const span = Math.max(rec.at(-1)!.timeS - first, 10);
   const x = (t: number) => LEFT + ((t - first) / span) * (W - LEFT - RIGHT);
-  const shown = hover === null ? rec.at(-1)! : rec.reduce((a, b) => (Math.abs(b.timeS - hover) < Math.abs(a.timeS - hover) ? b : a));
+  const shown = at(rec, hover);
   const every = Math.ceil(rec.length / MAX_POINTS);
   const drawn = every === 1 ? rec : rec.filter((_, i) => i % every === 0 || i === rec.length - 1);
 
-  const figures = measures.flatMap((m) => {
+  const figures = MEASURES.flatMap((m) => {
     const values = drawn.map(m.value);
     const real = values.filter((v): v is number => v !== null);
     if (!real.length) return [];
-    let [low, high] = m.range ?? [Math.min(...real), Math.max(...real)];
+    let low = Math.min(...real), high = Math.max(...real);
     if (high - low < m.minSpan) { const mid = (high + low) / 2; low = mid - m.minSpan / 2; high = mid + m.minSpan / 2; if (low < 0 && Math.min(...real) >= 0) { low = 0; high = m.minSpan; } }
     const by = step(high - low);
     low = Math.floor(low / by) * by;
@@ -173,22 +198,11 @@ function draw(box: HTMLElement, rec: Recording, hover: number | null, onHover: (
       before = s.timeS;
     });
     root.append(svg('path', { d, class: 'series' }));
-    if (m.marked) {
-      // Over all samples, not only the drawn ones, so that a short moment of balancing is not left out.
-      let bar = '';
-      rec.forEach((s, i) => {
-        if (!m.marked!(s)) return;
-        const next = rec[i + 1];
-        const end = next && next.timeS - s.timeS <= GAP_S ? next.timeS : s.timeS;
-        bar += `M${x(s.timeS).toFixed(1)} ${H - BOTTOM}H${Math.max(x(end), x(s.timeS) + 1).toFixed(1)}`;
-      });
-      if (bar) root.append(svg('path', { d: bar, class: 'marked' }));
-    }
-    const at = m.value(shown);
+    const now = m.value(shown);
     if (hover !== null) root.append(svg('line', { x1: x(shown.timeS), x2: x(shown.timeS), y1: TOP, y2: H - BOTTOM, class: 'cross' }));
-    if (at !== null) root.append(svg('circle', { cx: x(shown.timeS), cy: y(at), r: 4, class: 'dot' }));
+    if (now !== null) root.append(svg('circle', { cx: x(shown.timeS), cy: y(now), r: 4, class: 'dot' }));
     pointAt(root, first, span, onHover);
-    return [figure(m.key, `${m.title} (${m.unit})`, at === null ? '' : `${m.marked?.(shown) ? 'Balancing \u00B7 ' : ''}${at.toFixed(m.digits)} ${m.unit}`, root)];
+    return [figure(m.key, `${m.title} (${m.unit})`, now === null ? '' : `${now.toFixed(m.digits)} ${m.unit}`, root)];
   });
 
   const when = document.createElement('p');

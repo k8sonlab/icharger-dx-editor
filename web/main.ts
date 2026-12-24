@@ -331,12 +331,12 @@ function graphSwitch(index: number): HTMLElement {
   return el('label', { class: 'graph-on', for: box.id }, box, `Live graph of CH-${n}`);
 }
 
-/** Each cell's voltage over the run, and when it was balanced. Opens on a click. */
+/** The cells added up over the run. Opens on a click. */
 function cellDetail(index: number): HTMLElement {
   const n = index + 1;
   const detail = el('details', { class: 'cell-detail', id: `detail-${n}`, hidden: true },
     el('summary', {}, `Cell details of CH-${n}`),
-    el('p', { class: 'hint' }, 'The first chart adds the cells on top of each other. Amber shows when the charger reported a cell as balancing. Not tried on a charger yet, so compare with its screen.'),
+    el('p', { class: 'hint' }, 'The cells are added on top of each other, up to the pack voltage. In the dots below, a large one is a minute in which the charger reported the cell as balancing; that was not tried on a charger yet.'),
     el('div', { id: `cell-charts-${n}` }));
   detail.addEventListener('toggle', () => showGraph(index));
   return detail;

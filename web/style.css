@@ -160,9 +160,13 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .cell-detail figcaption span, .cell-detail p { font-variant-numeric: tabular-nums; }
 .plot .band { fill: var(--accent); fill-opacity: .75; stroke: var(--panel); stroke-width: 1; }
 .plot .band.odd { fill-opacity: .45; }
-.plot .band.balancing { fill: var(--changed); fill-opacity: 1; stroke: none; }
 .plot .band-name { fill: var(--ink); font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 3; }
-.plot .marked { fill: none; stroke: var(--changed); stroke-width: 5; }
+.matrix { display: flex; align-items: flex-start; margin-top: .3rem; }
+.matrix .plot { flex: none; width: revert-layer; }
+.dots { flex: 1; min-width: 0; overflow-x: auto; }
+.plot .lit { fill: var(--accent); }
+.plot .unlit { fill: var(--line); }
+.plot .middle { text-anchor: middle; }
 .graph { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin: .5rem .6rem 0; padding-top: .5rem; border-top: 1px solid var(--line); }
 .graph .hint { margin: 0; font-variant-numeric: tabular-nums; }
 .graph figure { margin: .4rem 0 0; }
