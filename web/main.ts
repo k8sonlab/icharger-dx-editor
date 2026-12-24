@@ -1,6 +1,7 @@
 // Web editor. Everything runs in the browser: the file is read, edited and saved locally.
 // The forms are generated from src/core/fields.ts, so a newly mapped setting needs no change here.
 
+import './frame.ts'; // first, so that nothing else runs in a frame
 import {
   BATTERY_TYPES, VOLTAGES, FIELDS, FIELD_BY_KEY, TABS, displayNumber, findOption, formatValue, valueProblem, isActive, appliesTo, fieldFor, EXTRA_CHOICE,
   type BatteryType, type FieldDef, type Tab,

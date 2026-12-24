@@ -22,9 +22,12 @@ import { applyCsv, exportCsv } from './core/csv.ts';
 import { applyJson, exportJson } from './core/json.ts';
 import { isKnownCharger } from './core/review.ts';
 
+/** Text from a file can hold bytes that a terminal obeys, such as one that clears the screen. */
+const printable = (text: string) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, '?');
+
 function load(path: string) {
   const bak = parseBak(new Uint8Array(readFileSync(path)));
-  for (const w of bak.warnings) console.warn(`warning: ${w}`);
+  for (const w of bak.warnings) console.warn(`warning: ${printable(w)}`);
   if (bak.charger.untried && !bak.charger.viewOnly) console.warn(`warning: no edited ${bak.charger.name} file has been restored on a charger yet`);
   return bak;
 }
@@ -58,7 +61,7 @@ function main(argv: string[]): void {
       console.log(`records: ${bak.recordCount}, display order: [${bak.order.join(', ')}]`);
       for (const r of listRecords(bak)) {
         const vals = FIELDS.map((f) => `${f.key}=${getField(bak, r.slot, f).toFixed(f.decimals)}`).join(' ');
-        console.log(`#${r.slot} ${r.builtIn ? '[built-in]' : '[user]    '} ${r.name}${r.nameGuessed ? ' (first letter guessed)' : ''}\n    ${vals}`);
+        console.log(`#${r.slot} ${r.builtIn ? '[built-in]' : '[user]    '} ${printable(r.name)}${r.nameGuessed ? ' (first letter guessed)' : ''}\n    ${vals}`);
       }
       break;
     }
@@ -76,7 +79,7 @@ function main(argv: string[]): void {
       if (!inp || !csv || !out) usage();
       const bak = loadToEdit(inp);
       const changes = (isJson(csv) ? applyJson : applyCsv)(bak, readFileSync(csv, 'utf8'));
-      for (const c of changes) console.log(`${c.slot === null ? 'setup' : `slot ${c.slot}`} ${c.column}: ${c.from} -> ${c.to}`);
+      for (const c of changes) console.log(printable(`${c.slot === null ? 'setup' : `slot ${c.slot}`} ${c.column}: ${c.from} -> ${c.to}`));
       console.log(`${changes.length} change(s)`);
       safeWrite(out, bak.bytes, [inp, csv], force);
       console.log(`wrote ${out}. Check values on the charger before using a battery.`);
@@ -97,7 +100,7 @@ function main(argv: string[]): void {
           const have = getDisplayName(bak, slot).name;
           if (text === have) continue; // rewriting the name area would clear bytes after the name
           setName(bak, slot, text);
-          console.log(`slot ${slot} name: ${have} -> ${text}`);
+          console.log(`slot ${slot} name: ${printable(have)} -> ${text}`);
           continue;
         }
         if (key === 'battery_type') {
@@ -152,7 +155,7 @@ function main(argv: string[]): void {
       for (const slot of slots) {
         const c = plan.find((x) => x.slot === slot);
         if (!c) throw new Error(`No memory in slot ${slot}`);
-        console.log(`slot ${slot} ${c.name} (${c.type}): ${c.problems.length ? `cannot be converted: ${c.problems.join('; ')}` : c.notes.join('; ') || 'ok'}`);
+        console.log(printable(`slot ${slot} ${c.name} (${c.type}): ${c.problems.length ? `cannot be converted: ${c.problems.join('; ')}` : c.notes.join('; ') || 'ok'}`));
       }
       const able = plan.filter((c) => !c.problems.length && slots.includes(c.slot)).map((c) => c.slot);
       if (able.length < slots.length) throw new Error(`Nothing written. To convert the others, list their slots: ${able.join(' ')}`);
@@ -187,6 +190,6 @@ function usage(): never {
 try {
   main(process.argv.slice(2));
 } catch (e) {
-  console.error(`error: ${(e as Error).message}`);
+  console.error(`error: ${printable((e as Error).message)}`);
   process.exit(1);
 }

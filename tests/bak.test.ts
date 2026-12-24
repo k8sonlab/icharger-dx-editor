@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { diffBytes, getField, getName, getDisplayName, listRecords, parseBak, setField, setName, addMemory, moveInOrder, recordOffset, serialNumber } from '../src/core/bak.ts';
 import { FIELD_BY_KEY } from '../src/core/fields.ts';
-import { applyCsv, exportCsv } from '../src/core/csv.ts';
+import { applyCsv, exportCsv, parseCsv } from '../src/core/csv.ts';
 import { syntheticBak } from './helpers.ts';
 
 const same = (a: Uint8Array, b: Uint8Array) => assert.equal(diffBytes(a, b).length, 0);
@@ -250,6 +250,20 @@ test('guessed first letter is display-only', () => {
   assert.equal(applyCsv(renamed, csv.replace('LiPo_test', 'LiPo_new')).length, 1);
   assert.equal(listRecords(renamed)[1]!.name, 'LiPo_new');
   assert.equal(renamed.bytes[0x1300 + 3], 0x69); // letters are not shifted
+});
+
+test('csv export writes no memory name a spreadsheet would run, and import takes the guard off', () => {
+  for (const name of ['=1+1', '+1', '-10C', '@x', "'=x", 'a;=1']) {
+    const bak = parseBak(syntheticBak());
+    setName(bak, 0, name);
+    const csv = exportCsv(bak);
+    const cell = parseCsv(csv)[1]![2]!;
+    assert.equal(cell, name.startsWith('a') ? name : `'${name}`);
+    assert.deepEqual(applyCsv(bak, csv), []); // unedited: nothing changes
+    const other = parseBak(syntheticBak());
+    applyCsv(other, csv);
+    assert.equal(getName(other, 0), name);
+  }
 });
 
 test('csv import applies edits and rejects bad values', () => {
