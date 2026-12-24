@@ -69,6 +69,7 @@ let writing = false; // a memory is being written: no live values, and no leavin
 let recordings: Recording[] = [[], []];
 let recordedFrom = 0; // the device ID of the charger they came from
 const hovered: (number | null)[] = [null, null];
+const graphShown = [true, true]; // the checkbox of each channel; a hidden graph is still recorded
 
 /** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
 interface LiveChannel { seen: Seen | null; busy: 'start' | 'stop' | 'clear' | null; problem: string; now: ChannelStatus | null; job: string /* what was started from here */; cells: string /* set in its memory */; reply: string /* to the last question */ }
@@ -323,6 +324,13 @@ function linkState(text: string, ok: boolean): void {
   line.className = ok ? 'hint' : 'hint bad';
 }
 
+function graphSwitch(index: number): HTMLElement {
+  const n = index + 1;
+  const box = el('input', { type: 'checkbox', id: `graph-on-${n}`, checked: graphShown[index] });
+  box.addEventListener('change', () => { graphShown[index] = box.checked; showGraph(index); });
+  return el('label', { class: 'graph-on', for: box.id }, box, `Live graph of CH-${n}`);
+}
+
 /** The part of the page for one channel. Its buttons stay in place: they are switched on and off, never replaced. */
 function channelView(index: number): HTMLElement {
   const usb = session?.usb ?? connection?.watching;
@@ -340,6 +348,7 @@ function channelView(index: number): HTMLElement {
       el('button', { type: 'button', id: `stop-${n}`, class: 'stop', disabled: true, 'aria-label': `Stop channel ${n}`, onclick: () => void order(index, 'stop') }, 'Stop'),
       el('button', { type: 'button', id: `clear-${n}`, disabled: true, 'aria-label': `Clear the results of channel ${n}`, onclick: () => void order(index, 'clear') }, 'Clear results')),
     el('p', { class: 'hint bad', id: `problem-${n}`, role: 'alert' }),
+    graphSwitch(index),
     el('div', { class: 'graph', id: `graph-${n}`, role: 'group', 'aria-label': `Graphs of channel ${n}`, hidden: true },
       el('div', { id: `charts-${n}` }),
       el('button', { type: 'button', id: `csv-${n}`, 'aria-label': `Save the graph values of channel ${n} as CSV`, onclick: () => saveCsv(index) }, 'Save as CSV')));
@@ -406,7 +415,7 @@ function showGraph(index: number): void {
   const rec = recordings[index]!;
   const box = document.getElementById(`graph-${n}`);
   if (!box) return;
-  box.hidden = rec.length < 2;
+  box.hidden = !graphShown[index] || rec.length < 2;
   if (box.hidden) return;
   drawCharts(byId(`charts-${n}`), rec, hovered[index]!, (timeS) => { hovered[index] = timeS; showGraph(index); });
 }

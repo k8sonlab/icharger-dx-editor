@@ -152,6 +152,7 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .channel > .hint { margin: .2rem .6rem; }
 .channel .row { grid-template-columns: minmax(0, 1fr); }
 .channel .row > label { padding-top: 0; }
+.graph-on { display: flex; align-items: center; gap: .45rem; margin: .5rem .6rem 0; width: fit-content; cursor: pointer; }
 .graph { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin: .5rem .6rem 0; padding-top: .5rem; border-top: 1px solid var(--line); }
 .graph .hint { margin: 0; font-variant-numeric: tabular-nums; }
 .graph figure { margin: .4rem 0 0; }
