@@ -63,9 +63,8 @@ All under your prefix (default `icharger`). Channels are `ch/1` and `ch/2`.
 | `memory/SLOT` | yes | one memory with all its settings; emptied when the slot is free |
 
 `control_status` is the number of what limits the channel, and `control` its name on the charger's screen: `O.CV` 1,
-`B.CV` 2, `O.CC` 3, `C.CP` 4, `C.TP` 5, `I.CV` 6, `I.CC` 7, `I.CP` 8, `O.C0` 9, `O.CP` 10, `C.BL` 11, `O.PC` 12. Only 2,
-3 and 4 have been seen on a charger; the other nine follow the order of the table in the X8 manual, so go by the number
-until you have seen them. `control` is `null` for 0, for a higher number and when nothing runs.
+`B.CV` 2, `O.CC` 3, `C.CP` 4, `C.TP` 5, `I.CV` 6, `I.CC` 7, `I.CP` 8, `O.C0` 9, `O.CP` 10, `C.BL` 11, `O.PC` 12 (2, 3 and 4
+read off a charger, the rest from the order of the table in the X8 manual, which the owner takes as right). `control` is `null` for 0, for a higher number and when nothing runs.
 
 Events that happen while the server cannot be reached are kept (the last 32) and sent afterwards. `cmd/` is reserved for
 commands; nothing listens there yet.

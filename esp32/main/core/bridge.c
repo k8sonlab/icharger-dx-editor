@@ -134,7 +134,7 @@ static int next_state(const chg_channel_track_t *t, const chg_status_t *s, uint3
 
 /**
  * The number of the limit that holds the channel back, and its name on the charger. 2, 3 and 4 were read off a screen by
- * the owner; the other names follow the order of the table in the X8 manual and have not been seen.
+ * the owner; the others follow the order of the table in the X8 manual, which the owner takes as right.
  */
 static void control_values(json_t *j, int state, uint16_t control) {
   static const char *const NAME[] = { NULL, "O.CV", "B.CV", "O.CC", "C.CP", "C.TP", "I.CV", "I.CC", "I.CP", "O.C0", "O.CP", "C.BL", "O.PC" };
