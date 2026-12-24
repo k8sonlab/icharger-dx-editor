@@ -496,7 +496,8 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   // The charger's own numbers, to report when something looks wrong. An unknown status is only a number anyway.
   const code = byId(`state-${n}`).textContent!.startsWith('Status ') ? 'not known here yet' : `status ${c.run}`;
   // Only with current: it says what limits it, and not every number has a name yet.
-  byId(`code-${n}`).textContent = c.currentA !== 0 && c.control !== null ? `${code}, ${controlText(c.control)}` : code;
+  const limit = c.currentA !== 0 && c.control !== null ? controlText(c.control) : '';
+  byId(`code-${n}`).textContent = limit ? `${code}, ${limit}` : code;
   const finished = byId(`finished-${n}`);
   finished.hidden = own.seen.state !== 'finished';
   const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}. Clear the results to use it again.`;
