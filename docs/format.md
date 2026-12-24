@@ -1,37 +1,13 @@
-# DX8 .bak format (reverse-engineered)
+# iCharger .bak format (reverse-engineered)
 
-All findings come from one DX8 on firmware 1.19. Other firmware versions have not been checked.
+The layout was worked out on one DX8 with firmware 1.19, and is described first for it. What differs on the other
+chargers is in their own sections below. Little-endian. Erased flash reads 0xFF. The layout may change between
+firmware versions. The USB interface is in `docs/usb.md`.
 
 Creating a memory on the charger (seen once, a copy of the built-in LiPo): the record is written after the last
 one, the count at 0x0A00 goes up by one, the new slot is listed right after its source, the marker is `AA 55`
 and the name is written in full. Header bytes 0x1B-0x1D also changed; their meaning is unknown and the tool
 leaves them alone. After a deletion the old record can stay in the file, and its slot is missing from the order table, so the slots can have gaps.
-
-Status: partial. Derived from one 23,040-byte backup (checked against the owner's DX8_SAVE1.bak on 2026-11-08: 14 records, byte-identical CSV round trip). Little-endian. Erased flash reads 0xFF.
-Verify against your charger firmware (manual mentions v1.17); the layout may change between versions.
-
-## DX12
-From one backup (firmware 1.19, 2026-12-23). Size, order table, record layout and type numbers are the DX8's: all ten built-in memories are byte for byte the DX8 defaults.
-
-- Header: the first two bytes are 0E 76 (DX8: E6 75); 55 04 E8 03 follow as on the DX8. This is how the model is told apart.
-- Global block at 0x200: the DX8 positions hold the DX12 manual's limits (1200 W charge and 50 W discharge per channel; input 11.0 V, 65.0 A, 1700 W), so the setup is read the same way.
-- Limits (DX12 manual V1.0.3): lithium and NiZn 12S, Pb 20S, LiHV charge 4.45 V, NiMH and NiCd discharge and Power output 50 V, log interval from 0.2 s. Currents stay at 30 A; the manual's 50 A is for synchronous mode only.
-- Not checked: restoring a written file on a DX12, and USB.
-
-## DX6 (assumed, no file seen)
-Assumed to be the DX8 and DX12 layout. Header worked out as D2 75 55 04 E8 03: the first two bytes, read low byte first, are 30182 on the DX8 and 30222 on the DX12, ten per cell, giving 30162 for 6S. A file with any other header opens view only. Limits from the DX6 manual V1.0.2 (6S, Pb 12S, 32 A, 900 W charge and 40 W discharge per channel, input 9-33 V, Power output 28 V). One DX6 backup would settle the header and layout.
-
-## 406 Duo and 4010 Duo
-From one backup of each (2026-12-23). Size, order table, record layout, name handling and field offsets match the DX8 as far as checked: built-in memories hold the same defaults, and cell counts, capacities and currents agree with the memory names.
-
-- The model name is null-terminated ASCII at 0x0E0A (`406DUO`, `4010DUO`), followed at 0x0E1A by what looks like the firmware build date.
-- Battery type (+0x3D): 0 LiPo, 1 LiIo, 2 LiFe, 3 NiMH, 4 NiCd, 5 Pb, 6 NiZn, 7 LiHV. There is no LTO.
-- 0x0000-0x01FF holds another table than the DX8 header. Not decoded.
-- Limits differ from the DX8 (40 A, more or fewer cells). Those from the manuals (406DUO V1.2.0, 4010DUO V2.5, at icharger.pl) are in the profiles. Both backups hold things their manual lacks (LiHV, cycle mode 4), so their firmware is newer.
-- Each model is a profile in `src/core/chargers.ts` (how to recognise it, type numbers, limits that differ).
-- Conversion (`src/core/convert.ts`) adds copies of the target's own memories and writes only known settings into them. Battery types and values the target does not take are refused.
-- The u16 at 0x0E00 (also at 0x0002) reads as the firmware version: 2109 in both 2.19 backups (builds `Jul  9 2020 16:43:26` on the 406, `16:14:34` on the 4010) and 2108 in the older 406 one (`Dec 12 2016`, taken to be 2.18).
-- Editable, on those three builds only. Not checked by a one-setting diff or a restore on either charger.
 
 ## File map
 | Offset | Size | Content |
@@ -77,14 +53,12 @@ Fields are packed: 16-bit values can sit at odd offsets (for example +0x8F). Set
 - +0xBC: constant tail `05 00 00 ff`, then 0xFF padding.
 - Other bytes: mostly identical across records. Preserved untouched.
 
-Voltage tables repeat for other chemistries inside every record, so the same layout serves all chemistries and field meaning depends on the battery type (+0x3D). Where Ni* and Pb values live is not yet mapped.
-
-Charge mode (Slow / Normal / Fast / User / Not Balance) is not located yet. Hints: +0x41 is 1 in the two "Unbal" memories; +0x4F is 1 only in the custom 1.2 Ah memory, which uses slow balance.
+Voltage tables repeat for the other chemistries inside every record, so one layout serves all of them and the meaning of a field depends on the battery type (+0x3D).
 
 Header byte 0x1B went from 0x00 to 0x0F in every backup saved after a charger-side change; meaning unknown. A stray byte appeared at +0x14 of record 10's name area in the options save.
 
 ## Charger setup (global block, DX8)
-Offsets from the start of the file, u16 little-endian unless noted. The table is `src/core/system.ts`. Worked out from one DX8 state, the manual's ranges and the defaults in the Duo files; the owner found the values read this way on the Temp. & Fans, Output Power and Input Limit screens. Writing them has not been restore-tested.
+Offsets from the start of the file, u16 little-endian unless noted. The table is `src/core/system.ts`. Worked out from one DX8 state, the manual's ranges and the defaults in the Duo files; the owner found the values read this way on the Temp. & Fans, Output Power and Input Limit screens. Restoring a `.bak` with changed setup values has not been tried. Over USB, one value was written on a DX8 and on a DX12.
 
 - 0x202 shut down temperature, 0x204 fan on temperature, 0x206 power reduce temperature (stored positive: 100 = -10 C), all in 0.1 C. 0x20A fan off delay in minutes.
 - Four input sources of 18 bytes at 0x230, 0x242, 0x254, 0x266: low voltage limit (0.1 V), current limit (0.1 A), charge power (W), regenerative on/off, regen voltage (0.1 V), regen current (0.1 A), regen power (W), regen capacity (u32 mAh, 0 = Ignore).
@@ -95,6 +69,29 @@ Offsets from the start of the file, u16 little-endian unless noted. The table is
 - LCD screen: 0x20C contrast, 0x20E brightness (0 to 32, default 16). Contrast 16 to 6 and brightness 16 to 0 were seen; brightness's top of 32 is assumed.
 - Not located: the selected input source.
 - Header: bytes 0x06-0x0F changed after a configuration was loaded on the charger (seen twice). Only 0x00-0x05 are used to recognise a DX8.
+
+## DX12
+From one backup (firmware 1.19, 2026-12-23). Size, order table, record layout and type numbers are the DX8's: all ten built-in memories are byte for byte the DX8 defaults.
+
+- Header: the first two bytes are 0E 76 (DX8: E6 75); 55 04 E8 03 follow as on the DX8. This is how the model is told apart.
+- Global block at 0x200: the DX8 positions hold the DX12 manual's limits (1200 W charge and 50 W discharge per channel; input 11.0 V, 65.0 A, 1700 W), so the setup is read the same way.
+- Limits (DX12 manual V1.0.3): lithium and NiZn 12S, Pb 20S, LiHV charge 4.45 V, NiMH and NiCd discharge and Power output 50 V, log interval from 0.2 s. Currents stay at 30 A; the manual's 50 A is for synchronous mode only.
+- Not checked: restoring a written file on a DX12. USB was tried, see `docs/usb.md`.
+
+## DX6 (assumed, no file seen)
+Assumed to be the DX8 and DX12 layout. Header worked out as D2 75 55 04 E8 03: the first two bytes, read low byte first, are 30182 on the DX8 and 30222 on the DX12, ten per cell, giving 30162 for 6S. A file with any other header opens view only. Limits from the DX6 manual V1.0.2 (6S, Pb 12S, 32 A, 900 W charge and 40 W discharge per channel, input 9-33 V, Power output 28 V). One DX6 backup would settle the header and layout.
+
+## 406 Duo and 4010 Duo
+From one backup of each (2026-12-23). Size, order table, record layout, name handling and field offsets match the DX8 as far as checked: built-in memories hold the same defaults, and cell counts, capacities and currents agree with the memory names.
+
+- The model name is null-terminated ASCII at 0x0E0A (`406DUO`, `4010DUO`), followed at 0x0E1A by what looks like the firmware build date.
+- Battery type (+0x3D): 0 LiPo, 1 LiIo, 2 LiFe, 3 NiMH, 4 NiCd, 5 Pb, 6 NiZn, 7 LiHV. There is no LTO.
+- 0x0000-0x01FF holds another table than the DX8 header. Not decoded.
+- Limits differ from the DX8 (40 A, more or fewer cells). Those from the manuals (406DUO V1.2.0, 4010DUO V2.5, at icharger.pl) are in the profiles. Both backups hold things their manual lacks (LiHV, cycle mode 4), so their firmware is newer.
+- Each model is a profile in `src/core/chargers.ts` (how to recognise it, type numbers, limits that differ).
+- Conversion (`src/core/convert.ts`) adds copies of the target's own memories and writes only known settings into them. Battery types and values the target does not take are refused.
+- The u16 at 0x0E00 (also at 0x0002) reads as the firmware version: 2109 in both 2.19 backups (builds `Jul  9 2020 16:43:26` on the 406, `16:14:34` on the 4010) and 2108 in the older 406 one (`Dec 12 2016`, taken to be 2.18).
+- Editable, on those three builds only. Not checked by a one-setting diff or a restore on either charger.
 
 ## Not known
 - Checksum: none seen, not proven absent.

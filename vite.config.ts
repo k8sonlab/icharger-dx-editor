@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
@@ -29,5 +30,8 @@ export default defineConfig({
   root: 'web',
   base: './', // relative URLs, so the build works at any path (GitHub Pages, a sub-path, a container)
   define: { __APP_VERSION__: JSON.stringify(appVersion()) },
-  build: { outDir: '../dist', emptyOutDir: true, target: 'es2022', modulePreload: { polyfill: false } },
+  build: {
+    outDir: '../dist', emptyOutDir: true, target: 'es2022', modulePreload: { polyfill: false },
+    rolldownOptions: { input: ['index', 'help'].map((page) => fileURLToPath(new URL(`./web/${page}.html`, import.meta.url))) },
+  },
 });

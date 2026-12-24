@@ -189,6 +189,19 @@ td:last-child { font-weight: 600; }
 .ack { display: flex; gap: .6rem; align-items: baseline; }
 .buttons { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
 
+a.button { text-decoration: none; }
+.help { width: 100%; max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.4rem; }
+.help section { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7rem; }
+.help h2 { margin-top: .6rem; font-size: 1.2rem; }
+.help ul, .help ol { display: grid; gap: .4rem; padding-left: 1.3rem; }
+.help a { color: var(--accent); }
+.help th, .help td { overflow-wrap: normal; }
+.help td:last-child { font-weight: 400; }
+.help dt { font-weight: 600; }
+.help dd { margin: 0 0 .5rem; }
+.help code { overflow-wrap: anywhere; }
+.help .care { padding: .6rem .8rem; border-radius: 6px; background: var(--changed-bg); color: var(--changed); font-weight: 600; }
+
 @media (max-width: 860px) {
   #actions { display: contents; }
   .top .actions { gap: .35rem; }
