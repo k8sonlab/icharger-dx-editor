@@ -451,7 +451,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
 
 /** Once the charger is gone there is no Live tab, but what was recorded can still be saved. */
 function savedRuns(): HTMLElement | false {
-  const runs = recordings.flatMap((rec, index) => (rec.length > 1 ? [el('button', { type: 'button', id: `saved-csv-${index + 1}`, onclick: () => saveCsv(index) }, `Save CH-${index + 1} graph as CSV`)] : []));
+  const runs = recordings.flatMap((rec, index) => (rec.length > 0 ? [el('button', { type: 'button', id: `saved-csv-${index + 1}`, onclick: () => saveCsv(index) }, `Save CH-${index + 1} graph as CSV`)] : []));
   return !connection && runs.length > 0 && el('p', { class: 'saved-runs' }, el('span', { class: 'hint' }, 'Recorded before the connection ended:'), ...runs);
 }
 
@@ -462,11 +462,11 @@ function showGraph(index: number): void {
   const box = document.getElementById(`graph-${n}`);
   if (!box) return;
   const onHover = (timeS: number | null) => { hovered[index] = timeS; showGraph(index); };
-  box.hidden = !graphShown[index] || rec.length < 2;
+  box.hidden = !graphShown[index] || rec.length === 0;
   if (!box.hidden) drawCharts(byId(`charts-${n}`), rec, hovered[index]!, onHover);
   // Drawn only while open. It does not depend on the checkbox of the graph.
   const detail = byId(`detail-${n}`) as HTMLDetailsElement;
-  detail.hidden = rec.length < 2 || !rec.some((s) => s.cellsMV.length > 0);
+  detail.hidden = rec.length === 0 || !rec.some((s) => s.cellsMV.length > 0);
   if (!detail.hidden && detail.open) drawCells(byId(`cell-charts-${n}`), rec, hovered[index]!, onHover);
 }
 

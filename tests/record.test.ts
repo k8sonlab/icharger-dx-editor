@@ -69,3 +69,19 @@ test('record: a run seen to end is not carried on, and a new connection leaves a
   assert.deepEqual(addSample(over, status(2.5), 2500, 1).map((s) => s.timeS), [2.5]);
   assert.deepEqual(stretches(addSample(rec, status(30), 30_000, 2), 90), [0, 0, 1]);
 });
+
+test('record: a finished run is over although a cell still shows as balancing', () => {
+  const rec = addSample([], status(1), 1000);
+  const over = addSample(rec, status(2, { run: 40, currentA: 0, balancing: true }), 2000);
+  assert.equal(over.length, 1);
+  assert.equal(over[0]!.ended, true);
+});
+
+test('record: thinning keeps balancing that follows a reading without cells', () => {
+  let rec: Recording = [];
+  for (let t = 1; t <= MAX_SAMPLES + 1; t++) {
+    const over = t === 999 ? { cellsMV: [], cellsBalancing: [] } : { cellsBalancing: [t === 1000, false] };
+    rec = addSample(rec, status(t, over), t * 1000);
+  }
+  assert.deepEqual(balancingByMinute(rec).filter((m) => m.balancing[0]).map((m) => m.minute), [16]);
+});

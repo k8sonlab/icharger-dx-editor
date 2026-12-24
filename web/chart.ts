@@ -58,8 +58,10 @@ function stack(rec: Recording, cells: number, hover: number | null, onHover: (ti
   const parts: Sample[][] = [];
   const stretch = stretchOf(rec);
   for (const s of drawn) {
+    // No band where a reading has no cells: that is missing, not zero.
+    if (s.cellsMV.length < cells) { parts.push([]); continue; }
     const part = parts.at(-1);
-    if (part && stretch.get(part[0]!) === stretch.get(s)) part.push(s);
+    if (part?.length && stretch.get(part[0]!) === stretch.get(s)) part.push(s);
     else parts.push([s]);
   }
   const line = (part: Sample[], n: number) => part.map((s) => `${x(s.timeS).toFixed(1)} ${y(sum(s, n)).toFixed(1)}`);
@@ -68,8 +70,7 @@ function stack(rec: Recording, cells: number, hover: number | null, onHover: (ti
     root.append(svg('path', { d: parts.map((part) => band(part, n)).join(''), class: n % 2 ? 'band odd' : 'band' }));
   }
   for (let n = 0; n < cells; n++) {
-    const mv = shown.cellsMV[n];
-    if (mv !== undefined && y(sum(shown, n)) - y(sum(shown, n + 1)) >= 11) {
+    if (shown.cellsMV.length === cells && y(sum(shown, n)) - y(sum(shown, n + 1)) >= 11) {
       root.append(svg('text', { x: LEFT + 4, y: (y(sum(drawn[0]!, n)) + y(sum(drawn[0]!, n + 1))) / 2 + 4, class: 'band-name' }, `Cell ${n + 1}`));
     }
   }
@@ -77,7 +78,7 @@ function stack(rec: Recording, cells: number, hover: number | null, onHover: (ti
     svg('text', { x: W - RIGHT, y: STACK_H - 4, class: 'tick end' }, timeText(first + span)));
   if (hover !== null) root.append(svg('line', { x1: x(shown.timeS), x2: x(shown.timeS), y1: TOP, y2: STACK_H - BOTTOM, class: 'cross' }));
   pointAt(root, first, span, onHover);
-  return figure('stack', 'Cells added up (V)', `${sum(shown, cells).toFixed(3)} V`, root);
+  return figure('stack', 'Cells added up (V)', shown.cellsMV.length < cells ? 'no reading' : `${sum(shown, cells).toFixed(3)} V`, root);
 }
 
 function pointAt(root: SVGElement, first: number, span: number, onHover: (timeS: number | null) => void): void {

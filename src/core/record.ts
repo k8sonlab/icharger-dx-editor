@@ -21,11 +21,11 @@ export type Recording = readonly Sample[];
 const SAME_RUN_S = 15; // how far the charger's run time and this computer's clock may drift apart between two samples
 export const MAX_SAMPLES = 20_000; // over five hours at one a second; a longer run keeps every other sample, but all balancing
 
-/** Whether the values belong to a run that is going on: the ones left from the last run do not count. */
-export const isLive = (c: ChannelStatus) => c.timeS > 0 && (c.run === 7 || c.run === 13 || c.currentA !== 0 || (c.run !== 0 && c.balancing));
-
 /** A channel that is ready, stopped, finished or has failed: no program runs on it. */
 const isOver = (c: ChannelStatus) => c.currentA === 0 && [0, 1, 40, 41].includes(c.run);
+
+/** Whether the values belong to a run that is going on: the ones left from the last run do not count. */
+export const isLive = (c: ChannelStatus) => c.timeS > 0 && !isOver(c) && (c.run === 7 || c.run === 13 || c.currentA !== 0 || c.balancing);
 
 /**
  * The record with these values added. A new run starts a new record: its run time does not follow on from the last
@@ -52,7 +52,9 @@ function thin(rec: Recording): Recording {
   const minute = (s: Sample) => Math.floor(s.timeS / 60);
   return rec.flatMap((s, i) => {
     if (i % 2) {
-      return minute(s) !== minute(rec[i - 1]!) && s.balancing.some(Boolean) ? [s] : [];
+      const before = rec[i - 1]!;
+      const lost = s.balancing.some((on, n) => on && (minute(s) !== minute(before) || n >= before.balancing.length));
+      return lost ? [s] : [];
     }
     const next = rec[i + 1];
     if (!next || minute(next) !== minute(s)) return [s];
