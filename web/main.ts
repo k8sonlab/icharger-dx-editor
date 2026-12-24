@@ -14,7 +14,7 @@ import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { setUpMenu } from './menu.ts';
-import { countModel, countView, type View } from './count.ts';
+import { countModel, countView, viewName, type View } from './count.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { logUsb, setUpUsbLog } from './usblog.ts';
 import { QUESTION, canClear, controlText, errorText, follow, hasFailed, isAsking, isKnownStatus, stateText, timeText, type Seen } from '../src/core/live.ts';
@@ -1779,23 +1779,34 @@ function refreshKeepingFocus(fallbackId: string): void {
   runRefresh();
 }
 
-// Each view has its own address, and visits are counted by view. Entries are replaced, not added, so Back
-// leaves the page as before, past the same "unsaved changes" prompt.
+/** The model of the open file or connected charger, if it is one of our own list. */
+function shownModel(): Charger | undefined {
+  const s = session;
+  if (!s) return CHARGERS.find((c) => c.name === connection?.watching?.model);
+  if (s.usb) return CHARGERS.find((c) => c.name === modelOf(s.usb!));
+  return isKnownCharger(s.bak) || s.bak.charger.match.model !== undefined ? s.bak.charger : undefined;
+}
+
+// Each view of each model has its own address, such as #dx12/memories, and visits are counted by it. Entries are
+// replaced, not added, so Back leaves the page as before, past the same "unsaved changes" prompt.
 function showAddress(): void {
   const s = session;
-  const view = s ? (s.live ? '#live' : s.setup && s.bak.charger.system ? '#setup' : '#memories') : connection?.watching ? '#live' : '';
-  if (location.hash !== view) history.replaceState(history.state, '', `${location.pathname}${location.search}${view}`);
-  countView(view ? `/${view.slice(1)}` as View : '/');
+  const view: View | null = s ? (s.live ? 'live' : s.setup && s.bak.charger.system ? 'setup' : 'memories') : connection?.watching ? 'live' : null;
+  const name = view ? viewName(view, shownModel()) : '';
+  const hash = name && `#${name}`;
+  if (location.hash !== hash) history.replaceState(history.state, '', `${location.pathname}${location.search}${hash}`);
+  countView(`/${name}`);
 }
 
 /** An address typed or picked in the browser. One that cannot be shown now is put back by render(). */
 function openAddress(): void {
   const s = session;
-  const want = location.hash;
-  if (s && want === '#live' && s.usb && connection) s.live = true;
-  else if (s && (want === '#memories' || (want === '#setup' && s.bak.charger.system))) {
+  // The view is the last part. A model in front that is not the open one is put right by render().
+  const want = location.hash.slice(1).split('/').pop();
+  if (s && want === 'live' && s.usb && connection) s.live = true;
+  else if (s && (want === 'memories' || (want === 'setup' && s.bak.charger.system))) {
     s.live = false;
-    s.setup = want === '#setup';
+    s.setup = want === 'setup';
   } else return showAddress(); // nothing to switch to, so the page is left as it is
   render();
 }
