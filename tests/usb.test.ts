@@ -6,7 +6,7 @@ import { canClear, follow, stateText, type Seen } from '../src/core/live.ts';
 import { FIELD_BY_KEY, fieldFor } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
-import { ChannelInUseError, MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, startNumberProblem, StartError, type ChannelStatus, type HidLink, type StartRequest } from '../src/core/usb.ts';
+import { ChannelInUseError, MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, startNumberProblem, StartError, type ChannelStatus, type HidLink, type ModifyRequest, type StartRequest } from '../src/core/usb.ts';
 import { FakeCharger } from './fake-charger.ts';
 import { syntheticSetupBak } from './helpers.ts';
 
@@ -1029,4 +1029,83 @@ test('USB move: a connection lost at every step says whether the list may have c
 test('live: balance only is named, also while current flows', () => {
   const c = { run: 17, currentA: 0.1, question: 0 } as Parameters<typeof stateText>[1];
   for (const currentA of [0.1, 0, -0.1]) assert.equal(stateText({ state: 'running', since: 0, at: 0 }, { ...c, currentA }), 'Balancing only');
+});
+
+/** A 1S charge on CH-2 at 0.45 A, with a memory that allows 0.5 A. The charger reports that limit in 10 mA. */
+async function chargingAt(limits = [50, 4200], change: (f: FakeCharger) => void = () => {}) {
+  const { fake, usb, start } = await startable(() => {}, 10, false);
+  await start();
+  fake.limits = limits;
+  fake.writes.length = 0;
+  change(fake);
+  const amps = (over: Partial<ModifyRequest> = {}) => usb.changeChargeCurrent({ channel: 2, from: 0.5, to: 0.2, maxA: 0.5, fullMV: 4200, cells: 1, maxV: 4.4, ...over });
+  return { fake, usb, amps };
+}
+
+test('USB amps: writes the new current with the voltage as read, gives order 2 and sees the current follow', async () => {
+  const { fake, usb, amps } = await chargingAt();
+  const r = await amps();
+  assert.deepEqual([r.followed, r.status.currentA, r.status.run], [true, 0.2, 7]);
+  assert.deepEqual(fake.limits, [20, 4200]);
+  assert.deepEqual(fake.writes, [[0x8002, 1], [0x8005, 20], [0x8003, 0x55aa], [0x8004, 2], [0x8003, 0], [0x8002, 1]]);
+  assert.equal((await usb.channel(1)).run, 0);
+  assert.equal((await amps({ from: 0.2, to: 0.5 })).status.currentA, 0.5);
+});
+
+test('USB amps: a limit reported in mA, and a current that does not follow', async () => {
+  const { fake, amps } = await chargingAt([500, 4200], (f) => { f.onModify = 'ignore'; });
+  const r = await amps();
+  assert.deepEqual([r.followed, r.status.currentA], [false, 0.45]);
+  assert.deepEqual(fake.limits, [200, 4200]);
+});
+
+test('USB amps: nothing is changed unless the charger reports the limits that are expected', async () => {
+  for (const limits of [[0, 0], [45, 4200], [50, 4100]]) {
+    const { fake, amps } = await chargingAt(limits);
+    await assert.rejects(amps(), /not understood/);
+    assert.deepEqual(fake.limits, limits);
+    assert.deepEqual(fake.writes, [[0x8002, 1], [0x8002, 1]]); // the selection, and putting it back
+  }
+});
+
+test('USB amps: refused above the memory, without a charge, or for another firmware', async () => {
+  const refused = async (change: (f: FakeCharger) => void, over: Partial<ModifyRequest>, message: RegExp) => {
+    const { fake, amps } = await chargingAt([50, 4200], change);
+    await assert.rejects(amps(over), message);
+    assert.deepEqual(fake.writes, []);
+  };
+  await refused(() => {}, { to: 0.6 }, /from 0.05 to 0.5 A/);
+  await refused(() => {}, { to: 0 }, /from 0.05/);
+  await refused(() => {}, { channel: 1 }, /is not charging/);
+  await refused((f) => f.input.set(0x204, 0xffd3), {}, /is not charging/);
+  await refused((f) => f.input.set(7, 1110), {}, /not supported/);
+});
+
+test('USB amps: a current above both the old and the new limit stops the channel', async () => {
+  const { fake, amps } = await chargingAt([50, 4200], (f) => { f.onModify = 'surge'; });
+  await assert.rejects(amps(), (e) => e instanceof StartError && e.stopped && /current is 2\.00 A/.test(e.message));
+  assert.equal(fake.input.get(0x204), 0);
+});
+
+test('USB amps: the channel is still watched after the current followed', async () => {
+  const { fake, amps } = await chargingAt();
+  // After the order come the lock, the selection and then the reads: the surge starts with the second one.
+  const send = fake.send.bind(fake);
+  let after = 0;
+  fake.send = (q) => { if (fake.modified && ++after === 5) fake.input.set(0x204, 200); return send(q); };
+  await assert.rejects(amps(), (e) => e instanceof StartError && e.stopped && /current is 2\.00 A/.test(e.message));
+});
+
+test('USB amps: without the order the old limits are put back', async () => {
+  const { fake, usb, amps } = await chargingAt();
+  const change = amps();
+  const send = fake.send.bind(fake);
+  fake.send = async (q) => { await send(q); if (fake.limits[0] === 20) void usb.stopChannel(2); };
+  await assert.rejects(change, /Stop was pressed|not charging/);
+  assert.deepEqual([fake.limits, fake.modified], [[50, 4200], 0]);
+});
+
+test('USB amps: order 2 is never given by another call', async () => {
+  const { usb } = await chargingAt();
+  await assert.rejects((usb as unknown as { giveOrder(o: number): Promise<void> }).giveOrder(2), /Refused to write/);
 });

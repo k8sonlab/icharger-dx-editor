@@ -64,6 +64,8 @@ const starts = (usb: UsbInfo | UsbSnapshot) => usb === session?.usb && (canStart
 
 const readsRunning = (usb: UsbInfo) => canReadRunning(usb) || (TRIAL && canWrite(usb));
 
+// Changing the current of a charge was not tried on a charger yet, so it shows only with ?amps in the address.
+const TRY_AMPS = new URLSearchParams(location.search).has('amps');
 let writing = false; // a memory is being written: no live values, and no leaving the page unasked
 
 // The graphs. Kept apart from the connection, so that a run stays after a lost connection and goes on after the next one.
@@ -73,8 +75,11 @@ let links = 0; // counts the connections, so that a graph shows where one was lo
 const hovered: (number | null)[] = [null, null];
 const graphShown = [true, true]; // the checkbox of each channel; a hidden graph is still recorded
 
+/** What a charge was started with, and its current limit now. */
+interface Amps { now: number; max: number; fullMV: number; cells: number; maxV: number }
+
 /** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
-interface LiveChannel { seen: Seen | null; busy: 'start' | 'stop' | 'clear' | null; problem: string; now: ChannelStatus | null; job: string /* what was started from here */; cells: string /* set in its memory */; reply: string /* to the last question */ }
+interface LiveChannel { amps?: Amps | undefined /* of a charge started here */; seen: Seen | null; busy: 'start' | 'stop' | 'clear' | 'amps' | null; problem: string; now: ChannelStatus | null; job: string /* what was started from here */; cells: string /* set in its memory */; reply: string /* to the last question */ }
 interface Connection {
   usb: UsbCharger;
   channels: LiveChannel[];
@@ -386,12 +391,86 @@ function channelView(index: number): HTMLElement {
       starts(usb) && el('button', { type: 'button', id: `start-${n}`, disabled: true, 'aria-label': `Start channel ${n}`, onclick: () => choosePanel(index) }, 'Start\u2026'),
       el('button', { type: 'button', id: `stop-${n}`, class: 'stop', disabled: true, 'aria-label': `Stop channel ${n}`, onclick: () => void order(index, 'stop') }, 'Stop'),
       el('button', { type: 'button', id: `clear-${n}`, disabled: true, 'aria-label': `Clear the results of channel ${n}`, onclick: () => void order(index, 'clear') }, 'Clear results')),
+    TRY_AMPS && usb && starts(usb) && ampsForm(index),
     el('p', { class: 'hint bad', id: `problem-${n}`, role: 'alert' }),
     graphSwitch(index),
     el('div', { class: 'graph', id: `graph-${n}`, role: 'group', 'aria-label': `Graphs of channel ${n}`, hidden: true },
       el('div', { id: `charts-${n}` }),
       el('button', { type: 'button', id: `csv-${n}`, 'aria-label': `Save the graph values of channel ${n} as CSV`, onclick: () => saveCsv(index) }, 'Save as CSV')),
     cellDetail(index));
+}
+
+/** A new current for a charge that was started from this page. */
+function ampsForm(index: number): HTMLElement {
+  const n = index + 1;
+  const input = el('input', { type: 'number', id: `amps-value-${n}`, min: '0.05', step: '0.01', required: true });
+  const form = el('form', { class: 'start-panel', id: `amps-${n}`, hidden: true },
+    el('label', { for: input.id }, `Charge current of CH-${n} (A)`), input,
+    el('p', { class: 'hint', id: `amps-hint-${n}` }),
+    el('div', { class: 'orders' }, el('button', { type: 'submit', id: `amps-go-${n}` }, 'Change amps')),
+    el('p', { class: 'hint', id: `amps-note-${n}`, role: 'status' }));
+  form.addEventListener('submit', (e) => { e.preventDefault(); void changeAmps(index, Number(input.value)); });
+  return form;
+}
+
+function showAmps(own: LiveChannel, n: number, c: ChannelStatus): void {
+  const form = document.getElementById(`amps-${n}`);
+  if (!form) return;
+  const amps = own.amps;
+  form.hidden = !amps || own.seen?.state !== 'running' || c.run !== 7;
+  if (!amps || form.hidden) return;
+  (byId(`amps-value-${n}`) as HTMLInputElement).max = String(amps.max);
+  byId(`amps-hint-${n}`).textContent = `Now limited to ${amps.now} A. At most ${amps.max} A, as saved in the memory. This was not tried on a charger yet, so try fewer amps first and stay at the charger.`;
+  (byId(`amps-go-${n}`) as HTMLButtonElement).disabled = own.busy !== null;
+}
+
+async function changeAmps(index: number, to: number): Promise<void> {
+  const mine = connection;
+  const own = mine?.channels[index];
+  if (!mine || !own?.amps || own.busy) return;
+  const n = index + 1;
+  const amps = own.amps;
+  own.busy = 'amps';
+  own.problem = '';
+  (byId(`amps-go-${n}`) as HTMLButtonElement).disabled = true;
+  const note = byId(`amps-note-${n}`);
+  note.textContent = `Changing to ${to} A\u2026`;
+  try {
+    const { status, followed } = await mine.usb.changeChargeCurrent({ channel: n, from: amps.now, to, maxA: amps.max, fullMV: amps.fullMV, cells: amps.cells, maxV: amps.maxV });
+    amps.now = to;
+    // A Stop pressed meanwhile has taken over, and there is nothing left to say about the current.
+    if (own.busy !== 'amps') note.textContent = '';
+    else {
+      own.busy = null;
+      showAmps(own, n, status);
+      note.textContent = followed ? `The charger followed: ${status.currentA.toFixed(2)} A.`
+        : `The charger took ${to} A, but the current is ${status.currentA.toFixed(2)} A. ${to < status.currentA ? 'It did not follow, so use Stop if it must not draw this.' : 'It may still be rising, or the battery is nearly full.'}`;
+    }
+  } catch (e) {
+    const error = e as Error;
+    logUsb(`CH-${n} amps: ${error.message}`);
+    // With nothing ordered, the reason stays in the form: a running channel clears its problem line at the next read.
+    note.textContent = error instanceof StartError ? '' : `${error.message}.`;
+    own.problem = !(error instanceof StartError) ? ''
+      : error.stopped ? `CH-${n} was stopped. ${error.message}.`
+        : `CH-${n} may be running. Stop it with the button on the charger. ${error.message}.`;
+    if (error instanceof StartError) {
+      own.amps = undefined;
+      if (error.stopped) own.seen = { state: 'stopped', since: Date.now(), at: Date.now() };
+    }
+    if (!mine.usb.usable) {
+      if (connection === mine) disconnect();
+      if (session) lostCharger(session);
+      notice(own.problem || `${error.message}.`);
+      render();
+      return;
+    }
+  } finally {
+    if (own.busy === 'amps') own.busy = null;
+  }
+  if (connection !== mine) return;
+  const problem = document.getElementById(`problem-${n}`);
+  if (problem) problem.textContent = own.problem;
 }
 
 function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
@@ -402,6 +481,8 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   own.seen = follow(own.seen, c, now);
   own.now = c;
   recordings[index] = addSample(recordings[index]!, c, now, links);
+  // Forgotten also while the Live tab is not shown: the next charge may be one that was started on the charger.
+  if (!own.busy && own.seen.state !== 'running' && own.seen.state !== 'starting') own.amps = undefined;
   // "May be running" stays until the channel is seen to be ready, or to have stopped since; any other problem until it runs.
   const state = own.seen.state;
   if (!own.busy && (own.problem.includes(' may ') ? state === 'ready' || (state === 'stopped' && before !== 'stopped') : state === 'running')) own.problem = '';
@@ -410,6 +491,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const cells = c.cellsMV;
   const ran = own.seen.state !== 'ready'; // before that, these are left from the last run
   if (!ran && !own.busy) own.job = own.cells = '';
+  showAmps(own, n, c);
   byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
   // The charger's own numbers, to report when something looks wrong. An unknown status is only a number anyway.
   const code = byId(`state-${n}`).textContent!.startsWith('Status ') ? 'not known here yet' : `status ${c.run}`;
@@ -446,7 +528,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const panel = document.getElementById(`start-panel-${n}`);
   if (panel && !panel.hidden && (own.busy || own.seen.state !== 'ready')) closePanel(n);
   if (start) start.disabled = own.busy !== null || own.seen.state !== 'ready' || !panel?.hidden;
-  if (own.busy === 'start') { stop.disabled = false; return; } // Stop must work from the first moment
+  if (own.busy === 'start' || own.busy === 'amps') { stop.disabled = false; return; } // Stop must work from the first moment
   stop.disabled = own.busy !== null || (own.seen.state !== 'running' && own.seen.state !== 'starting');
   (byId(`clear-${n}`) as HTMLButtonElement).disabled = own.busy !== null || !canClear(own.seen, now);
 }
@@ -533,7 +615,7 @@ function showQuestion(mine: Connection, index: number, c: ChannelStatus): void {
 async function order(index: number, what: 'stop' | 'clear'): Promise<void> {
   const mine = connection;
   const own = mine?.channels[index];
-  if (!mine || !own || (own.busy && !(own.busy === 'start' && what === 'stop'))) return;
+  if (!mine || !own || (own.busy && !((own.busy === 'start' || own.busy === 'amps') && what === 'stop'))) return;
   const n = index + 1;
   const starting = own.busy === 'start' || own.seen?.state === 'starting';
   own.busy = what;
@@ -635,6 +717,11 @@ async function startNow(index: number, slot: number, program: Program, cells: nu
   own.problem = '';
   own.job = `${getDisplayName(s.original, slot).name || '(no name)'}: ${plan.rows.filter(([label]) => /^(Program|Charge to|Bring to|Discharge to)$/.test(label)).map(([label, value]) => (label === 'Program' ? value : `to ${value}`)).join(' ')}`;
   own.cells = plan.counted ? `${plan.cells}S` : plan.rows.find(([label]) => label === 'Cells')?.[1] ?? '';
+  own.amps = undefined;
+  const saved = (key: string) => getField(s.original, slot, FIELD_BY_KEY.get(key)!);
+  const amps: Amps | undefined = program === 'charge'
+    ? { now: plan.limits.chargeA, max: plan.limits.chargeA, fullMV: saved('full_charge_mV'), cells: plan.cells, maxV: plan.limits.maxV }
+    : undefined;
   closePanel(n);
   const stop = byId(`stop-${n}`) as HTMLButtonElement;
   stop.disabled = false;
@@ -643,6 +730,9 @@ async function startNow(index: number, slot: number, program: Program, cells: nu
   let error: Error | null = null;
   try {
     await mine.usb.startChannel({ channel: n, slot, program, list: s.usb.order, memory: memoryBytes(s.original, slot), limits: plan.limits });
+    own.amps = amps;
+    const note = document.getElementById(`amps-note-${n}`);
+    if (note) note.textContent = '';
   } catch (e) {
     logUsb(`CH-${n} start: ${(e as Error).message}`);
     error = e as Error;
