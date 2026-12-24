@@ -111,6 +111,16 @@ test('keeps the part of a channel that arrived, and selects nothing without a st
   assert.match(c.problems.join(), /Channel 1/);
 });
 
+test('reads the whole block of each channel, and goes on where the charger refuses the rest', async () => {
+  const f = fake();
+  f.input.set(0x100 + 200, 374);
+  const whole = await run(f);
+  assert.deepEqual([whole.blocks?.[0]?.length, whole.blocks?.[1]?.length, whole.blocks?.[0]?.[200]], [256, 256, 374]);
+  const c = await run(refusing(fake(), (fn, address) => fn === 4 && address % 0x100 >= 60));
+  assert.deepEqual([c.channels[0]?.length, c.blocks?.[0]?.length, c.memories.length], [58, 60, whole.memories.length]);
+  assert.match(c.problems.join(), /past register 60/);
+});
+
 test('reads the listed memories of a list that arrived in part', async () => {
   const f = refusing(fake(), (fn, address) => fn === 3 && address === 0x881e);
   const c = await run(f);

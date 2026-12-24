@@ -8,6 +8,7 @@ import { MAX_MEMORIES, NAME_END, NAME_OFFSET, validOrder } from './bak.ts';
 import { MEMORY_BYTES, SYSTEM_BYTES, type RawAccess, type UsbCharger } from './usb.ts';
 
 const CHANNEL_REGISTERS = 58;
+const WHOLE_BLOCK = 0x100; // a channel's block, of which only the start above is known
 const READ_HOLDING = 3;
 const READ_INPUT = 4;
 const CHUNK = 30; // registers in one report
@@ -22,6 +23,8 @@ export interface Capture {
   /** Input registers 0 and 7 to 10. 1 to 6 are the serial number. */
   info: { deviceId: number; firmware: number | null; hardware: number | null; systemBytes: number | null; memoryBytes: number | null } | null;
   channels: (number[] | null)[]; // the 58 live registers of channel 1 and 2
+  /** All of each channel's block, read at one time, to find values that are not known yet. */
+  blocks?: (number[] | null)[];
   selected: number | null;
   setup: string | null; // blocks as hex, low byte first, as in a .bak
   list: string | null;
@@ -82,6 +85,18 @@ async function record(usb: UsbCharger, raw: RawAccess, appVersion: string, creat
     return regs.length ? regs : null;
   };
   for (const n of [1, 2]) capture.channels[n - 1] = await channel(n);
+
+  // Read right away, so that a photo of the screen taken now shows the same moment. A charger that refuses the registers
+  // past the known ones leaves the rest of the capture to be read all the same.
+  capture.blocks = [null, null];
+  for (const n of [1, 2]) {
+    const regs: number[] = [];
+    try {
+      while (usb.usable && regs.length < WHOLE_BLOCK) regs.push(...await raw.read(READ_INPUT, n * 0x100 + regs.length, Math.min(CHUNK, WHOLE_BLOCK - regs.length)));
+    } catch (e) { note(`Channel ${n} past register ${regs.length}`, e); }
+    capture.blocks[n - 1] = regs.length ? regs : null;
+  }
+  if (!usb.usable) return capture;
 
   // 55 is the run status, 0 = ready, and 4 the current: both, as in live.ts.
   const idle = (r: number[] | null) => !!r && r[55] === 0 && r[4] === 0;
