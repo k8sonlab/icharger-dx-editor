@@ -43,7 +43,8 @@ Live values, by register offset: 4 current (10 mA, signed), 5 input and 6 output
   selected memory, the 33 of the memory list, the 90 of the charger setup, the order lock, the channel selection, and orders 0 (stop), 3, 4 and 5.
   Starting a channel (order 1) is not in it.
 - Writing needs a firmware listed under `usb.write` in the charger's profile.
-- A pull is refused unless both channels are ready and without current.
+- A pull is refused unless both channels are ready and without current. The page then stays connected and reads only the
+  info and live registers, until the person asks for the memories.
 - After a missing answer the connection is dropped, so that a late reply is never taken for another one.
 - The serial number is not kept and not saved.
 - A model gets a `usb` entry only after reading a real one, and a firmware under `write` only after writing to a real one.

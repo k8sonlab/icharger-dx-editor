@@ -111,6 +111,13 @@ export class WriteError extends Error {
   }
 }
 
+/** A channel is not ready, so memories and setup are not touched. Live values can still be read. */
+export class ChannelInUseError extends Error {
+  constructor(channel: number) {
+    super(`Channel ${channel} is in use. Stop it and go back to the main screen of the charger first`);
+  }
+}
+
 /** The slots in a list block, in display order. Throws when it cannot be a list. */
 function listed(list: Uint8Array): number[] {
   const slots = Array.from(list.subarray(2, 2 + list[0]!));
@@ -260,7 +267,7 @@ export class UsbCharger {
   private async assertIdle(): Promise<void> {
     for (const n of [1, 2]) {
       const c = await this.channel(n);
-      if (c.run !== 0 || c.currentA !== 0) throw new Error(`Channel ${n} is in use. Stop it and go back to the main screen of the charger first`);
+      if (!isReady(c)) throw new ChannelInUseError(n);
     }
   }
 

@@ -15,7 +15,7 @@ import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { canClear, follow, stateText, type Seen } from '../src/core/live.ts';
-import { MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, canStop, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbSnapshot } from '../src/core/usb.ts';
+import { ChannelInUseError, MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, canStop, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbInfo, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -56,7 +56,13 @@ let writing = false; // a memory is being written: no live values, and no leavin
 
 /** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
 interface LiveChannel { seen: Seen | null; busy: 'stop' | 'clear' | null; problem: string }
-interface Connection { usb: UsbCharger; channels: LiveChannel[]; close(): Promise<void> }
+interface Connection {
+  usb: UsbCharger;
+  channels: LiveChannel[];
+  watching?: UsbInfo | undefined; // connected while a channel was in use: live values only, nothing read yet
+  reading?: boolean; // the memories are being read now
+  close(): Promise<void>;
+}
 let connection: Connection | null = null; // the charger on the USB cable, while its session is open
 
 // ---------- small DOM helpers ----------
@@ -149,6 +155,52 @@ function showSnapshot(usb: UsbSnapshot, fileName: string, text: string, readOnly
   render();
 }
 
+/** Shows what was read from the connected charger. */
+function showUsb(snapshot: UsbSnapshot): void {
+  const editable = canWrite(snapshot);
+  showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, editable
+    ? 'Connected over USB. You can add memories, edit your own and the charger setup, and write them to the charger. You can also move memories in the list. Built-in memories cannot be edited.'
+    : `Connected over USB. View only: writing has not been tried on a ${modelOf(snapshot)} with firmware ${firmwareText(snapshot.firmware)} yet. You can look at everything, watch the live values and save a USB backup.`, !editable);
+}
+
+/** Reads the memories of a charger that was connected while a channel was in use. */
+async function readWatched(): Promise<void> {
+  const mine = connection;
+  if (!mine?.watching || mine.reading) return;
+  mine.reading = true;
+  (byId('read-memories') as HTMLButtonElement).disabled = true;
+  try {
+    const snapshot = await mine.usb.pull((done, total) => {
+      if (connection === mine) byId('read-status').textContent = `Reading memory ${done} of ${total}\u2026`;
+    });
+    if (connection !== mine) return;
+    mine.watching = undefined;
+    showUsb(snapshot);
+  } catch (e) {
+    if (connection !== mine) return;
+    const text = `Could not read the memories. ${(e as Error).message}.`;
+    if (mine.usb.usable) byId('read-status').textContent = text;
+    else {
+      disconnect();
+      notice(text);
+      render();
+    }
+  } finally {
+    mine.reading = false;
+  }
+}
+
+/** The whole page while a charger is watched: the live values, and the way on. */
+function watchView(info: UsbInfo): HTMLElement {
+  return el('div', { class: 'watch' },
+    el('p', {}, `${info.model}, firmware ${firmwareText(info.firmware)}. A channel is in use, so only the live values are shown. Memories can be read once both channels are ready, with the main screen showing on the charger.`),
+    liveView(),
+    el('div', { class: 'buttons' },
+      el('button', { type: 'button', id: 'read-memories', class: 'primary', disabled: true, onclick: () => void readWatched() }, 'Read the memories'),
+      el('button', { type: 'button', id: 'disconnect', onclick: () => { disconnect(); notice(null); render(); } }, 'Disconnect')),
+    el('p', { id: 'read-status', class: 'hint', role: 'status' }));
+}
+
 async function connectUsb(): Promise<void> {
   if (connection) return;
   const request = ++openRequest;
@@ -160,7 +212,9 @@ async function connectUsb(): Promise<void> {
       connection = null;
       const edited = session !== null && hasUnsaved();
       if (session) lostCharger(session);
-      notice(`The charger was disconnected. What was read from it is still shown${edited ? ', but your unwritten changes can no longer be written' : ''}.`);
+      notice(mine.watching
+        ? 'The charger was disconnected. A channel may still be running, so check the charger.'
+        : `The charger was disconnected. What was read from it is still shown${edited ? ', but your unwritten changes can no longer be written' : ''}.`);
       render();
     });
     if (!link) return; // nothing was picked
@@ -168,12 +222,19 @@ async function connectUsb(): Promise<void> {
     const usb = new UsbCharger(link);
     mine = { usb, channels: [1, 2].map(() => ({ seen: null, busy: null, problem: '' })), close: () => link.close() };
     connection = mine;
-    const snapshot = await usb.pull((done, total) => { status.textContent = `Reading memory ${done} of ${total}\u2026`; });
-    if (connection !== mine) return;
-    const editable = canWrite(snapshot);
-    showSnapshot(snapshot, `Firmware ${firmwareText(snapshot.firmware)}`, editable
-      ? 'Connected over USB. You can add memories, edit your own and the charger setup, and write them to the charger. You can also move memories in the list. Built-in memories cannot be edited.'
-      : `Connected over USB. View only: writing has not been tried on a ${modelOf(snapshot)} with firmware ${firmwareText(snapshot.firmware)} yet. You can look at everything, watch the live values and save a USB backup.`, !editable);
+    try {
+      const snapshot = await usb.pull((done, total) => { status.textContent = `Reading memory ${done} of ${total}\u2026`; });
+      if (connection !== mine) return;
+      showUsb(snapshot);
+    } catch (e) {
+      if (!(e instanceof ChannelInUseError)) throw e;
+      const info = await usb.info();
+      if (connection !== mine) return;
+      mine.watching = info;
+      session = null;
+      notice(null);
+      render();
+    }
     void pollLive(mine);
   } catch (e) {
     if (mine && connection === mine) disconnect();
@@ -200,7 +261,7 @@ const isJson = (f: File) => /\.json$/i.test(f.name);
 /** Refreshes the live values about once a second, for as long as this connection is open. */
 async function pollLive(mine: Connection): Promise<void> {
   while (connection === mine) {
-    if (session?.live && !document.hidden && !writing) {
+    if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
       try {
         const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
         if (connection === mine) channels.forEach((c, i) => showChannel(mine, i, c));
@@ -219,7 +280,7 @@ async function pollLive(mine: Connection): Promise<void> {
 
 /** The part of the page for one channel. Its buttons stay in place: they are switched on and off, never replaced. */
 function channelView(index: number): HTMLElement {
-  const usb = session?.usb;
+  const usb = session?.usb ?? connection?.watching;
   const n = index + 1;
   return el('section', { class: 'channel', 'aria-labelledby': `live-${n}` },
     el('h2', { id: `live-${n}` }, `CH-${n} `, el('span', { class: 'badge', id: `state-${n}` }, 'Reading\u2026')),
@@ -250,6 +311,8 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
     ...(c.run !== 0 && c.error ? item('Error code', String(c.error)) : []),
     ...cells.flatMap((mv, i) => item(`Cell ${i + 1}`, `${(mv / 1000).toFixed(3)} V`)),
     ...(cells.length > 1 ? item('Cell difference', `${Math.max(...cells) - Math.min(...cells)} mV`) : []));
+  const read = document.getElementById('read-memories') as HTMLButtonElement | null;
+  if (read) read.disabled = !!mine.reading || !mine.channels.every((other) => other.seen?.state === 'ready');
   byId(`no-cells-${n}`).hidden = cells.length > 0;
   byId(`problem-${n}`).textContent = own.problem;
   const stop = document.getElementById(`stop-${n}`) as HTMLButtonElement | null;
@@ -292,7 +355,7 @@ async function order(index: number, what: 'stop' | 'clear'): Promise<void> {
 }
 
 function liveView(): HTMLElement {
-  const usb = session?.usb;
+  const usb = session?.usb ?? connection?.watching;
   return el('section', { class: 'editor', 'aria-label': 'Live values' },
     el('div', { class: 'title' }, el('h1', {}, 'Live values')),
     el('p', { class: 'hint' }, usb && canStop(usb)
@@ -1275,7 +1338,11 @@ function render(): void {
     byId('convert').replaceChildren(el('option', { value: '' }, 'Convert to\u2026'),
       ...into.map((c) => el('option', { value: c.id }, c.name)));
   }
-  if (!s) { app.className = ''; app.replaceChildren(startScreen()); return; }
+  if (!s) {
+    app.className = '';
+    app.replaceChildren(connection?.watching ? watchView(connection.watching) : startScreen());
+    return;
+  }
   app.className = 'workspace';
   const setup = !!s.setup && !!s.bak.charger.system;
   app.replaceChildren(...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(s.live ? [liveView()] : setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));

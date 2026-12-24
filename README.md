@@ -71,7 +71,8 @@ GitHub Pages needs one setting first: in Settings > Pages set the source to "Git
 | All others | not yet |
 
 In Chrome or Edge on a computer, "Connect to a USB charger" reads the memories, the charger setup and live channel
-values. Both channels must be ready, with the main screen showing. "Save USB backup" stores what was read; it opens
+values. Reading the memories needs both channels ready, with the main screen showing. While a channel is in use, the
+page connects with the live values only and offers to read the memories once both are ready. "Save USB backup" stores what was read; it opens
 again in the editor, but it is not a `.bak` and cannot be restored yet.
 
 On firmware 1.19 you can add memories, edit your own and use "Review and write", move memories in the list, or delete one of your own. It offers a USB backup before the first

@@ -6,7 +6,7 @@ import { canClear, follow, stateText, type Seen } from '../src/core/live.ts';
 import { FIELD_BY_KEY, fieldFor } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
-import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, type ChannelStatus, type HidLink } from '../src/core/usb.ts';
+import { ChannelInUseError, MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, type ChannelStatus, type HidLink } from '../src/core/usb.ts';
 import { syntheticSetupBak } from './helpers.ts';
 
 /**
@@ -156,7 +156,9 @@ test('USB: nothing is written while a channel is in use', async () => {
   for (const [register, value] of [[0x137, 7], [0x237, 7], [0x104, 150]] as const) {
     const fake = new FakeCharger();
     fake.input.set(register, value);
-    await assert.rejects(new UsbCharger(fake).pull(), /Channel \d is in use/);
+    const usb = new UsbCharger(fake);
+    await assert.rejects(usb.pull(), (e) => e instanceof ChannelInUseError && /Channel \d is in use/.test(e.message));
+    assert.equal((await usb.channel(register >> 8)).run, fake.input.get(register - (register & 0xff) + 55) ?? 0); // watching goes on
     assert.deepEqual(fake.writes, []);
   }
 });
