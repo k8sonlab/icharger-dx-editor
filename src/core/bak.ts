@@ -52,6 +52,15 @@ export function parseBak(input: Uint8Array, charger?: Charger): Bak {
   return { bytes, recordCount, order, warnings, charger: charger ?? detectCharger(bytes) };
 }
 
+/**
+ * The charger's serial number, as the header of a backup file holds it: 10 ASCII digits and then a zero byte.
+ * Null when there is none, as in the 406 Duo and 4010 Duo files seen so far and in bytes read over USB.
+ */
+export function serialNumber(bytes: Uint8Array): string | null {
+  const text = String.fromCharCode(...bytes.subarray(0x10, 0x1a));
+  return /^[0-9]{10}$/.test(text) && bytes[0x1a] === 0 ? text : null;
+}
+
 /** Every slot once, and none beyond what the charger holds. */
 export function validOrder(order: readonly number[]): boolean {
   return new Set(order).size === order.length && order.every((s) => s < MAX_MEMORIES);
