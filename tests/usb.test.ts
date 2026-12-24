@@ -72,6 +72,90 @@ test('USB: after a missing answer the connection is not used again', async () =>
   await assert.rejects(usb.info(), /did not answer/);
 });
 
+test('USB: a pull asks again after a missed answer', async () => {
+  const clean = new FakeCharger();
+  const expected = await new UsbCharger(clean, 20).pull();
+  for (let n = 1; n <= clean.requests; n++) {
+    const fake = new FakeCharger();
+    fake.dropped = [n];
+    assert.deepEqual(await new UsbCharger(fake, 20).pull(), expected, `request ${n} unanswered`);
+    assert.equal(fake.selected, 2);
+    assert.ok(fake.writes.every(([address]) => address === 0x8001));
+  }
+});
+
+test('USB: odd and missing answers are logged, without the serial number', async () => {
+  const fake = new FakeCharger();
+  for (let r = 1; r <= 6; r++) fake.input.set(r, 0x5a5a);
+  const usb = new UsbCharger(fake, 20);
+  const log: string[] = [];
+  usb.log = (text) => log.push(text);
+  await usb.info();
+  await usb.channel(1);
+  await usb.channel(1);
+  fake.dropped = [fake.requests + 1];
+  await assert.rejects(usb.channel(1), /did not answer/);
+  await usb.recover();
+  assert.deepEqual(log.filter((l) => l.startsWith('CH-1')), ['CH-1 status 0, error 0, 0 cells (0 A, 0 V)']);
+  assert.ok(log.includes('No answer in 20 ms: read input 0x0100 x30'));
+  assert.ok(log.includes('The charger answers again'));
+  assert.ok(!/5a ?5a|23130/i.test(log.join('\n')));
+});
+
+test('USB: a request that cannot be sent counts as a missed answer', async () => {
+  const fake = new FakeCharger();
+  const usb = new UsbCharger(fake, 20);
+  await usb.info();
+  fake.send = () => Promise.reject(new Error('Failed to write the report'));
+  await assert.rejects(usb.channel(1), /could not be sent/);
+  assert.equal(usb.usable, false);
+});
+
+test('USB: Stop pressed while a pull waits out a missed answer still gets through', async () => {
+  const fake = new FakeCharger();
+  fake.dropped = [8];
+  const usb = new UsbCharger(fake, 1200, 10); // recovering takes longer than a stop used to wait
+  const pull = assert.rejects(usb.pull(), /did not answer/);
+  assert.equal((await usb.stopChannel(1)).run, 0);
+  await pull;
+  assert.equal(usb.usable, true);
+});
+
+test('USB: Stop pressed during the last try of a read still gets through', async () => {
+  const fake = new FakeCharger();
+  fake.dropped = [8, 10, 12]; // the read, and both times it is sent again
+  const usb = new UsbCharger(fake, 30, 10);
+  const send = fake.send.bind(fake);
+  let stop: Promise<ChannelStatus> | undefined;
+  fake.send = (q) => {
+    const sent = send(q);
+    if (fake.requests === 12) stop = usb.stopChannel(1);
+    return sent;
+  };
+  await assert.rejects(usb.pull(), /did not answer/);
+  assert.equal((await stop!).run, 0);
+  assert.equal(fake.writes.filter(([address]) => address === 0x8001).length, 0); // nothing selected while the Stop waited
+});
+
+test('USB: the log shows no memory contents of a write', async () => {
+  const fake = new FakeCharger();
+  const { old, next } = edit(fake);
+  const usb = new UsbCharger(fake, 20);
+  const log: string[] = [];
+  usb.log = (text) => log.push(text);
+  fake.silentAfter = 2; // the first block of the memory gets no answer
+  await assert.rejects(usb.writeMemory(1, old, next));
+  assert.ok(log.some((l) => /write 0x8c00 x28$/.test(l)), log.join('\n'));
+});
+
+test('USB: a pull gives up on a charger that stays silent', async () => {
+  const fake = new FakeCharger();
+  fake.lostAt = 5;
+  const usb = new UsbCharger(fake, 20);
+  await assert.rejects(usb.pull(), /did not answer/);
+  assert.equal(usb.usable, false);
+});
+
 test('USB: live values go on after a missed answer, but only with the same model', async () => {
   const fake = new FakeCharger();
   const usb = new UsbCharger(fake, 20);

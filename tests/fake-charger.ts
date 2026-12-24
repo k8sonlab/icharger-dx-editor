@@ -31,6 +31,7 @@ export class FakeCharger implements HidLink {
   systemCopy = new Uint8Array(0xb4);
   onSystem: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the setup does, then 'store'
   requests = 0;
+  dropped: number[] = []; // requests that arrive but get no answer, and the ones after them do
   lostAt = Infinity; // nothing is answered from this request on; a write that is lost has still arrived
   silentAfter = Infinity; // stops answering once it has received this many writes
   onOrder: 'store' | 'ignore' | 'damage' = 'store';
@@ -72,8 +73,9 @@ export class FakeCharger implements HidLink {
     const fn = q[2]!;
     const address = (q[3]! << 8) | q[4]!;
     const count = q[6]!;
+    const lost = this.dropped.includes(this.requests);
     const answer = (...bytes: number[]) => {
-      if (this.silent) return;
+      if (this.silent || lost) return;
       const r = new Uint8Array(64);
       r.set([bytes.length + 2, 0x30, ...bytes]);
       if (this.chatter) this.replies.push(Uint8Array.of(40, 0x10, 1, ...new Array<number>(61).fill(0)));

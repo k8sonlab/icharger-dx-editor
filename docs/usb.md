@@ -56,8 +56,12 @@ charger alone, and checks that both channels are still ready before each selecti
   have them read all the same (`usb.readRunning`). Tried by the owner on one DX8 (firmware 1.19, 2026-12-24) during a charge, after which the other
   channel was started; switched on for the DX12 as well, but not tried there. It compares the running channel after each memory and stops it when its current jumps or turns. After connecting, the page reads only the
   info and live registers. Nothing is written, not even a memory selection, until the person asks for the memories or gives an order.
-- After a missing answer nothing more is sent, so that a late reply is never taken for another one. Only the live values try again: `recover()` waits
-  until a late reply must have come, then checks that the same model answers. After five tries in a row the connection is dropped.
+- An answer is waited for 3 seconds. After a missing one nothing more is sent, so that a late reply is never taken for another one. Only reading tries again:
+  `recover()` waits until a late reply must have come, then checks that the same model answers. Reading the memories sends an unanswered read, or memory
+  selection, at most twice more, unless a Stop waits: that goes first, and the memory selection is then not put back. Writes and orders are never repeated. The live values are given up after five tries in a row without an answer; a charger
+  that answers with something unusable stays connected, and each channel is shown by itself.
+- The page keeps a debug log of odd, slow, late, refused and missing answers, status changes and why a connection ended (`web/usblog.ts`). Of a reply only
+  the first four bytes are logged, and of a write the value only for the control registers, so no serial number or memory contents. It lives in the page until it is reloaded, and is only saved by the person.
 - The serial number is not kept and not saved.
 - A model gets a `usb` entry only after reading a real one, and a firmware under `write` only after writing to a real one.
 

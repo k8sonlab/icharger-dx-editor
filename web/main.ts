@@ -14,6 +14,7 @@ import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
+import { logUsb, setUpUsbLog } from './usblog.ts';
 import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
 import { PROGRAM_NAME, canBeStarted, planStart, type Program } from '../src/core/start.ts';
 import { canReadRunning, MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, StartError, canStart, canStop, canWrite, startNumberProblem, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbInfo, type UsbSnapshot } from '../src/core/usb.ts';
@@ -143,6 +144,7 @@ function closeFile(): void {
 // ---------- a charger on the USB cable ----------
 function disconnect(): void {
   const old = connection;
+  if (old) logUsb('The page closed the connection');
   connection = null;
   void old?.close().catch(() => {}); // it may be unplugged already
 }
@@ -190,6 +192,7 @@ async function readWatched(): Promise<void> {
   } catch (e) {
     if (connection !== mine) return;
     const text = `Could not read the memories. ${(e as Error).message}.`;
+    logUsb(text);
     if (mine.usb.usable) byId('read-status').textContent = text;
     else {
       disconnect();
@@ -221,6 +224,7 @@ async function connectUsb(): Promise<void> {
   try {
     const link = await openCharger(() => {
       if (!mine || connection !== mine) return;
+      logUsb('The computer lost the USB device');
       connection = null;
       const edited = session !== null && hasUnsaved();
       if (session) lostCharger(session);
@@ -233,10 +237,12 @@ async function connectUsb(): Promise<void> {
     if (request !== openRequest) { await link.close(); return; }
     const usb = new UsbCharger(link);
     usb.trial = TRIAL;
+    usb.log = logUsb;
     mine = { usb, channels: [1, 2].map(() => ({ seen: null, busy: null, problem: '', now: null, job: '', cells: '', reply: '' })), close: () => link.close() };
     connection = mine;
     // Only reads: the charger may be in use on its own screen. Reading the memories selects each one, so that waits for a click.
     const info = await usb.info();
+    logUsb(`Connected: ${info.model ?? `unknown ID ${info.deviceId}`}, firmware ${firmwareText(info.firmware)}, hardware ${info.hardware}`);
     if (!info.model) await usb.pull(); // says why this charger cannot be used, before anything is selected
     if (connection !== mine) return;
     mine.watching = info;
@@ -245,6 +251,7 @@ async function connectUsb(): Promise<void> {
     render();
     void pollLive(mine);
   } catch (e) {
+    logUsb(`Could not connect: ${(e as Error).message}`);
     if (mine && connection === mine) disconnect();
     if (request === openRequest) notice(`Could not read the charger. ${(e as Error).message}.`);
     status.textContent = '';
@@ -270,24 +277,43 @@ const isJson = (f: File) => /\.json$/i.test(f.name);
 async function pollLive(mine: Connection): Promise<void> {
   let missed = 0;
   let answered = '';
+  let first = 0; // the channel asked first
   while (connection === mine) {
     if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
-      try {
-        const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
-        missed = 0;
-        if (connection === mine) {
-          channels.forEach((c, i) => showChannel(mine, i, c));
-          answered = new Date().toLocaleTimeString();
-          linkState(`Connected. Last answer from the charger at ${answered}.`, true);
+      // Each channel is shown by itself: one that gives no usable answer does not hold back the other one.
+      const failed: number[] = [];
+      let error: Error | null = null;
+      let got = 0;
+      for (const i of [first, 1 - first]) {
+        try {
+          const c = await mine.usb.channel(i + 1);
+          got++;
+          if (connection === mine) showChannel(mine, i, c);
+        } catch (e) {
+          error = e as Error;
+          logUsb(`Live values, CH-${i + 1}: ${error.message}`);
+          failed.push(i + 1);
+          if (!mine.usb.usable) {
+            first = 1 - i; // so that a channel that stays silent does not keep the other one from being asked
+            break;
+          }
         }
-      } catch (e) {
-        if (connection !== mine) return;
+      }
+      if (connection !== mine) return;
+      if (!error) {
+        missed = 0;
+        answered = new Date().toLocaleTimeString();
+        linkState(`Connected. Last answer from the charger at ${answered}.`, true);
+      } else {
         // One missed or odd answer is no reason to give up the Stop button. While an order is given, its own code decides.
-        if (++missed <= 5) {
-          linkState(`No answer${answered ? ` since ${answered}` : ''}. Trying again. The values below are old, so check the charger.`, false);
-          for (const n of [1, 2]) {
+        // A charger that answers, but oddly, is never given up on. One that stays silent is, after five tries in a row.
+        const silent = !mine.usb.usable;
+        missed = silent && !got ? missed + 1 : 0;
+        if (missed <= 5) {
+          linkState(`${silent ? 'No answer' : 'No usable answer'}${answered ? ` since ${answered}` : ''}. Trying again. Old values may be shown, so check the charger.`, false);
+          for (const n of silent ? [1, 2] : failed) {
             const badge = document.getElementById(`state-${n}`);
-            if (badge && !mine.channels[n - 1]!.busy) badge.textContent = 'No answer, trying again\u2026';
+            if (badge && !mine.channels[n - 1]!.busy) badge.textContent = `${silent ? 'No answer' : 'No usable answer'}, trying again\u2026`;
           }
           if (mine.channels.every((c) => !c.busy)) await mine.usb.recover();
           await new Promise((resolve) => setTimeout(resolve, 500));
@@ -295,7 +321,7 @@ async function pollLive(mine: Connection): Promise<void> {
         }
         disconnect();
         if (session) lostCharger(session);
-        notice(`Live values stopped. ${(e as Error).message}. A channel may still be running, so check the charger.`);
+        notice(`Live values stopped. ${error.message}. A channel may still be running, so check the charger.`);
         render();
         return;
       }
@@ -412,6 +438,7 @@ function showQuestion(mine: Connection, index: number, c: ChannelStatus): void {
     try { await mine.usb.answerQuestion(n, c.question, yes); } catch (e) {
       own.reply = '';
       problem.textContent = `${(e as Error).message}.`;
+      logUsb(`CH-${n} answer: ${(e as Error).message}`);
       for (const b of buttons) b.disabled = false;
       if (!mine.usb.usable && connection === mine) {
         disconnect();
@@ -453,6 +480,7 @@ async function order(index: number, what: 'stop' | 'clear'): Promise<void> {
   } catch (e) {
     const advice = what === 'stop' ? `CH-${n} may still be running. Stop it with the button on the charger. ` : '';
     own.problem = `${advice}${(e as Error).message}.`;
+    logUsb(`CH-${n} ${what}: ${(e as Error).message}`);
     if (!mine.usb.usable) {
       if (connection === mine) disconnect();
       if (session) lostCharger(session);
@@ -547,7 +575,10 @@ async function startNow(index: number, slot: number, program: Program): Promise<
   let error: Error | null = null;
   try {
     await mine.usb.startChannel({ channel: n, slot, program, list: s.usb.order, memory: memoryBytes(s.original, slot), limits: plan.limits });
-  } catch (e) { error = e as Error; }
+  } catch (e) {
+    logUsb(`CH-${n} start: ${(e as Error).message}`);
+    error = e as Error;
+  }
   if (own.busy === 'start') own.busy = null; // a stop that was asked for meanwhile ends by itself
   if (error) {
     if (!(error instanceof StartError)) own.job = '';
@@ -1422,7 +1453,11 @@ async function writeMemories(s: Session, writes: MemoryWrite[], undoing = false)
     try {
       await send(s, mine.usb, w, undoing);
       done.push(w);
-    } catch (error) { failure = { at: w, error: error as Error }; break; }
+    } catch (error) {
+      logUsb(`Writing stopped: ${(error as Error).message}`);
+      failure = { at: w, error: error as Error };
+      break;
+    }
   }
   writing = false;
   dialog.removeEventListener('cancel', stay);
@@ -1588,6 +1623,7 @@ function updateReviewButton(s: Session): void {
 
 
 setUpTheme(byId('theme') as HTMLSelectElement);
+setUpUsbLog((text) => saveFile(text, 'text/plain', `usb-log-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.txt`));
 byId('close').addEventListener('click', closeFile);
 byId('convert').addEventListener('change', (e) => {
   const select = e.target as HTMLSelectElement;
