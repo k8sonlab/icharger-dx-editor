@@ -13,8 +13,8 @@
 #define STARTING_MS 5000
 
 // The run states of src/core/live.ts, as one value each.
-enum { READY, STARTING, CHARGING, DISCHARGING, BUSY, ERROR, QUESTION, STOPPED, FINISHED, NOT_RUNNING, OFFLINE };
-static const char *const STATE[] = { "ready", "starting", "charging", "discharging", "busy", "error", "question", "stopped", "finished", "not_running", "offline" };
+enum { READY, STARTING, CHARGING, DISCHARGING, BALANCING, BUSY, ERROR, QUESTION, STOPPED, FINISHED, NOT_RUNNING, OFFLINE };
+static const char *const STATE[] = { "ready", "starting", "charging", "discharging", "balancing", "busy", "error", "question", "stopped", "finished", "not_running", "offline" };
 enum { NO_ALERT, ALERT_ERROR, ALERT_QUESTION, ALERT_FINISHED, ALERT_LOST };
 
 static uint32_t now_ms(chg_bridge_t *b) { return b->charger.link.now_ms(b->charger.link.ctx); }
@@ -118,8 +118,9 @@ static int next_state(const chg_channel_track_t *t, const chg_status_t *s, uint3
   int before = t->state >= 0 && t->state != OFFLINE && now - t->at <= FRESH_MS ? t->state : -1;
   if (s->run == 0 && s->current_a == 0) return READY;
   if (s->run == 40) return FINISHED;
+  if (s->run == 17) return BALANCING; // the Balance Only program, told by the owner; with or without a current
   if (s->run == 1 && s->current_a == 0) { // a program is open, but nothing runs
-    if (before == CHARGING || before == DISCHARGING || before == BUSY || before == ERROR || before == QUESTION || before == STOPPED || before == FINISHED) return STOPPED;
+    if (before == CHARGING || before == DISCHARGING || before == BALANCING || before == BUSY || before == ERROR || before == QUESTION || before == STOPPED || before == FINISHED) return STOPPED;
     if (before == READY || (before == STARTING && now - t->since < STARTING_MS)) return STARTING;
     return NOT_RUNNING;
   }
@@ -137,7 +138,7 @@ static void live_topic(chg_bridge_t *b, int n, int state, const chg_status_t *s)
   json_str(&j, "state", STATE[state]);
   json_int(&j, "status", s->run);
   json_int(&j, "error", s->run == 41 ? s->error : 0); // the code stays after the error, so only status 41 tells
-  json_int(&j, "question", s->question);
+  json_int(&j, "question", state == QUESTION ? s->question : 0);
   json_num(&j, "current_A", s->current_a, 2);
   json_num(&j, "output_V", s->output_v, 3);
   json_num(&j, "input_V", s->input_v, 3);
@@ -175,7 +176,7 @@ static void show_channel(chg_bridge_t *b, int n, const chg_status_t *s) {
   }
   t->at = now;
   // A program that is over is not in use: unplugging then is the normal thing to do.
-  t->busy = state == STARTING || state == CHARGING || state == DISCHARGING || state == BUSY || state == QUESTION;
+  t->busy = state == STARTING || state == CHARGING || state == DISCHARGING || state == BALANCING || state == BUSY || state == QUESTION;
   if (state == ERROR) set_alert(b, n, ALERT_ERROR, s->error, s);
   else if (state == QUESTION) set_alert(b, n, ALERT_QUESTION, s->question, s);
   else if (state == FINISHED) set_alert(b, n, ALERT_FINISHED, 0, s);

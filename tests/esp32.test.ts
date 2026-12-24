@@ -91,8 +91,12 @@ test('the bridge tells the states and alerts of a channel', { skip }, () => with
   assert.deepEqual(json(messages, 'ch/1/live').cells_V, [3.912]);
   assert.equal(json(messages, 'events').to, 'charging');
 
-  charger.input.set(0x100 + 55, 40);
+  charger.input.set(0x100 + 55, 17);
   charger.input.set(0x100 + 4, 0);
+  ({ messages } = await run('poll'));
+  assert.equal(last(messages, 'ch/1/state'), 'balancing');
+
+  charger.input.set(0x100 + 55, 40);
   charger.input.set(0x100 + 7, 1234);
   ({ messages } = await run('poll'));
   assert.equal(last(messages, 'ch/1/state'), 'finished');

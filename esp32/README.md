@@ -54,7 +54,7 @@ All under your prefix (default `icharger`). Channels are `ch/1` and `ch/2`.
 | `status` | yes | `online` or `offline` (set by the server when the bridge is gone) |
 | `bridge` | yes | firmware version, address, signal, uptime, free memory; every 30 s |
 | `charger` | yes | `connected`, `responding`, `model`, `firmware` |
-| `ch/N/state` | yes | `ready`, `starting`, `charging`, `discharging`, `busy`, `question`, `error`, `stopped`, `finished`, `not_running`, `offline` |
+| `ch/N/state` | yes | `ready`, `starting`, `charging`, `discharging`, `balancing`, `busy`, `question`, `error`, `stopped`, `finished`, `not_running`, `offline` |
 | `ch/N/alert` | yes | `{"active":false}`, or `type` `error` (`code`), `question` (`number`, `text`), `finished` (`capacity_mAh`, `time_s`) or `connection_lost` |
 | `ch/N/live` | no | current, voltages, power, mAh, time, temperatures, cells, resistance, balancing; every 2 s |
 | `events` | no | every change of state and of the connection, and the result of reading memories |
