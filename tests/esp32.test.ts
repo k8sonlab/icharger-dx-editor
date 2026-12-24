@@ -90,7 +90,7 @@ test('the bridge tells the states and alerts of a channel', { skip }, () => with
   ({ messages } = await run('poll'));
   assert.equal(last(messages, 'ch/1/state'), 'charging');
   assert.deepEqual(json(messages, 'ch/1/live').cells_V, [3.912]);
-  for (const [number, name] of [[3, 'O.CC'], [2, 'B.CV'], [4, 'C.CP'], [1, 'O.CV'], [12, 'O.PC'], [13, null], [0, null]] as const) {
+  for (const [number, name] of [[3, 'O.CC'], [2, 'B.CV'], [4, 'C.CP'], [1, 'O.CV'], [9, 'O.AP'], [12, 'O.PC'], [13, null], [0, null]] as const) {
     charger.input.set(0x100 + 54, number);
     const live = json((await run('poll')).messages, 'ch/1/live');
     assert.deepEqual([live.control_status, live.control], [number, name]);
@@ -111,7 +111,8 @@ test('the bridge tells the states and alerts of a channel', { skip }, () => with
   charger.input.set(0x100 + 55, 41);
   charger.input.set(0x100 + 56, 1280);
   ({ messages } = await run('poll'));
-  assert.deepEqual(json(messages, 'ch/1/alert'), { active: true, type: 'error', code: 1280 });
+  assert.deepEqual(json(messages, 'ch/1/alert'), { active: true, type: 'error', code: 1280, text: 'Low battery voltage' });
+  assert.equal(json(messages, 'events').text, 'Low battery voltage');
 
   charger.ask(1, 18);
   ({ messages } = await run('poll'));
@@ -190,4 +191,16 @@ test('a finished charge is not an alert any more once the charger is unplugged',
   await run('poll');
   const { messages } = await run('detach');
   assert.deepEqual(json(messages, 'ch/1/alert'), { active: false });
+}));
+
+test('an error code is told with the message of the manual, where it has one', { skip }, () => withBridge(async (charger, run) => {
+  await run('attach');
+  for (const [code, text] of [[0x0f00, 'Battery polarity reversed'], [0x2000, 'AD watchdog error'], [0x0e00, undefined], [0x7f00, undefined]] as const) {
+    charger.input.set(0x100 + 55, 0);
+    await run('poll');
+    charger.input.set(0x100 + 55, 41);
+    charger.input.set(0x100 + 56, code);
+    const { messages } = await run('poll');
+    assert.equal(json(messages, 'ch/1/alert').text, text, String(code));
+  }
 }));

@@ -67,6 +67,47 @@ static const char *question_text(uint8_t number) {
   return "Read the question on the charger's screen";
 }
 
+/**
+ * The message of an error code, worded as errorText() of the website, from the DX8 manual: the high byte is its "Error NO.",
+ * so 1280 (0x0500) is number 5. Only that one has been seen. NULL for a number the table does not have.
+ */
+static const char *error_text(uint16_t code) {
+  static const char *const TEXT[] = {
+    [2] = "Input over voltage",
+    [3] = "Input under voltage",
+    [4] = "Output over voltage",
+    [5] = "Low battery voltage",
+    [6] = "High battery voltage",
+    [7] = "Output over current (+)",
+    [8] = "Output over current (-)",
+    [9] = "Input over current (+)",
+    [10] = "Input over current (-)",
+    [11] = "Internal temperature too high",
+    [12] = "Internal temperature too low",
+    [13] = "Connection check error",
+    [15] = "Battery polarity reversed",
+    [16] = "Internal control error",
+    [17] = "Safe time limit exceeded",
+    [18] = "Safe capacity limit exceeded",
+    [19] = "Safe temperature range exceeded",
+    [20] = "Output connection broken",
+    [21] = "Balance port connection error",
+    [22] = "Low cell voltage on the balance port",
+    [23] = "High cell voltage on the balance port",
+    [24] = "Balance port sum is lower than the output voltage",
+    [25] = "Balance port sum is higher than the output voltage",
+    [26] = "Number of cells does not match the setting",
+    [27] = "Number of cells setting appears low",
+    [28] = "Number of cells setting appears high",
+    [29] = "Balance not needed, remove the balance port connection",
+    [30] = "Balance required: the balance port is unplugged",
+    [31] = "Auto cell count failed: connect a balance lead or set the cells",
+    [32] = "AD watchdog error",
+  };
+  unsigned n = code >> 8;
+  return n < sizeof TEXT / sizeof *TEXT ? TEXT[n] : NULL;
+}
+
 /** The retained alert of a channel. It is sent again only when its kind or its number changes. */
 static void set_alert(chg_bridge_t *b, int n, int alert, int code, const chg_status_t *s) {
   chg_channel_track_t *t = &b->channel[n];
@@ -79,6 +120,7 @@ static void set_alert(chg_bridge_t *b, int n, int alert, int code, const chg_sta
   if (alert == ALERT_ERROR) {
     json_str(&j, "type", "error");
     json_int(&j, "code", code);
+    if (error_text((uint16_t)code)) json_str(&j, "text", error_text((uint16_t)code));
   } else if (alert == ALERT_QUESTION) {
     json_str(&j, "type", "question");
     json_int(&j, "number", code);
@@ -105,7 +147,10 @@ static void state_event(chg_bridge_t *b, int n, int from, int to, const chg_stat
   json_str(&j, "from", from < 0 ? "unknown" : STATE[from]);
   json_str(&j, "to", STATE[to]);
   json_int(&j, "status", s->run);
-  if (to == ERROR) json_int(&j, "error", s->error);
+  if (to == ERROR) {
+    json_int(&j, "error", s->error);
+    if (error_text(s->error)) json_str(&j, "text", error_text(s->error));
+  }
   if (to == QUESTION) json_int(&j, "question", s->question);
   json_int(&j, "capacity_mAh", s->capacity_mah);
   json_num(&j, "time_s", s->time_s, 0);
@@ -134,10 +179,10 @@ static int next_state(const chg_channel_track_t *t, const chg_status_t *s, uint3
 
 /**
  * The number of the limit that holds the channel back, and its name on the charger. 2, 3 and 4 were read off a screen by
- * the owner; the others follow the order of the table in the X8 manual, which the owner takes as right.
+ * the owner; the others follow the order of the table in the DX8 manual, which the owner takes as right.
  */
 static void control_values(json_t *j, int state, uint16_t control) {
-  static const char *const NAME[] = { NULL, "O.CV", "B.CV", "O.CC", "C.CP", "C.TP", "I.CV", "I.CC", "I.CP", "O.C0", "O.CP", "C.BL", "O.PC" };
+  static const char *const NAME[] = { NULL, "O.CV", "B.CV", "O.CC", "C.CP", "C.TP", "I.CV", "I.CC", "I.CP", "O.AP", "O.BV", "O.BC", "O.PC" };
   if (control == 0x8000) {
     json_key(j, "control_status");
     json_raw(j, "null");

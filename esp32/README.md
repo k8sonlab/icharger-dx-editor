@@ -55,7 +55,7 @@ All under your prefix (default `icharger`). Channels are `ch/1` and `ch/2`.
 | `bridge` | yes | firmware version, address, signal, uptime, free memory; every 30 s |
 | `charger` | yes | `connected`, `responding`, `model`, `firmware` |
 | `ch/N/state` | yes | `ready`, `starting`, `charging`, `discharging`, `balancing`, `busy`, `question`, `error`, `stopped`, `finished`, `not_running`, `offline` |
-| `ch/N/alert` | yes | `{"active":false}`, or `type` `error` (`code`), `question` (`number`, `text`), `finished` (`capacity_mAh`, `time_s`) or `connection_lost` |
+| `ch/N/alert` | yes | `{"active":false}`, or `type` `error` (`code`, `text`), `question` (`number`, `text`), `finished` (`capacity_mAh`, `time_s`) or `connection_lost` |
 | `ch/N/live` | no | `control_status` and `control` (see below), current, voltages, power, mAh, time, temperatures, cells, resistance, balancing; every 2 s |
 | `events` | no | every change of state and of the connection, and the result of reading memories |
 | `setup` | yes | charger settings, read with the memories |
@@ -63,8 +63,11 @@ All under your prefix (default `icharger`). Channels are `ch/1` and `ch/2`.
 | `memory/SLOT` | yes | one memory with all its settings; emptied when the slot is free |
 
 `control_status` is the number of what limits the channel, and `control` its name on the charger's screen: `O.CV` 1,
-`B.CV` 2, `O.CC` 3, `C.CP` 4, `C.TP` 5, `I.CV` 6, `I.CC` 7, `I.CP` 8, `O.C0` 9, `O.CP` 10, `C.BL` 11, `O.PC` 12 (2, 3 and 4
-read off a charger, the rest from the order of the table in the X8 manual, which the owner takes as right). `control` is `null` for 0, for a higher number and when nothing runs.
+`B.CV` 2, `O.CC` 3, `C.CP` 4, `C.TP` 5, `I.CV` 6, `I.CC` 7, `I.CP` 8, `O.AP` 9, `O.BV` 10, `O.BC` 11, `O.PC` 12 (2, 3 and 4
+read off a charger, the rest from the order of the table in the DX8 manual, which the owner takes as right). `control` is `null` for 0, for a higher number and when nothing runs.
+
+The `text` of an error is the DX8 manual's message for the code's high byte (1280 is number 5, `Low battery voltage`).
+Only that one has been seen; a number the manual does not list comes without `text`.
 
 Events that happen while the server cannot be reached are kept (the last 32) and sent afterwards. `cmd/` is reserved for
 commands; nothing listens there yet.
