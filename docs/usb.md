@@ -33,18 +33,23 @@ The match with the `.bak` was checked by content (known defaults, input sources,
 comparing a `.bak` and a USB read of the same charger at the same time. The file header, 0x0000 to 0x01FF, was not
 found over USB, so a USB backup is not a complete `.bak`.
 
-Live values, by register offset: 4 current (10 mA, signed), 5 input and 6 output voltage (mV), 7-8 capacity (mAh),
+Live values, by register offset: 0-1 run time (ms), 2-3 power (10 mW, signed), 27-34 balancing (a byte for each cell; not seen yet), 53 cycles, 35-50 resistance of each cell, 51 of all cells and 52 of the wires (0.1 mOhm; assumed,
+not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 output voltage (mV), 7-8 capacity (mAh),
 9 internal and 10 external temperature (0.1 C), 11-26 cell voltages (mV; 0x8000 for cells the model does not have, so a DX8 uses 8 and a DX12 12), 55 run status (0 = ready), 56 error.
 0x8000 means "no value". Cell voltages have not been read from a pack with a balance lead yet; the current's scale was checked with a charge (see Stopping a channel).
 
 ## Safety
 - Reading writes only 0x8001, the memory selection. It is put back afterwards.
 - `mayWrite()` lists every register and value that can be written: the memory selection, the 96 registers of the
-  selected memory, the 33 of the memory list, the 90 of the charger setup, the order lock, the channel selection, and orders 0 (stop), 3, 4 and 5.
-  Starting a channel (order 1) is not in it.
+  selected memory, the 33 of the memory list, the 90 of the charger setup, the order lock, the program (0 to 2) and channel selection, and orders 0 (stop), 1 (run), 3, 4, 5, 8 (yes) and 9 (no).
+  Order 1 is refused outside `startChannel()`, and order 8 outside `answerQuestion()`.
 - Writing needs a firmware listed under `usb.write` in the charger's profile.
-- A pull is refused unless both channels are ready and without current.
-- After a missing answer the connection is dropped, so that a late reply is never taken for another one.
+- A pull is refused unless both channels are ready and without current. After connecting to a charger that is in use, the person can
+  have them read all the same (`usb.readRunning`). Tried by the owner on one DX8 (firmware 1.19, 2026-12-24) during a charge, after which the other
+  channel was started; switched on for the DX12 as well, but not tried there. It compares the running channel after each memory and stops it when its current jumps or turns. The page then stays connected and reads only the
+  info and live registers, until the person asks for the memories.
+- After a missing answer nothing more is sent, so that a late reply is never taken for another one. Only the live values try again: `recover()` waits
+  until a late reply must have come, then checks that the same model answers. After five tries in a row the connection is dropped.
 - The serial number is not kept and not saved.
 - A model gets a `usb` entry only after reading a real one, and a firmware under `write` only after writing to a real one.
 
@@ -105,17 +110,63 @@ Run status, as seen on one DX12 (firmware 1.19, 2026-12-23) with a 1S LiPo on ea
 |---|---|
 | 0 | ready |
 | 1 | a program is open but nothing runs: for a second or two after a start, and after a stop |
+| 2, 5 | checks before the program begins |
 | 7 | charging |
 | 13 | discharging |
+| 41 | ended by an error, which waits on the screen; a stop dismisses it |
+
+The error code (register 56) stays after that, also during the next run, so only status 41 tells of an error. Started without a
+battery, the code is 1280.
 
 The first stop ends the current within a second, only on the selected channel, and leaves the results (status 1). A second
 stop clears them (status 0). So `stopChannel()` sends nothing to a channel that is stopped already, and `clearChannel()` is an
-order of its own. A stop given while a channel is still starting counts only when status 1 then holds for about 2.4 s, because
-the current is 0 either way. A run also raises the run counter of the memory, so that memory then differs from what was read before.
-What a charge that ends by itself, or a rest between cycles, reports has not been seen. The DX8 is not listed under `usb.stop` until it was tried there.
-The owner used both buttons on the page with the same DX12, and they worked.
+order of its own. A run also raises the run counter of the memory, so that memory then differs from what was read before.
+A program that ends by itself reports status 40, and keeps its results (seen on a DX8, firmware 1.19, 2026-12-24, after a storage of 26 seconds). The old error
+code stays there too. The owner's page lost its connection at the end of a charge before that status was known; no missed answer showed in a recording of
+the end of a storage. With status 40 known and `recover()` in place, the owner saw the page say Finished and stay connected on the same DX8. What a rest between cycles reports has not been seen.
+The owner used both buttons on the page with the same DX12, and on one DX8 (firmware 1.19, 2026-12-24), and they worked.
 
 The current's scale fits: 9 mAh in 63 s at a reading of 0.49 to 0.50 A.
+
+## Starting a channel
+Listed under `usb.start`: the DX8 and DX12 with firmware 1.19.
+
+0x8000 selects the program (0 charge, 1 storage, 2 discharge; 3 cycle and 4 balance are not used), 0x8001 the memory,
+0x8002 the channel; order 1 starts. `startChannel()` first makes sure that the channel is ready and that the list and the memory
+on the charger are what the page shows (only the run counter may differ), and reads the selection back. It then
+watches the channel for 20 seconds, because the current takes about 25 seconds to rise. A wrong direction, too much
+current or voltage, an error code or no start ends in a stop. A stop can take up to a second to show, so another one is given
+only when the channel runs again after it, or still runs four seconds later: a second stop clears the results. `planStart()` holds what must fit beforehand: lithium types only,
+a fixed number of cells that fits the measured voltage, and no program that uses both channels.
+
+The owner tried it from the page on one DX12 and one DX8 (firmware 1.19, 2026-12-24) with 1S LiPos: charge, storage and discharge, stopping them,
+and a charge on both channels with only one of them stopped. Not tried: packs of more cells, a balance lead, and other lithium types.
+
+In a start, 0x8001 is the slot, not the place in the list: with number 1 a DX12 (firmware 1.19, 2026-12-24, twice, no battery) ran slot 1,
+which was at position 2, as its run counter shows. A DX8 (firmware 1.19, same day, once, no battery) did the same: slot 1
+ran, which was at position 12. This is `usb.startBy`; for a model without it, only a memory where both are the same can be started.
+
+### Questions of the charger
+A channel can wait at run status 11 or 12 for an answer to a question on the charger's screen; register 57 then holds its number. The number can follow up to a second after the status. At other times
+that register holds other values (0x0100, 0x4000 and 0x7000 were seen). The high byte
+stays set with a question: channel 2 of a DX8 gave 0x7012 for question 18, so only the low byte is the number, and 0 means no question. It counts only
+while the channel is not ready and no current flows. What the high byte means is not known. Orders 8 (yes) and 9 (no) answer it for the selected channel.
+Seen on one DX8 (firmware 1.19, 2026-12-24) with a storage on a 1S LiPo without a balance lead: number 18, "Check Cells: User Set 01S, Auto Check 01-02S.
+Yes can run by user set". Order 8 was accepted, and the storage began two to three seconds later (status 12, then 13) while the other channel kept charging.
+The owner then used both No and Yes on the page with the same DX8, and they worked. Stop while a question waits has not been tried. The numbers on the screen do not come over USB. Number 1, on channel 2 of the same DX8 at status 12: "Regenerative DCHG: Input type don't support! Yes normal dchg, No stop". The owner answered it from the page, and it worked.
+Known questions are in `QUESTION`. For others the page shows the number, asks the person to read the text on the charger first, and keeps the number after the answer. How to add one: `.claude/skills/charger-question/SKILL.md`.
+
+### Trying it on a real charger
+Open the page from your own test server as `http://localhost:4173/?trial`. That shows Stop and Start for every model and firmware that can be
+written to. It has no effect on the published site. Stay at the charger, with a finger near its own stop button.
+
+1. No battery: start memory number 1 with a list in which slot 1 is not at position 1, stop, clear, and read
+   which memory's run counter went up. Set `usb.startBy` to that. Done for the DX12 and DX8.
+2. One 1S battery on CH-1: start a charge on the charger. Stop and clear it from the page.
+3. The same battery: start a charge from the page, then stop. Again, and stop within the first second.
+4. The same for storage and discharge. The current must be negative when it discharges.
+5. A charge on CH-1 and one on CH-2, then stop one: the other must go on.
+6. List the firmware under `usb.stop` and `usb.start` for that model only.
 
 ## To check
 - A changed value (not only a name) as shown on the charger's screen, and changing one from the browser. The tries above ran
