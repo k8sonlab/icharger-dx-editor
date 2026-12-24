@@ -9,7 +9,7 @@ A browser editor in `web/` uses the same core and also talks to a DX8 or DX12 ov
 - The field map is data: `src/core/fields.ts`. New findings go there first; the CLI, JSON, CSV and web forms are generated from it. Run `npm run docs:fields` afterwards (CI checks that `docs/fields.csv` matches).
 - USB writes go only through `mayWrite()` in `src/core/usb.ts`, and a model or firmware is added under `usb` only after trying it on a real one (`docs/usb.md`).
 - `web/help.html` is the user help page. Update it, and the Beta notice in `web/index.html`, when behaviour or what was tried changes.
-- The web editor must never send data anywhere, and must refuse to save if bytes outside known settings changed (`src/core/review.ts`).
+- The web editor must never send files, memories, settings or serial numbers anywhere. The only thing sent is the visit count (`web/count.ts`: view, charger model, referring site). It must refuse to save if bytes outside known settings changed (`src/core/review.ts`).
 - Charger models are data too: `src/core/chargers.ts`. A new model or firmware is a new profile, not new code.
 - Byte-identical round trip is the invariant. Never rewrite bytes the tool does not understand.
 - Never write over the input file. Writers produce a new file.
