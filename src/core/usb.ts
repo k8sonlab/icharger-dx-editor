@@ -3,8 +3,8 @@
 //
 // Reading writes only "Select MEMORY", which picks the memory that the next read returns. writeMemory(),
 // addMemory(), deleteMemory(), writeOrder() and writeSystem() change what is stored. stopChannel() and clearChannel()
-// give the stop order. Only startChannel() can start one, answerQuestion() let one go on, and changeChargeCurrent()
-// change what one may draw. Every write goes through mayWrite(), which
+// give the stop order. Only startChannel() can start one, answerQuestion() let one go on, and changeLimits()
+// change the current of one, and for a discharge the voltage it ends at. Every write goes through mayWrite(), which
 // knows no other addresses.
 
 import { FILE_SIZE, ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, MAX_MEMORIES, USER_MARKER, parseBak, validOrder, type Bak } from './bak.ts';
@@ -175,12 +175,17 @@ export interface StartRequest {
 
 export interface ModifyRequest {
   channel: number; // 1 or 2
+  program: 'charge' | 'discharge';
   from: number; // the current limit in A that the charger should hold now
   to: number;
   maxA: number; // the current saved in the memory
-  fullMV: number; // to charge each cell to, as saved in the memory
+  fromMV: number; // the voltage of each cell that the charger should hold now: to charge to, or to discharge to
+  toMV: number; // the same as fromMV for a charge, whose voltage is not changed from here
+  floorMV: number; // toMV may not be below this
+  ceilingMV: number; // or above this
   cells: number;
-  maxV: number; // the pack voltage that must not be passed
+  minV: number; // the pack voltage that must not be passed, downwards
+  maxV: number; // and upwards
 }
 
 export class WriteError extends Error {
@@ -274,7 +279,7 @@ export class UsbCharger {
   private readonly timeoutMs: number;
   private readonly settleMs: number; // how long a stop may take to show
   private runAllowed = false; // true only while startChannel() or answerQuestion() gives its order
-  private modifyAllowed = false; // true only while changeChargeCurrent() gives its order
+  private modifyAllowed = false; // true only while changeLimits() gives its order
   private readonly stops = [0, 0, 0]; // by channel: how often a stop was asked for
   private waiting = 0; // stops that wait for a read to end
   /** Also stop and start on a model where that was not tried yet. For the first tests on a real charger only. */
@@ -620,45 +625,54 @@ export class UsbCharger {
   }
 
   /**
-   * Changes the current of a running charge, never above `maxA`. Junsi's document names order 2 and its two registers
-   * but not their units, so nothing is changed unless the charger reports the current limit and the voltage that are
-   * expected. The voltage is written back as it was read. `followed`: the measured current is at the new value.
+   * Changes the current of a running charge or discharge, never above `maxA`, and the voltage a discharge ends at.
+   * Junsi's document names order 2 and its two registers but not their units, so nothing is changed unless the charger
+   * reports the current limit and the voltage that are expected. `followed`: the measured current is at the new value.
    * A StartError means that the order was given and then something was wrong, so the channel was stopped.
    */
-  async changeChargeCurrent({ channel, from, to, maxA, fullMV, cells, maxV }: ModifyRequest): Promise<{ status: ChannelStatus; followed: boolean }> {
+  async changeLimits({ channel, program, from, to, maxA, fromMV, toMV, floorMV, ceilingMV, cells, minV, maxV }: ModifyRequest): Promise<{ status: ChannelStatus; followed: boolean }> {
     if (channel !== 1 && channel !== 2) throw new Error(`There is no channel ${channel}`);
     if (!(to >= 0.05 && to <= maxA)) throw new Error(`The current must be from 0.05 to ${maxA} A`);
+    const discharge = program === 'discharge';
+    if (!discharge && toMV !== fromMV) throw new Error('The voltage of a charge is not changed from here');
+    if (discharge && !(Number.isInteger(toMV) && toMV >= floorMV && toMV <= ceilingMV)) throw new Error(`Each cell must be discharged to ${floorMV / 1000} to ${ceilingMV / 1000} V`);
+    const running = discharge ? 13 : 7;
     const stops = this.stops[channel]!;
     const stopping = () => this.stops[channel] !== stops;
     // Both directions of a change stay below the higher of the two.
-    const limits: Limits = { chargeA: Math.max(from, to), dischargeA: 0, maxV };
+    const higher = Math.max(from, to);
+    const limits: Limits = { chargeA: discharge ? 0 : higher, dischargeA: discharge ? higher : 0, maxV };
+    const wrongWith = (c: ChannelStatus) => beyond(limits, c) ?? (c.outputV < minV ? `the voltage is down to ${c.outputV.toFixed(2)} V` : null);
+    const amperes = (c: ChannelStatus) => (discharge ? -c.currentA : c.currentA);
     let ordered = false;
     try {
       await this.alone(async () => {
         if (!this.mayUse(canStart, await this.info())) throw new Error('Changing the current is not supported for this charger or its firmware yet');
-        const charging = async () => {
+        const stillRunning = async () => {
           const c = await this.channel(channel);
-          if (c.run !== 7 || c.currentA <= 0 || isAsking(c)) throw new Error(`Channel ${channel} is not charging`);
-          const wrong = beyond(limits, c);
+          if (c.run !== running || amperes(c) <= 0 || isAsking(c)) throw new Error(`Channel ${channel} is not ${discharge ? 'discharging' : 'charging'}`);
+          const wrong = wrongWith(c);
           if (wrong) throw new Error(`Nothing was changed, but ${wrong}. Check the charger`);
         };
-        await charging();
+        await stillRunning();
         const [selected] = await this.read(READ_HOLDING, SELECT_CHANNEL, 1);
         await this.write(SELECT_CHANNEL, [channel - 1]);
         try {
           const [is] = await this.read(READ_HOLDING, SELECT_CHANNEL, 1);
           if (is !== channel - 1) throw new Error(`The charger did not select channel ${channel}`);
           const [amps, volts] = await this.read(READ_HOLDING, LIMITS, 2);
-          this.log(`CH-${channel} limits on the charger: current ${amps}, voltage ${volts}. Expected ${from} A and ${fullMV} mV x ${cells}`);
+          this.log(`CH-${channel} limits on the charger: current ${amps}, voltage ${volts}. Expected ${from} A and ${fromMV} mV x ${cells}`);
           const unit = [100, 1000].find((u) => amps === Math.round(from * u));
-          if (!unit || (volts !== fullMV && volts !== fullMV * cells)) {
+          // The voltage register holds it for one cell or for the pack, and is written in the same form.
+          const series = volts === fromMV ? 1 : volts === fromMV * cells ? cells : 0;
+          if (!unit || !series) {
             throw new Error(`The charger reports limits that are not understood (current ${amps}, voltage ${volts}), so nothing was changed. Please save the USB debug log and report it`);
           }
-          const wanted = [Math.round(to * unit), volts!];
+          const wanted = [Math.round(to * unit), toMV * series];
           try {
             await this.write(LIMITS, wanted);
-            if (String(await this.read(READ_HOLDING, LIMITS, 2)) !== String(wanted)) throw new Error('The charger did not take the new current');
-            await charging();
+            if (String(await this.read(READ_HOLDING, LIMITS, 2)) !== String(wanted)) throw new Error('The charger did not take the new limits');
+            await stillRunning();
             if (stopping()) throw new Error('Stop was pressed');
             this.modifyAllowed = true;
             try { await this.giveOrder(MODIFY, () => { ordered = true; }); } finally { this.modifyAllowed = false; }
@@ -674,13 +688,13 @@ export class UsbCharger {
         }
       });
       // Watched outside alone(), so that a Stop does not have to wait.
-      const followed = (c: ChannelStatus) => Math.abs(c.currentA - to) <= 0.05 + to * 0.02;
+      const followed = (c: ChannelStatus) => Math.abs(amperes(c) - to) <= 0.05 + to * 0.02;
       for (let end = Date.now() + this.settleMs * 3; ;) {
         const c = await this.channel(channel);
         if (stopping()) return { status: c, followed: false };
-        const wrong = beyond(limits, c);
+        const wrong = wrongWith(c);
         if (wrong) throw new Error(`Stopped because ${wrong}`);
-        if (c.run !== 7) return { status: c, followed: false }; // it ended, or was stopped on the charger
+        if (c.run !== running) return { status: c, followed: false }; // it ended, or was stopped on the charger
         // Watched to the end also after it followed: something may still go wrong.
         if (Date.now() >= end) return { status: c, followed: followed(c) };
         await new Promise((resolve) => setTimeout(resolve, Math.min(300, this.settleMs)));

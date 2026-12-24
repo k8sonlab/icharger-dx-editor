@@ -1038,7 +1038,7 @@ async function chargingAt(limits = [50, 4200], change: (f: FakeCharger) => void 
   fake.limits = limits;
   fake.writes.length = 0;
   change(fake);
-  const amps = (over: Partial<ModifyRequest> = {}) => usb.changeChargeCurrent({ channel: 2, from: 0.5, to: 0.2, maxA: 0.5, fullMV: 4200, cells: 1, maxV: 4.4, ...over });
+  const amps = (over: Partial<ModifyRequest> = {}) => usb.changeLimits({ channel: 2, program: 'charge', from: 0.5, to: 0.2, maxA: 0.5, fromMV: 4200, toMV: 4200, floorMV: 3000, ceilingMV: 3800, cells: 1, minV: 0, maxV: 4.4, ...over });
   return { fake, usb, amps };
 }
 
@@ -1121,6 +1121,55 @@ test('USB amps: says so when the old limits cannot be put back', async () => {
   };
   await assert.rejects(change, /could not be put back/);
   assert.equal(fake.modified, 0);
+});
+
+/** A 1S discharge to 3.3 V on CH-2 at 0.45 A, with a memory that allows 0.5 A. */
+async function dischargingAt(limits = [50, 3300]) {
+  const { fake, usb, start } = await startable(() => {}, 10, false);
+  fake.startCurrent = -45;
+  await start({ program: 'discharge', limits: { chargeA: 0, dischargeA: 0.5, maxV: 4.4 } });
+  fake.limits = limits;
+  fake.writes.length = 0;
+  // The fake sets the current to what was written; a discharge reads it as negative.
+  const send = fake.send.bind(fake);
+  fake.send = async (q) => { await send(q); const c = fake.input.get(0x204)!; if (fake.modified && c > 0 && c < 0x8000) fake.input.set(0x204, 0x10000 - c); };
+  const change = (over: Partial<ModifyRequest> = {}) => usb.changeLimits({ channel: 2, program: 'discharge', from: 0.5, to: 0.2, maxA: 0.5, fromMV: 3300, toMV: 3500, floorMV: 3300, ceilingMV: 3800, cells: 1, minV: 2.9, maxV: 4.4, ...over });
+  return { fake, usb, change };
+}
+
+test('USB amps: a discharge gets a new current and end voltage', async () => {
+  const { fake, change } = await dischargingAt();
+  const r = await change();
+  assert.deepEqual([r.followed, r.status.currentA, r.status.run], [true, -0.2, 13]);
+  assert.deepEqual([fake.limits, fake.modified], [[20, 3500], 1]);
+});
+
+test('USB amps: a discharge is not taken below the memory, above its current, or with other registers', async () => {
+  const { fake, change } = await dischargingAt();
+  await assert.rejects(change({ toMV: 3200 }), /3\.3 to 3\.8 V/);
+  await assert.rejects(change({ toMV: 3900 }), /3\.3 to 3\.8 V/);
+  await assert.rejects(change({ to: 0.6 }), /from 0.05 to 0.5 A/);
+  await assert.rejects(change({ program: 'charge', toMV: 3300 }), /is not charging/);
+  assert.deepEqual(fake.writes, []);
+  fake.limits = [50, 4200];
+  await assert.rejects(change(), /not understood/);
+  assert.equal(fake.modified, 0);
+});
+
+test('USB amps: a pack is written in the form it was read, for one cell or all', async () => {
+  for (const [read, written] of [[3300, 3500], [9900, 10500]]) {
+    const { fake, change } = await dischargingAt([50, read!]);
+    fake.input.set(0x206, 11400);
+    await change({ cells: 3, maxV: 13, minV: 8.7 });
+    assert.equal(fake.limits[1], written);
+  }
+});
+
+test('USB amps: a discharge that goes too low is stopped', async () => {
+  const { fake, change } = await dischargingAt();
+  const send = fake.send.bind(fake);
+  fake.send = (q) => { if (fake.modified) fake.input.set(0x206, 2800); return send(q); };
+  await assert.rejects(change(), (e) => e instanceof StartError && e.stopped && /down to 2\.80 V/.test(e.message));
 });
 
 test('USB amps: order 2 is never given by another call', async () => {
