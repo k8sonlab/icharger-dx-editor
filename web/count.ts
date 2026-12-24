@@ -7,9 +7,12 @@ import type { Charger } from '../src/core/chargers.ts';
 const HOST = 'icharger-editor.k8sonlab.eu'; // only the published page counts, not test servers or copies
 const COUNT = 'https://k8sonlab.goatcounter.com/count'; // vite.config.ts lets images load from here
 
-export type View = '/' | '/memories' | '/setup' | '/live' | '/help';
+export type View = 'memories' | 'setup' | 'live';
 
-let counted: View | null = null;
+let counted: string | null = null;
+
+/** "dx12/memories": how a view is named in the address and in the count. No model when it is not one of our own. */
+export const viewName = (view: View, charger: Charger | undefined): string => (charger ? `${charger.id.toLowerCase()}/${view}` : view);
 
 function send(query: URLSearchParams): void {
   query.set('rnd', String(Math.random()));
@@ -17,7 +20,7 @@ function send(query: URLSearchParams): void {
 }
 
 /** Counts a view when it differs from the one counted last, so that a redraw counts nothing. */
-export function countView(view: View): void {
+export function countView(view: string): void {
   if (view === counted || location.hostname !== HOST) return;
   const query = new URLSearchParams({ p: view });
   if (counted === null) {
