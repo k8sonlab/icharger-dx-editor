@@ -273,16 +273,22 @@ const isJson = (f: File) => /\.json$/i.test(f.name);
 /** Refreshes the live values about once a second, for as long as this connection is open. */
 async function pollLive(mine: Connection): Promise<void> {
   let missed = 0;
+  let answered = '';
   while (connection === mine) {
     if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
       try {
         const channels = [await mine.usb.channel(1), await mine.usb.channel(2)];
         missed = 0;
-        if (connection === mine) channels.forEach((c, i) => showChannel(mine, i, c));
+        if (connection === mine) {
+          channels.forEach((c, i) => showChannel(mine, i, c));
+          answered = new Date().toLocaleTimeString();
+          linkState(`Connected. Last answer from the charger at ${answered}.`, true);
+        }
       } catch (e) {
         if (connection !== mine) return;
         // One missed or odd answer is no reason to give up the Stop button. While an order is given, its own code decides.
         if (++missed <= 5) {
+          linkState(`No answer${answered ? ` since ${answered}` : ''}. Trying again. The values below are old, so check the charger.`, false);
           for (const n of [1, 2]) {
             const badge = document.getElementById(`state-${n}`);
             if (badge && !mine.channels[n - 1]!.busy) badge.textContent = 'No answer, trying again\u2026';
@@ -302,12 +308,19 @@ async function pollLive(mine: Connection): Promise<void> {
   }
 }
 
+function linkState(text: string, ok: boolean): void {
+  const line = document.getElementById('link-state');
+  if (!line) return;
+  line.textContent = text;
+  line.className = ok ? 'hint' : 'hint bad';
+}
+
 /** The part of the page for one channel. Its buttons stay in place: they are switched on and off, never replaced. */
 function channelView(index: number): HTMLElement {
   const usb = session?.usb ?? connection?.watching;
   const n = index + 1;
   return el('section', { class: 'channel', 'aria-labelledby': `live-${n}` },
-    el('h2', { id: `live-${n}` }, `CH-${n} `, el('span', { class: 'badge', id: `state-${n}` }, 'Reading\u2026')),
+    el('h2', { id: `live-${n}` }, `CH-${n} `, el('span', { class: 'badge', id: `state-${n}` }, 'Reading\u2026'), ' ', el('small', { id: `code-${n}` })),
     el('p', { class: 'hint', id: `job-${n}`, hidden: true }),
     el('p', { class: 'finished', id: `finished-${n}`, role: 'status', hidden: true }),
     el('div', { id: `values-${n}` }),
@@ -337,6 +350,8 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const ran = own.seen.state !== 'ready'; // before that, these are left from the last run
   if (!ran && !own.busy) own.job = own.cells = '';
   byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
+  // The charger's own number, to report when something looks wrong. An unknown status is only a number anyway.
+  byId(`code-${n}`).textContent = byId(`state-${n}`).textContent!.startsWith('Status ') ? 'not known here yet' : `status ${c.run}`;
   const finished = byId(`finished-${n}`);
   finished.hidden = own.seen.state !== 'finished';
   const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}. Clear the results to use it again.`;
@@ -565,6 +580,7 @@ function liveView(): HTMLElement {
     el('p', { class: 'hint' }, usb && stops(usb)
       ? `Read about once a second. ${starts(usb) ? '' : 'Start on the charger. '}Stop works here only while this page is connected, so stay near the charger\u2019s own button and never leave a battery unattended.`
       : 'Read about once a second. Use the charger itself to start and stop, and never leave a battery unattended.'),
+    el('p', { id: 'link-state', class: 'hint' }, 'Reading\u2026'),
     el('div', { id: 'live', class: 'channels' }, channelView(0), channelView(1)));
 }
 
