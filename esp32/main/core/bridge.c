@@ -132,6 +132,18 @@ static int next_state(const chg_channel_track_t *t, const chg_status_t *s, uint3
   return s->run == 7 ? CHARGING : s->run == 13 ? DISCHARGING : BUSY;
 }
 
+/** The limit that holds the channel back, with the charger's name for it where the owner read it off the screen. */
+static void control_value(json_t *j, int state, uint16_t control) {
+  // 0 is also what an idle channel holds, so it only means something while a program runs.
+  if ((state != CHARGING && state != DISCHARGING && state != BALANCING && state != BUSY) || control == 0x8000) {
+    json_key(j, "control");
+    json_raw(j, "null");
+  } else if (control == 0) json_str(j, "control", "O.CC");
+  else if (control == 2) json_str(j, "control", "B.CV");
+  else if (control == 4) json_str(j, "control", "C.CP");
+  else json_int(j, "control", control);
+}
+
 static void live_topic(chg_bridge_t *b, int n, int state, const chg_status_t *s) {
   json_t j;
   begin(b, &j);
@@ -139,6 +151,7 @@ static void live_topic(chg_bridge_t *b, int n, int state, const chg_status_t *s)
   json_int(&j, "status", s->run);
   json_int(&j, "error", s->run == 41 ? s->error : 0); // the code stays after the error, so only status 41 tells
   json_int(&j, "question", state == QUESTION ? s->question : 0);
+  control_value(&j, state, s->control);
   json_num(&j, "current_A", s->current_a, 2);
   json_num(&j, "output_V", s->output_v, 3);
   json_num(&j, "input_V", s->input_v, 3);

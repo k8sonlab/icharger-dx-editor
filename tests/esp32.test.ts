@@ -82,6 +82,7 @@ test('the bridge tells the states and alerts of a channel', { skip }, () => with
   assert.equal(last(messages, 'ch/1/state'), 'ready');
   assert.deepEqual(json(messages, 'ch/1/alert'), { active: false });
   assert.equal(json(messages, 'ch/1/live').input_V, 11.292);
+  assert.equal(json(messages, 'ch/1/live').control, null);
 
   charger.input.set(0x100 + 55, 7);
   charger.input.set(0x100 + 4, 250);
@@ -89,6 +90,10 @@ test('the bridge tells the states and alerts of a channel', { skip }, () => with
   ({ messages } = await run('poll'));
   assert.equal(last(messages, 'ch/1/state'), 'charging');
   assert.deepEqual(json(messages, 'ch/1/live').cells_V, [3.912]);
+  for (const [number, name] of [[0, 'O.CC'], [2, 'B.CV'], [4, 'C.CP'], [7, 7]] as const) {
+    charger.input.set(0x100 + 54, number);
+    assert.equal(json((await run('poll')).messages, 'ch/1/live').control, name);
+  }
   assert.equal(json(messages, 'events').to, 'charging');
 
   charger.input.set(0x100 + 55, 17);

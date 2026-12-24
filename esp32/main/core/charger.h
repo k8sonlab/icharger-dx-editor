@@ -50,6 +50,7 @@ typedef struct {
 typedef struct {
   uint16_t run; // 0 = ready; see state.h
   uint16_t error;
+  uint16_t control; // what limits the channel now, as on the charger's screen; 0x8000 for none
   double input_v, output_v, current_a; // the current is negative while discharging
   uint32_t capacity_mah;
   double internal_c, external_c;

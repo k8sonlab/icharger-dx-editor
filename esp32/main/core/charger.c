@@ -106,6 +106,7 @@ bool chg_channel(chg_charger_t *c, int channel, chg_status_t *out) {
   memset(out, 0, sizeof *out);
   out->run = r[55];
   out->error = r[56];
+  out->control = r[54];
   out->input_v = r[5] / 1000.0;
   out->output_v = r[6] / 1000.0;
   out->current_a = s16(r[4]) / 100.0;

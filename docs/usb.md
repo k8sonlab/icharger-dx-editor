@@ -35,7 +35,7 @@ found over USB, so a USB backup is not a complete `.bak`.
 
 Live values, by register offset: 0-1 run time (ms), 2-3 power (10 mW, signed), 27-34 balancing (a byte for each cell, cell 1 in the low byte of 27, as Data Explorer reads it; not seen yet), 53 cycles, 35-50 resistance of each cell, 51 of all cells and 52 of the wires (0.1 mOhm; assumed,
 not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 output voltage (mV), 7-8 capacity (mAh),
-9 internal and 10 external temperature (0.1 C), 11-26 cell voltages (mV; 0x8000 for cells the model does not have, so a DX8 uses 8 and a DX12 12), 55 run status (0 = ready), 56 error.
+9 internal and 10 external temperature (0.1 C), 54 control status (what limits the channel: 0 O.CC, 2 B.CV, 4 C.CP, as the owner read them off the screen), 11-26 cell voltages (mV; 0x8000 for cells the model does not have, so a DX8 uses 8 and a DX12 12), 55 run status (0 = ready), 56 error.
 0x8000 means "no value". Cell voltages have not been read from a pack with a balance lead yet; the current's scale was checked with a charge (see Stopping a channel).
 
 ## Capture from a model that is not known
