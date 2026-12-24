@@ -664,8 +664,10 @@ export class UsbCharger {
             try { await this.giveOrder(MODIFY, () => { ordered = true; }); } finally { this.modifyAllowed = false; }
           } catch (e) {
             // Without the order the old limits still run, so the registers are put back to say so.
-            if (!ordered && !this.failed) await this.write(LIMITS, [amps!, volts!]).catch(() => {});
-            throw e;
+            if (ordered) throw e;
+            const back = !this.failed && await this.write(LIMITS, [amps!, volts!]).then(() => true, () => false);
+            if (back) throw e;
+            throw new Error(`${(e as Error).message}. The limits on the charger could not be put back, so the next change may be refused`);
           }
         } finally {
           if (!this.failed && (selected === 0 || selected === 1)) await this.write(SELECT_CHANNEL, [selected]).catch(() => {});

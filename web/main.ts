@@ -13,6 +13,7 @@ import { CHARGERS, type Charger } from '../src/core/chargers.ts';
 import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
+import { setUpMenu } from './menu.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { logUsb, setUpUsbLog } from './usblog.ts';
 import { QUESTION, canClear, controlText, errorText, follow, hasFailed, isAsking, isKnownStatus, stateText, timeText, type Seen } from '../src/core/live.ts';
@@ -76,7 +77,7 @@ const hovered: (number | null)[] = [null, null];
 const graphShown = [true, true]; // the checkbox of each channel; a hidden graph is still recorded
 
 /** What a charge was started with, and its current limit now. */
-interface Amps { now: number; max: number; fullMV: number; cells: number; maxV: number }
+interface Amps { now: number; max: number; fullMV: number; cells: number; maxV: number; note: string /* about the last change; the form is drawn anew with the page */ }
 
 /** What the Live tab knows of a channel. `busy`: an order was given and its result is awaited. */
 interface LiveChannel { amps?: Amps | undefined /* of a charge started here */; seen: Seen | null; busy: 'start' | 'stop' | 'clear' | 'amps' | null; problem: string; now: ChannelStatus | null; job: string /* what was started from here */; cells: string /* set in its memory */; reply: string /* to the last question */ }
@@ -369,7 +370,7 @@ function cellDetail(index: number): HTMLElement {
   const n = index + 1;
   const detail = el('details', { class: 'cell-detail', id: `detail-${n}`, hidden: true },
     el('summary', {}, `Cell details of CH-${n}`),
-    el('p', { class: 'hint' }, 'The cells are added on top of each other, up to the pack voltage. In the dots below, a large one is a minute in which the charger reported the cell as balancing; that was not tried on a charger yet.'),
+    el('p', { class: 'hint' }, 'The cells are added on top of each other, up to the pack voltage. In the dots below, a large one is a minute in which the charger reported the cell as balancing.'),
     el('div', { id: `cell-charts-${n}` }));
   detail.addEventListener('toggle', () => showGraph(index));
   return detail;
@@ -400,6 +401,24 @@ function channelView(index: number): HTMLElement {
     cellDetail(index));
 }
 
+/** The difference between the highest and the lowest cell, in mV. */
+const spread = (cells: number[]) => Math.max(...cells) - Math.min(...cells);
+
+/** One row for each cell. `ran`: resistance and balancing belong to this run, not to the one before. */
+function cellTable(c: ChannelStatus, ran: boolean): HTMLElement {
+  const head = (text: string) => el('th', { scope: 'col' }, text);
+  return el('table', { class: 'cells' },
+    el('caption', { class: 'visually-hidden' }, 'Cells'),
+    el('thead', {}, el('tr', {}, head('Cell'), head('Voltage'), head('Resistance'), head('Balancing'))),
+    el('tbody', {}, ...c.cellsMV.map((mv, i) => {
+      const on = ran && c.cellsBalancing[i] === true;
+      return el('tr', {}, el('th', { scope: 'row' }, String(i + 1)), el('td', {}, `${(mv / 1000).toFixed(3)} V`),
+        el('td', {}, ran && c.cellsMOhm[i]! > 0 ? `${c.cellsMOhm[i]!.toFixed(1)} m\u03A9` : '\u2013'),
+        el('td', {}, el('span', { class: on ? 'balance on' : 'balance', title: on ? 'Balancing' : 'Not balancing' }), el('span', { class: 'visually-hidden' }, on ? 'Yes' : 'No')));
+    })),
+    c.cellsMV.length > 1 && el('tfoot', {}, el('tr', {}, el('th', { scope: 'row' }, 'Difference'), el('td', { colspan: '3' }, `${spread(c.cellsMV)} mV`))));
+}
+
 /** A new current for a charge that was started from this page. */
 function ampsForm(index: number): HTMLElement {
   const n = index + 1;
@@ -422,6 +441,7 @@ function showAmps(own: LiveChannel, n: number, c: ChannelStatus): void {
   (byId(`amps-value-${n}`) as HTMLInputElement).max = String(amps.max);
   byId(`amps-hint-${n}`).textContent = `Now limited to ${amps.now} A. At most ${amps.max} A, as saved in the memory. This was not tried on a charger yet, so try fewer amps first and stay at the charger.`;
   (byId(`amps-go-${n}`) as HTMLButtonElement).disabled = own.busy !== null;
+  byId(`amps-note-${n}`).textContent = amps.note;
 }
 
 async function changeAmps(index: number, to: number): Promise<void> {
@@ -433,24 +453,28 @@ async function changeAmps(index: number, to: number): Promise<void> {
   own.busy = 'amps';
   own.problem = '';
   (byId(`amps-go-${n}`) as HTMLButtonElement).disabled = true;
-  const note = byId(`amps-note-${n}`);
-  note.textContent = `Changing to ${to} A\u2026`;
+  const say = (text: string) => {
+    amps.note = text;
+    const line = document.getElementById(`amps-note-${n}`);
+    if (line) line.textContent = text;
+  };
+  say(`Changing to ${to} A\u2026`);
   try {
     const { status, followed } = await mine.usb.changeChargeCurrent({ channel: n, from: amps.now, to, maxA: amps.max, fullMV: amps.fullMV, cells: amps.cells, maxV: amps.maxV });
     amps.now = to;
     // A Stop pressed meanwhile has taken over, and there is nothing left to say about the current.
-    if (own.busy !== 'amps') note.textContent = '';
+    if (own.busy !== 'amps') say('');
     else {
       own.busy = null;
+      say(followed ? `The charger followed: ${status.currentA.toFixed(2)} A.`
+        : `The charger took ${to} A, but the current is ${status.currentA.toFixed(2)} A. ${to < status.currentA ? 'It did not follow, so use Stop if it must not draw this.' : 'It may still be rising, or the battery is nearly full.'}`);
       showAmps(own, n, status);
-      note.textContent = followed ? `The charger followed: ${status.currentA.toFixed(2)} A.`
-        : `The charger took ${to} A, but the current is ${status.currentA.toFixed(2)} A. ${to < status.currentA ? 'It did not follow, so use Stop if it must not draw this.' : 'It may still be rising, or the battery is nearly full.'}`;
     }
   } catch (e) {
     const error = e as Error;
     logUsb(`CH-${n} amps: ${error.message}`);
     // With nothing ordered, the reason stays in the form: a running channel clears its problem line at the next read.
-    note.textContent = error instanceof StartError ? '' : `${error.message}.`;
+    say(error instanceof StartError ? '' : `${error.message}.`);
     own.problem = !(error instanceof StartError) ? ''
       : error.stopped ? `CH-${n} was stopped. ${error.message}.`
         : `CH-${n} may be running. Stop it with the button on the charger. ${error.message}.`;
@@ -482,7 +506,8 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   own.now = c;
   recordings[index] = addSample(recordings[index]!, c, now, links);
   // Forgotten also while the Live tab is not shown: the next charge may be one that was started on the charger.
-  if (!own.busy && own.seen.state !== 'running' && own.seen.state !== 'starting') own.amps = undefined;
+  // A charge that ended in an error still reads as running.
+  if (!own.busy && (hasFailed(c) || (own.seen.state !== 'running' && own.seen.state !== 'starting'))) own.amps = undefined;
   // "May be running" stays until the channel is seen to be ready, or to have stopped since; any other problem until it runs.
   const state = own.seen.state;
   if (!own.busy && (own.problem.includes(' may ') ? state === 'ready' || (state === 'stopped' && before !== 'stopped') : state === 'running')) own.problem = '';
@@ -500,7 +525,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   byId(`code-${n}`).textContent = [status, limit].filter(Boolean).join(', ');
   const finished = byId(`finished-${n}`);
   finished.hidden = own.seen.state !== 'finished';
-  const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}. Clear the results to use it again.`;
+  const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}.${cells.length > 1 ? ` The cells differ by ${spread(cells)} mV.` : ''} Clear the results to use it again.`;
   if (finished.textContent !== end) finished.textContent = end;
   byId(`job-${n}`).textContent = own.job;
   byId(`job-${n}`).hidden = !own.job;
@@ -511,12 +536,9 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
       item('Charger', `${c.internalC.toFixed(1)} \u00B0C`), c.externalC !== 0 && item('Sensor', `${c.externalC.toFixed(1)} \u00B0C`),
       ran && c.packMOhm > 0 && item('Battery IR', `${c.packMOhm.toFixed(1)} m\u03A9`),
       ran && c.lineMOhm > 0 && item('Wires', `${c.lineMOhm.toFixed(1)} m\u03A9`),
-      ran && cells.length > 1 && item('Balancing', c.balancing ? 'On' : 'Off'),
       ran && c.cycles > 0 && item('Cycles', String(c.cycles)),
       hasFailed(c) && item('Error', errorText(c.error) ? `${errorText(c.error)} (${c.error})` : String(c.error))),
-    ...(cells.length ? [el('dl', { class: 'meter cells' },
-      ...cells.map((mv, i) => item(`Cell ${i + 1}`, `${(mv / 1000).toFixed(3)} V${ran && c.cellsMOhm[i]! > 0 ? ` \u00B7 ${c.cellsMOhm[i]!.toFixed(1)} m\u03A9` : ''}`)),
-      cells.length > 1 && item('Difference', `${Math.max(...cells) - Math.min(...cells)} mV`))] : []));
+    ...(cells.length ? [cellTable(c, ran)] : []));
   showQuestion(mine, index, c);
   const read = document.getElementById('read-memories') as HTMLButtonElement | null;
   if (read) read.disabled = !!mine.reading || !(mine.watching && readsRunning(mine.watching)) && !mine.channels.every((other) => other.seen?.state === 'ready');
@@ -721,7 +743,7 @@ async function startNow(index: number, slot: number, program: Program, cells: nu
   own.amps = undefined;
   const saved = (key: string) => getField(s.original, slot, FIELD_BY_KEY.get(key)!);
   const amps: Amps | undefined = program === 'charge'
-    ? { now: plan.limits.chargeA, max: plan.limits.chargeA, fullMV: saved('full_charge_mV'), cells: plan.cells, maxV: plan.limits.maxV }
+    ? { now: plan.limits.chargeA, max: plan.limits.chargeA, fullMV: saved('full_charge_mV'), cells: plan.cells, maxV: plan.limits.maxV, note: '' }
     : undefined;
   closePanel(n);
   const stop = byId(`stop-${n}`) as HTMLButtonElement;
@@ -732,8 +754,6 @@ async function startNow(index: number, slot: number, program: Program, cells: nu
   try {
     await mine.usb.startChannel({ channel: n, slot, program, list: s.usb.order, memory: memoryBytes(s.original, slot), limits: plan.limits });
     own.amps = amps;
-    const note = document.getElementById(`amps-note-${n}`);
-    if (note) note.textContent = '';
   } catch (e) {
     logUsb(`CH-${n} start: ${(e as Error).message}`);
     error = e as Error;
@@ -1735,6 +1755,7 @@ function render(): void {
   const app = byId('app');
   const scroll = document.querySelector('.memories')?.scrollTop ?? 0;
   byId('actions').hidden = !s;
+  if (!s) byId('review').hidden = true;
   byId('filename').textContent = s ? s.fileName : '';
   const device = byId('device');
   device.hidden = !s;
@@ -1789,6 +1810,7 @@ function updateReviewButton(s: Session): void {
 
 
 setUpTheme(byId('theme') as HTMLSelectElement);
+setUpMenu(byId('menu'), byId('menu-button'));
 setUpUsbLog((text) => saveFile(text, 'text/plain', `usb-log-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.txt`));
 byId('close').addEventListener('click', closeFile);
 byId('convert').addEventListener('change', (e) => {
