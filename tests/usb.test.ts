@@ -1111,6 +1111,6 @@ test('USB amps: order 2 is never given by another call', async () => {
 });
 
 test('live: known control numbers are named, others stay numbers', () => {
-  assert.deepEqual([0, 2, 4].map((n) => controlText(n).split(':')[0]), ['O.CC', 'B.CV', 'C.CP']);
-  assert.equal(controlText(3), 'control 3');
+  assert.deepEqual([3, 2, 4].map((n) => controlText(n).split(':')[0]), ['O.CC', 'B.CV', 'C.CP']);
+  assert.equal(controlText(0), 'control 0');
 });

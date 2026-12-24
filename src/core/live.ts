@@ -49,8 +49,8 @@ export const canClear = (s: Seen, now: number) => s.state === 'stopped' || s.sta
 // What limits the current, by the control status number: the name on the charger's screen and the meaning from the X8 manual.
 // Only the numbers that the owner read off a screen (2026-12-24). The order in the manual is not the numbering.
 const CONTROL: Readonly<Record<number, string>> = {
-  0: 'O.CC: holding the output current',
   2: 'B.CV: holding the cell voltage',
+  3: 'O.CC: holding the output current',
   4: 'C.CP: at the charger\u2019s power limit',
 };
 
