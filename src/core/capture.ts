@@ -70,11 +70,14 @@ async function record(usb: UsbCharger, raw: RawAccess, appVersion: string, creat
 
   /** The live registers of a channel. What arrived before a refusal is kept: a missing status reads as not ready. */
   const channel = async (n: number): Promise<number[] | null> => {
-    const regs: number[] = [];
+    let regs: number[] = [];
     try {
-      while (regs.length < CHANNEL_REGISTERS) regs.push(...await raw.read(READ_INPUT, n * 0x100 + regs.length, Math.min(CHUNK, CHANNEL_REGISTERS - regs.length)));
-      // The charger now and then answers with its "no value" mark instead of a status.
-      for (let i = 0; i < 3 && regs[55] === 0x8000; i++) regs.splice(CHUNK, CHANNEL_REGISTERS, ...await raw.read(READ_INPUT, n * 0x100 + CHUNK, CHANNEL_REGISTERS - CHUNK));
+      // The charger now and then answers with its "no value" mark instead of a status. All of it is read again then,
+      // so that the current is as new as the status.
+      for (let i = 0; i < 4 && (i === 0 || regs[55] === 0x8000); i++) {
+        regs = [];
+        while (regs.length < CHANNEL_REGISTERS) regs.push(...await raw.read(READ_INPUT, n * 0x100 + regs.length, Math.min(CHUNK, CHANNEL_REGISTERS - regs.length)));
+      }
     } catch (e) { note(`Channel ${n}`, e); }
     return regs.length ? regs : null;
   };

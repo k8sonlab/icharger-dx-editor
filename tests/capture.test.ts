@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { captureCharger, capturedNames } from '../src/core/capture.ts';
-import { UsbCharger } from '../src/core/usb.ts';
+import { UsbCharger, type RawAccess } from '../src/core/usb.ts';
 import { FakeCharger } from './fake-charger.ts';
 
 const run = (fake: FakeCharger) => captureCharger(new UsbCharger(fake, 20), 'test', '2026-01-01T00:00:00.000Z');
@@ -131,4 +131,33 @@ test('inspect reads only, and selects only a memory that can exist', async () =>
   await assert.rejects(usb.inspect((raw) => raw.read(6 as 3, 0x8001, 5)), /does not read/);
   for (const slot of [-1, 1.5, 64]) await assert.rejects(usb.inspect((raw) => raw.selectMemory(slot)), /no memory/);
   assert.equal(f.writes.length, 0);
+});
+
+test('reads the current again with a status that was missing at first', async () => {
+  const f = fake();
+  const send = f.send.bind(f);
+  f.input.set(0x100 + 55, 0x8000);
+  f.send = async (q) => {
+    await send(q);
+    // after the first answer, a program has started but the status does not show it yet
+    if (q[2] === 4 && q[3] === 1 && q[4] === 30) { f.input.set(0x100 + 55, 0); f.input.set(0x100 + 4, 50); }
+  };
+  const c = await run(f);
+  assert.equal(c.channels[0]?.[4], 50);
+  assert.equal(f.writes.length, 0);
+});
+
+test('nothing can be read or selected once the inspection is over', async () => {
+  const f = fake();
+  const usb = new UsbCharger(f, 20);
+  let kept: RawAccess | null = null;
+  let late = false;
+  await usb.inspect(async (raw) => {
+    kept = raw;
+    void raw.selectMemory(1).then(() => { late = true; }); // not waited for
+  });
+  assert.equal(late, true);
+  await assert.rejects(kept!.selectMemory(0), /is over/);
+  await assert.rejects(kept!.read(4, 0, 1), /is over/);
+  assert.equal(f.writes.length, 1);
 });

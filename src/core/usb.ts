@@ -371,13 +371,28 @@ export class UsbCharger {
    * in the middle of a write could change what gets stored.
    */
   inspect<T>(work: (raw: RawAccess) => Promise<T>): Promise<T> {
-    return this.alone(() => work({
-      read: (fn, address, count) => {
-        if (fn !== READ_HOLDING && fn !== READ_INPUT) return Promise.reject(new Error(`Function ${fn} does not read`));
-        return this.read(fn, address, count);
-      },
-      selectMemory: (slot) => this.selectMemory(slot),
-    }));
+    return this.alone(async () => {
+      let open = true;
+      const sent: Promise<unknown>[] = [];
+      const allow = <R>(op: () => Promise<R>): Promise<R> => {
+        if (!open) return Promise.reject(new Error('The inspection is over'));
+        const result = op();
+        sent.push(result.catch(() => {}));
+        return result;
+      };
+      try {
+        return await work({
+          read: (fn, address, count) => allow(async () => {
+            if (fn !== READ_HOLDING && fn !== READ_INPUT) throw new Error(`Function ${fn} does not read`);
+            return this.read(fn, address, count);
+          }),
+          selectMemory: (slot) => allow(() => this.selectMemory(slot)),
+        });
+      } finally {
+        open = false;
+        await Promise.all(sent); // also what was not waited for: nothing else may start before it is done
+      }
+    });
   }
 
   /**
