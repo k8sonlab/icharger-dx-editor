@@ -12,6 +12,8 @@ export interface Sample {
   externalC: number; // 0 without a sensor
   cellsMV: number[];
   balancing: boolean[]; // one for each of cellsMV
+  link: number; // which connection it was read over: a line is not drawn from one to the next
+  ended?: boolean; // the run was seen to be over after this sample
 }
 
 export type Recording = readonly Sample[];
@@ -22,19 +24,23 @@ export const MAX_SAMPLES = 20_000; // over five hours at one a second; a longer 
 /** Whether the values belong to a run that is going on: the ones left from the last run do not count. */
 export const isLive = (c: ChannelStatus) => c.timeS > 0 && (c.run === 7 || c.run === 13 || c.currentA !== 0 || (c.run !== 0 && c.balancing));
 
+/** A channel that is ready, stopped, finished or has failed: no program runs on it. */
+const isOver = (c: ChannelStatus) => c.currentA === 0 && [0, 1, 40, 41].includes(c.run);
+
 /**
  * The record with these values added. A new run starts a new record: its run time does not follow on from the last
- * sample. After a dropped connection the same run goes on, with a gap. Returns the old record when there is nothing to add.
+ * sample, or the run before it was seen to end. After a dropped connection the same run goes on, with a gap. Returns the old
+ * record when there is nothing to add.
  */
-export function addSample(rec: Recording, c: ChannelStatus, now: number): Recording {
-  if (!isLive(c)) return rec;
+export function addSample(rec: Recording, c: ChannelStatus, now: number, link = 0): Recording {
   const last = rec.at(-1);
+  if (!isLive(c)) return last && !last.ended && isOver(c) ? [...rec.slice(0, -1), { ...last, ended: true }] : rec;
   const ran = last ? c.timeS - last.timeS : 0;
-  const same = last !== undefined && ran >= 0 && Math.abs(ran - (now - last.at) / 1000) <= SAME_RUN_S;
-  if (same && ran === 0) return rec;
+  const same = last !== undefined && !last.ended && ran >= 0 && Math.abs(ran - (now - last.at) / 1000) <= SAME_RUN_S;
+  if (same && ran === 0 && last.link === link) return rec;
   const sample: Sample = {
     timeS: c.timeS, at: now, voltageV: c.outputV, currentA: c.currentA, capacityMAh: c.capacityMAh,
-    internalC: c.internalC, externalC: c.externalC, cellsMV: [...c.cellsMV], balancing: [...c.cellsBalancing],
+    internalC: c.internalC, externalC: c.externalC, cellsMV: [...c.cellsMV], balancing: [...c.cellsBalancing], link,
   };
   if (!same) return [sample];
   const kept = rec.length >= MAX_SAMPLES ? thin(rec) : rec;
@@ -55,10 +61,10 @@ function thin(rec: Recording): Recording {
 }
 
 /** Highest minus lowest cell, or null for fewer than two cells. */
-/** For each sample, the stretch it belongs to: a new one starts after a pause longer than this. */
+/** For each sample, the stretch it belongs to: a new one starts after a pause longer than this, or on another connection. */
 export function stretches(rec: Recording, pauseS: number): number[] {
   let n = 0;
-  return rec.map((s, i) => (i && s.timeS - rec[i - 1]!.timeS > pauseS ? ++n : n));
+  return rec.map((s, i) => (i && (s.timeS - rec[i - 1]!.timeS > pauseS || s.link !== rec[i - 1]!.link) ? ++n : n));
 }
 
 export const cellDifference = (s: Sample) => (s.cellsMV.length > 1 ? Math.max(...s.cellsMV) - Math.min(...s.cellsMV) : null);

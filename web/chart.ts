@@ -44,7 +44,7 @@ function stack(rec: Recording, cells: number, hover: number | null, onHover: (ti
   const every = Math.ceil(rec.length / MAX_POINTS);
   const drawn = every === 1 ? rec : rec.filter((_, i) => i % every === 0 || i === rec.length - 1);
   const sum = (s: Sample, n: number) => s.cellsMV.slice(0, n).reduce((a, mv) => a + mv / 1000, 0);
-  const top = Math.max(1, ...drawn.map((s) => sum(s, cells)));
+  const top = rec.reduce((a, s) => Math.max(a, sum(s, cells)), 1);
   const by = step(top);
   const high = Math.ceil(top / by) * by;
   const y = (v: number) => TOP + (1 - v / high) * (STACK_H - TOP - BOTTOM);
@@ -178,7 +178,8 @@ export function drawCharts(box: HTMLElement, rec: Recording, hover: number | nul
   const stretch = stretchOf(rec);
   const figures = MEASURES.flatMap((m) => {
     const values = drawn.map(m.value);
-    const real = values.filter((v): v is number => v !== null);
+    // The scale covers every sample, also those left out of the line: the pointer can pick any of them.
+    const real = rec.map(m.value).filter((v): v is number => v !== null);
     if (!real.length) return [];
     let low = Math.min(...real), high = Math.max(...real);
     if (high - low < m.minSpan) { const mid = (high + low) / 2; low = mid - m.minSpan / 2; high = mid + m.minSpan / 2; if (low < 0 && Math.min(...real) >= 0) { low = 0; high = m.minSpan; } }

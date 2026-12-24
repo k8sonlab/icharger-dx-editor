@@ -69,6 +69,7 @@ let writing = false; // a memory is being written: no live values, and no leavin
 // The graphs. Kept apart from the connection, so that a run stays after a lost connection and goes on after the next one.
 let recordings: Recording[] = [[], []];
 let recordedFrom = 0; // the device ID of the charger they came from
+let links = 0; // counts the connections, so that a graph shows where one was lost
 const hovered: (number | null)[] = [null, null];
 const graphShown = [true, true]; // the checkbox of each channel; a hidden graph is still recorded
 
@@ -248,6 +249,7 @@ async function connectUsb(): Promise<void> {
     usb.log = logUsb;
     mine = { usb, channels: [1, 2].map(() => ({ seen: null, busy: null, problem: '', now: null, job: '', cells: '', reply: '' })), close: () => link.close() };
     connection = mine;
+    links++;
     // Only reads: the charger may be in use on its own screen. Reading the memories selects each one, so that waits for a click.
     const info = await usb.info();
     logUsb(`Connected: ${info.model ?? `unknown ID ${info.deviceId}`}, firmware ${firmwareText(info.firmware)}, hardware ${info.hardware}`);
@@ -399,7 +401,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   const before = own.seen?.state;
   own.seen = follow(own.seen, c, now);
   own.now = c;
-  recordings[index] = addSample(recordings[index]!, c, now);
+  recordings[index] = addSample(recordings[index]!, c, now, links);
   // "May be running" stays until the channel is seen to be ready, or to have stopped since; any other problem until it runs.
   const state = own.seen.state;
   if (!own.busy && (own.problem.includes(' may ') ? state === 'ready' || (state === 'stopped' && before !== 'stopped') : state === 'running')) own.problem = '';

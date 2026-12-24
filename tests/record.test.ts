@@ -61,3 +61,11 @@ test('record: stretches are split at long pauses only', () => {
   for (const t of [1, 61, 121, 300, 301]) rec = addSample(rec, status(t), t * 1000);
   assert.deepEqual(stretches(rec, 90), [0, 0, 0, 1, 1]);
 });
+
+test('record: a run seen to end is not carried on, and a new connection leaves a gap', () => {
+  const rec = addSample(addSample([], status(1), 1000, 1), status(2), 2000, 1);
+  const over = addSample(rec, status(2, { run: 1, currentA: 0 }), 2200, 1);
+  assert.equal(over.length, 2);
+  assert.deepEqual(addSample(over, status(2.5), 2500, 1).map((s) => s.timeS), [2.5]);
+  assert.deepEqual(stretches(addSample(rec, status(30), 30_000, 2), 90), [0, 0, 1]);
+});
