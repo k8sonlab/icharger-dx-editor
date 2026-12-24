@@ -277,13 +277,14 @@ const isJson = (f: File) => /\.json$/i.test(f.name);
 async function pollLive(mine: Connection): Promise<void> {
   let missed = 0;
   let answered = '';
+  let first = 0; // the channel asked first
   while (connection === mine) {
     if ((session?.live || mine.watching) && !mine.reading && !document.hidden && !writing) {
       // Each channel is shown by itself: one that gives no usable answer does not hold back the other one.
       const failed: number[] = [];
       let error: Error | null = null;
       let got = 0;
-      for (const i of [0, 1]) {
+      for (const i of [first, 1 - first]) {
         try {
           const c = await mine.usb.channel(i + 1);
           got++;
@@ -292,7 +293,10 @@ async function pollLive(mine: Connection): Promise<void> {
           error = e as Error;
           logUsb(`Live values, CH-${i + 1}: ${error.message}`);
           failed.push(i + 1);
-          if (!mine.usb.usable) break;
+          if (!mine.usb.usable) {
+            first = 1 - i; // so that a channel that stays silent does not keep the other one from being asked
+            break;
+          }
         }
       }
       if (connection !== mine) return;

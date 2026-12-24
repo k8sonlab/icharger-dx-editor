@@ -50,7 +50,7 @@ not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 outp
   info and live registers. Nothing is written, not even a memory selection, until the person asks for the memories or gives an order.
 - An answer is waited for 3 seconds. After a missing one nothing more is sent, so that a late reply is never taken for another one. Only reading tries again:
   `recover()` waits until a late reply must have come, then checks that the same model answers. Reading the memories sends an unanswered read, or memory
-  selection, at most twice more, unless a Stop waits: that goes first. Writes and orders are never repeated. The live values are given up after five tries in a row without an answer; a charger
+  selection, at most twice more, unless a Stop waits: that goes first, and the memory selection is then not put back. Writes and orders are never repeated. The live values are given up after five tries in a row without an answer; a charger
   that answers with something unusable stays connected, and each channel is shown by itself.
 - The page keeps a debug log of odd, slow, late, refused and missing answers, status changes and why a connection ended (`web/usblog.ts`). Of a reply only
   the first four bytes are logged, and of a write the value only for the control registers, so no serial number or memory contents. It lives in the page until it is reloaded, and is only saved by the person.

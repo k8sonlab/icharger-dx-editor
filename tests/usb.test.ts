@@ -283,6 +283,7 @@ test('USB: Stop pressed during the last try of a read still gets through', async
   };
   await assert.rejects(usb.pull(), /did not answer/);
   assert.equal((await stop!).run, 0);
+  assert.equal(fake.writes.filter(([address]) => address === 0x8001).length, 0); // nothing selected while the Stop waited
 });
 
 test('USB: the log shows no memory contents of a write', async () => {

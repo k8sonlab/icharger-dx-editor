@@ -621,7 +621,8 @@ export class UsbCharger {
       }
     } finally {
       // Back to the memory that was selected; when the connection is gone there is nothing left to restore it on.
-      if (!this.failed) await this.selectMemory(selected!);
+      // A waiting Stop does not wait for this, which could take another missed answer and recovery.
+      if (!this.failed && !this.waiting) await this.selectMemory(selected!);
     }
     progress(count, count);
     const snapshot = { deviceId: info.deviceId, firmware: info.firmware, hardware: info.hardware, system, order, memories };
