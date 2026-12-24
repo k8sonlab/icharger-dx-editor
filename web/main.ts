@@ -370,7 +370,7 @@ function cellDetail(index: number): HTMLElement {
   const n = index + 1;
   const detail = el('details', { class: 'cell-detail', id: `detail-${n}`, hidden: true },
     el('summary', {}, `Cell details of CH-${n}`),
-    el('p', { class: 'hint' }, 'The cells are added on top of each other, up to the pack voltage. In the dots below, a large one is a minute in which the charger reported the cell as balancing; that was not tried on a charger yet.'),
+    el('p', { class: 'hint' }, 'The cells are added on top of each other, up to the pack voltage. In the dots below, a large one is a minute in which the charger reported the cell as balancing.'),
     el('div', { id: `cell-charts-${n}` }));
   detail.addEventListener('toggle', () => showGraph(index));
   return detail;
@@ -399,6 +399,24 @@ function channelView(index: number): HTMLElement {
       el('div', { id: `charts-${n}` }),
       el('button', { type: 'button', id: `csv-${n}`, 'aria-label': `Save the graph values of channel ${n} as CSV`, onclick: () => saveCsv(index) }, 'Save as CSV')),
     cellDetail(index));
+}
+
+/** The difference between the highest and the lowest cell, in mV. */
+const spread = (cells: number[]) => Math.max(...cells) - Math.min(...cells);
+
+/** One row for each cell. `ran`: resistance and balancing belong to this run, not to the one before. */
+function cellTable(c: ChannelStatus, ran: boolean): HTMLElement {
+  const head = (text: string) => el('th', { scope: 'col' }, text);
+  return el('table', { class: 'cells' },
+    el('caption', { class: 'visually-hidden' }, 'Cells'),
+    el('thead', {}, el('tr', {}, head('Cell'), head('Voltage'), head('Resistance'), head('Balancing'))),
+    el('tbody', {}, ...c.cellsMV.map((mv, i) => {
+      const on = ran && c.cellsBalancing[i] === true;
+      return el('tr', {}, el('th', { scope: 'row' }, String(i + 1)), el('td', {}, `${(mv / 1000).toFixed(3)} V`),
+        el('td', {}, ran && c.cellsMOhm[i]! > 0 ? `${c.cellsMOhm[i]!.toFixed(1)} m\u03A9` : '\u2013'),
+        el('td', {}, el('span', { class: on ? 'balance on' : 'balance', title: on ? 'Balancing' : 'Not balancing' }), el('span', { class: 'visually-hidden' }, on ? 'Yes' : 'No')));
+    })),
+    c.cellsMV.length > 1 && el('tfoot', {}, el('tr', {}, el('th', { scope: 'row' }, 'Difference'), el('td', { colspan: '3' }, `${spread(c.cellsMV)} mV`))));
 }
 
 /** A new current for a charge that was started from this page. */
@@ -506,7 +524,7 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   byId(`code-${n}`).textContent = c.currentA !== 0 && c.control !== null ? `${code}, control ${c.control}` : code;
   const finished = byId(`finished-${n}`);
   finished.hidden = own.seen.state !== 'finished';
-  const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}. Clear the results to use it again.`;
+  const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}.${cells.length > 1 ? ` The cells differ by ${spread(cells)} mV.` : ''} Clear the results to use it again.`;
   if (finished.textContent !== end) finished.textContent = end;
   byId(`job-${n}`).textContent = own.job;
   byId(`job-${n}`).hidden = !own.job;
@@ -517,12 +535,9 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
       item('Charger', `${c.internalC.toFixed(1)} \u00B0C`), c.externalC !== 0 && item('Sensor', `${c.externalC.toFixed(1)} \u00B0C`),
       ran && c.packMOhm > 0 && item('Battery IR', `${c.packMOhm.toFixed(1)} m\u03A9`),
       ran && c.lineMOhm > 0 && item('Wires', `${c.lineMOhm.toFixed(1)} m\u03A9`),
-      ran && cells.length > 1 && item('Balancing', c.balancing ? 'On' : 'Off'),
       ran && c.cycles > 0 && item('Cycles', String(c.cycles)),
       hasFailed(c) && item('Error code', String(c.error))),
-    ...(cells.length ? [el('dl', { class: 'meter cells' },
-      ...cells.map((mv, i) => item(`Cell ${i + 1}`, `${(mv / 1000).toFixed(3)} V${ran && c.cellsMOhm[i]! > 0 ? ` \u00B7 ${c.cellsMOhm[i]!.toFixed(1)} m\u03A9` : ''}`)),
-      cells.length > 1 && item('Difference', `${Math.max(...cells) - Math.min(...cells)} mV`))] : []));
+    ...(cells.length ? [cellTable(c, ran)] : []));
   showQuestion(mine, index, c);
   const read = document.getElementById('read-memories') as HTMLButtonElement | null;
   if (read) read.disabled = !!mine.reading || !(mine.watching && readsRunning(mine.watching)) && !mine.channels.every((other) => other.seen?.state === 'ready');

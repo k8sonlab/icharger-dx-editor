@@ -156,7 +156,16 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .meter dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .meter.main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .meter.main dd { font-size: 1.7rem; font-weight: 600; line-height: 1.2; }
-.meter.cells { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); margin-top: .3rem; border-top: 1px solid var(--line); }
+table.cells { width: calc(100% - 1.2rem); margin: .3rem .6rem; font-variant-numeric: tabular-nums; }
+.cells th, .cells td, .cells td:last-child { padding: .3rem .6rem .3rem 0; font-weight: 400; white-space: nowrap; }
+.cells thead th, .cells tfoot th { color: var(--soft); font-size: .85rem; }
+.cells tbody th, .cells tfoot td { font-weight: 600; }
+.cells tfoot :is(th, td) { border-bottom: 0; }
+.cells :is(th, td):not(:first-child) { text-align: right; }
+.cells :is(th, td):last-child { padding-right: 0; }
+.cells tbody td:last-child, .cells thead th:last-child { text-align: center; }
+.balance { display: inline-block; width: .8rem; height: .8rem; border: 2px solid var(--soft); border-radius: 50%; vertical-align: -.05rem; }
+.balance.on { border-color: var(--accent); background: var(--accent); }
 .orders { display: flex; flex-wrap: wrap; gap: 1.5rem; padding: .5rem .6rem; }
 .orders .stop:not(:disabled) { border-color: var(--bad); color: var(--bad); font-weight: 600; }
 .channel > .hint { margin: .2rem .6rem; }
