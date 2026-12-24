@@ -16,7 +16,7 @@ import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
 import { addSample, recordingCsv, type Recording } from '../src/core/record.ts';
-import { drawCharts } from './chart.ts';
+import { drawCells, drawCharts } from './chart.ts';
 import { PROGRAM_NAME, canBeStarted, planStart, type Program } from '../src/core/start.ts';
 import { canReadRunning, MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, StartError, canStart, canStop, canWrite, startNumberProblem, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbInfo, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
@@ -331,6 +331,17 @@ function graphSwitch(index: number): HTMLElement {
   return el('label', { class: 'graph-on', for: box.id }, box, `Live graph of CH-${n}`);
 }
 
+/** Each cell's voltage over the run, and when it was balanced. Opens on a click. */
+function cellDetail(index: number): HTMLElement {
+  const n = index + 1;
+  const detail = el('details', { class: 'cell-detail', id: `detail-${n}`, hidden: true },
+    el('summary', {}, `Cell details of CH-${n}`),
+    el('p', { class: 'hint' }, 'The first chart adds the cells on top of each other. Amber shows when the charger reported a cell as balancing. Not tried on a charger yet, so compare with its screen.'),
+    el('div', { id: `cell-charts-${n}` }));
+  detail.addEventListener('toggle', () => showGraph(index));
+  return detail;
+}
+
 /** The part of the page for one channel. Its buttons stay in place: they are switched on and off, never replaced. */
 function channelView(index: number): HTMLElement {
   const usb = session?.usb ?? connection?.watching;
@@ -351,7 +362,8 @@ function channelView(index: number): HTMLElement {
     graphSwitch(index),
     el('div', { class: 'graph', id: `graph-${n}`, role: 'group', 'aria-label': `Graphs of channel ${n}`, hidden: true },
       el('div', { id: `charts-${n}` }),
-      el('button', { type: 'button', id: `csv-${n}`, 'aria-label': `Save the graph values of channel ${n} as CSV`, onclick: () => saveCsv(index) }, 'Save as CSV')));
+      el('button', { type: 'button', id: `csv-${n}`, 'aria-label': `Save the graph values of channel ${n} as CSV`, onclick: () => saveCsv(index) }, 'Save as CSV')),
+    cellDetail(index));
 }
 
 function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
@@ -415,9 +427,13 @@ function showGraph(index: number): void {
   const rec = recordings[index]!;
   const box = document.getElementById(`graph-${n}`);
   if (!box) return;
+  const onHover = (timeS: number | null) => { hovered[index] = timeS; showGraph(index); };
   box.hidden = !graphShown[index] || rec.length < 2;
-  if (box.hidden) return;
-  drawCharts(byId(`charts-${n}`), rec, hovered[index]!, (timeS) => { hovered[index] = timeS; showGraph(index); });
+  if (!box.hidden) drawCharts(byId(`charts-${n}`), rec, hovered[index]!, onHover);
+  // Drawn only while open. It does not depend on the checkbox of the graph.
+  const detail = byId(`detail-${n}`) as HTMLDetailsElement;
+  detail.hidden = rec.length < 2 || !rec.some((s) => s.cellsMV.length > 0);
+  if (!detail.hidden && detail.open) drawCells(byId(`cell-charts-${n}`), rec, hovered[index]!, onHover);
 }
 
 function saveCsv(index: number): void {

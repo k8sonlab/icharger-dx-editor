@@ -5,7 +5,7 @@ import { beyond, canBeStarted, planStart, type Program } from '../src/core/start
 import type { ChannelStatus } from '../src/core/usb.ts';
 import { syntheticBak } from './helpers.ts';
 
-const live = (outputV: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({ run: 0, error: 0, inputV: 12, outputV, currentA: 0, capacityMAh: 0, internalC: 25, externalC: 25, cellsMV: [], question: 0, timeS: 0, powerW: 0, cellsMOhm: [], packMOhm: 0, lineMOhm: 0, balancing: false, cycles: 0, ...over });
+const live = (outputV: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({ run: 0, error: 0, inputV: 12, outputV, currentA: 0, capacityMAh: 0, internalC: 25, externalC: 25, cellsMV: [], question: 0, timeS: 0, powerW: 0, cellsMOhm: [], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [], cycles: 0, ...over });
 
 function memory(fields: Record<string, number> = {}) {
   const bak = parseBak(syntheticBak());

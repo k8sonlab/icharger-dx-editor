@@ -11,6 +11,7 @@ export interface Sample {
   internalC: number;
   externalC: number; // 0 without a sensor
   cellsMV: number[];
+  balancing: boolean[]; // one for each of cellsMV
 }
 
 export type Recording = readonly Sample[];
@@ -19,7 +20,7 @@ const SAME_RUN_S = 15; // how far the charger's run time and this computer's clo
 export const MAX_SAMPLES = 20_000; // over five hours at one a second; a longer run keeps every other sample
 
 /** Whether the values belong to a run that is going on: the ones left from the last run do not count. */
-export const isLive = (c: ChannelStatus) => c.timeS > 0 && (c.run === 7 || c.run === 13 || c.currentA !== 0);
+export const isLive = (c: ChannelStatus) => c.timeS > 0 && (c.run === 7 || c.run === 13 || c.currentA !== 0 || (c.run !== 0 && c.balancing));
 
 /**
  * The record with these values added. A new run starts a new record: its run time does not follow on from the last
@@ -33,7 +34,7 @@ export function addSample(rec: Recording, c: ChannelStatus, now: number): Record
   if (same && ran === 0) return rec;
   const sample: Sample = {
     timeS: c.timeS, at: now, voltageV: c.outputV, currentA: c.currentA, capacityMAh: c.capacityMAh,
-    internalC: c.internalC, externalC: c.externalC, cellsMV: [...c.cellsMV],
+    internalC: c.internalC, externalC: c.externalC, cellsMV: [...c.cellsMV], balancing: [...c.cellsBalancing],
   };
   if (!same) return [sample];
   const kept = rec.length >= MAX_SAMPLES ? rec.filter((_, i) => i % 2 === 0) : rec;
@@ -45,8 +46,9 @@ export const cellDifference = (s: Sample) => (s.cellsMV.length > 1 ? Math.max(..
 
 export function recordingCsv(rec: Recording): string {
   const cells = rec.reduce((n, s) => Math.max(n, s.cellsMV.length), 0);
-  const head = ['time_s', 'voltage_V', 'current_A', 'capacity_mAh', 'charger_C', 'sensor_C', ...Array.from({ length: cells }, (_, i) => `cell${i + 1}_mV`)];
+  const head = ['time_s', 'voltage_V', 'current_A', 'capacity_mAh', 'charger_C', 'sensor_C', ...Array.from({ length: cells }, (_, i) => `cell${i + 1}_mV`), ...Array.from({ length: cells }, (_, i) => `cell${i + 1}_balancing`)];
   const rows = rec.map((s) => [s.timeS.toFixed(1), s.voltageV.toFixed(3), s.currentA.toFixed(2), s.capacityMAh, s.internalC.toFixed(1),
-    s.externalC ? s.externalC.toFixed(1) : '', ...Array.from({ length: cells }, (_, i) => s.cellsMV[i] ?? '')]);
+    s.externalC ? s.externalC.toFixed(1) : '', ...Array.from({ length: cells }, (_, i) => s.cellsMV[i] ?? ''),
+    ...Array.from({ length: cells }, (_, i) => (i < s.balancing.length ? Number(s.balancing[i]) : ''))]);
   return [head, ...rows].map((r) => r.join(',')).join('\r\n') + '\r\n';
 }

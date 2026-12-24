@@ -5,7 +5,7 @@ import type { ChannelStatus } from '../src/core/usb.ts';
 
 const status = (timeS: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({
   run: 7, error: 0, inputV: 12, outputV: 3.8, currentA: 1, capacityMAh: 5, internalC: 30, externalC: 0, cellsMV: [3800, 3812],
-  question: 0, timeS, powerW: 3.8, cellsMOhm: [0, 0], packMOhm: 0, lineMOhm: 0, balancing: false, cycles: 0, ...over,
+  question: 0, timeS, powerW: 3.8, cellsMOhm: [0, 0], packMOhm: 0, lineMOhm: 0, balancing: false, cellsBalancing: [false, true], cycles: 0, ...over,
 });
 
 test('record: only a running channel is recorded, not what is left from the last run', () => {
@@ -34,8 +34,8 @@ test('record: a very long run is thinned out, and keeps its ends', () => {
 });
 
 test('record: CSV and the difference between cells', () => {
-  const rec = addSample(addSample([], status(1.5), 1500), status(2.5, { cellsMV: [], externalC: 21.25 }), 2500);
+  const rec = addSample(addSample([], status(1.5), 1500), status(2.5, { cellsMV: [], cellsBalancing: [], externalC: 21.25 }), 2500);
   assert.equal(cellDifference(rec[0]!), 12);
   assert.equal(cellDifference(rec[1]!), null);
-  assert.equal(recordingCsv(rec), 'time_s,voltage_V,current_A,capacity_mAh,charger_C,sensor_C,cell1_mV,cell2_mV\r\n1.5,3.800,1.00,5,30.0,,3800,3812\r\n2.5,3.800,1.00,5,30.0,21.3,,\r\n');
+  assert.equal(recordingCsv(rec), 'time_s,voltage_V,current_A,capacity_mAh,charger_C,sensor_C,cell1_mV,cell2_mV,cell1_balancing,cell2_balancing\r\n1.5,3.800,1.00,5,30.0,,3800,3812,0,1\r\n2.5,3.800,1.00,5,30.0,21.3,,,,\r\n');
 });
