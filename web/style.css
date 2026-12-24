@@ -130,6 +130,9 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .live { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; margin: 0; padding: .4rem .6rem; }
 .live dt { color: var(--soft); }
 .live dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.orders { display: flex; flex-wrap: wrap; gap: 1.5rem; padding: .5rem .6rem; }
+.orders .stop:not(:disabled) { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+.channel > .hint { margin: .2rem .6rem; }
 .channel .row { grid-template-columns: minmax(0, 1fr); }
 .channel .row > label { padding-top: 0; }
 .sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; padding: .3rem .6rem .8rem; }

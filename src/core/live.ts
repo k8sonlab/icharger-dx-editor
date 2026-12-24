@@ -1,0 +1,41 @@
+// What a channel is doing, told from its run status over time. Browser-safe, no Node-only APIs.
+//
+// Seen on a DX12 (firmware 1.19): 0 ready, 1 a program is open but nothing runs, 7 charging, 13 discharging. Status 1
+// comes both for a moment after a start and after a stop, so it only has a meaning together with what came before.
+
+import type { ChannelStatus } from './usb.ts';
+
+export type RunState = 'ready' | 'starting' | 'running' | 'stopped' | 'open'; // open: status 1, and what came before is not known
+
+export interface Seen { state: RunState; since: number; at: number } // since: when the state began; at: the last look
+
+const STARTING_MS = 5000; // a start took one to two seconds
+const FRESH_MS = 5000; // after a longer pause between two looks, anything may have happened
+
+/** Status 1 without current: a program is open, but nothing runs. */
+export const isOpen = (c: ChannelStatus) => c.run === 1 && c.currentA === 0;
+export const isReady = (c: ChannelStatus) => c.run === 0 && c.currentA === 0;
+
+export function follow(before: Seen | null, c: ChannelStatus, now: number): Seen {
+  const prev = before && now - before.at <= FRESH_MS ? before : null;
+  let state: RunState;
+  if (isReady(c)) state = 'ready';
+  else if (!isOpen(c)) state = 'running';
+  else if (prev?.state === 'running' || prev?.state === 'stopped') state = 'stopped';
+  else if (prev?.state === 'ready' || (prev?.state === 'starting' && now - prev.since < STARTING_MS)) state = 'starting';
+  else state = 'open';
+  return { state, since: prev?.state === state ? prev.since : now, at: now };
+}
+
+/** Results may be cleared only when it is sure that nothing is about to start. */
+export const canClear = (s: Seen, now: number) => s.state === 'stopped' || (s.state === 'open' && now - s.since >= STARTING_MS);
+
+export function stateText(s: Seen, c: ChannelStatus): string {
+  if (s.state === 'ready') return 'Ready';
+  if (s.state === 'starting') return 'Starting';
+  if (s.state === 'stopped') return 'Stopped';
+  if (s.state === 'open') return 'Not running';
+  if (c.currentA > 0) return 'Charging';
+  if (c.currentA < 0) return 'Discharging';
+  return c.run === 7 ? 'Charging' : c.run === 13 ? 'Discharging' : `Status ${c.run}`;
+}

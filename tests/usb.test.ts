@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, getField, listRecords } from '../src/core/bak.ts';
 import { CHARGERS } from '../src/core/chargers.ts';
+import { canClear, follow, stateText, type Seen } from '../src/core/live.ts';
 import { FIELD_BY_KEY, fieldFor } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
-import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, type HidLink } from '../src/core/usb.ts';
+import { MEMORY_BYTES, UsbCharger, WriteError, canWrite, exportSnapshot, firmwareText, importSnapshot, listWith, snapshotToBak, type ChannelStatus, type HidLink } from '../src/core/usb.ts';
 import { syntheticSetupBak } from './helpers.ts';
 
 /**
@@ -25,6 +26,8 @@ class FakeCharger implements HidLink {
   listCopy = new Uint8Array(66);
   onList: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the list does, then 'store'
   unlocked = false;
+  channel = 0; // as selected for an order
+  onStop: 'stop' | 'ignore' = 'stop';
   systemCopy = new Uint8Array(0xb4);
   onSystem: ('store' | 'ignore' | 'damage')[] = []; // what each order to store the setup does, then 'store'
   requests = 0;
@@ -42,6 +45,7 @@ class FakeCharger implements HidLink {
   private holding(a: number): number | null {
     const word = (at: number) => this.bak[at]! | (this.bak[at + 1]! << 8);
     if (a === 0x8001) return this.selected;
+    if (a === 0x8002) return this.channel;
     if (a >= 0x8400 && a < 0x8400 + 90) {
       this.systemCopy = this.bak.slice(0x200, 0x2b4);
       return word(0x200 + (a - 0x8400) * 2);
@@ -79,12 +83,20 @@ class FakeCharger implements HidLink {
       const value = values[0]!;
       this.writes.push([address, value]);
       if (address === 0x8001 && !this.ignoreSelect) this.selected = value;
+      if (address === 0x8002) this.channel = value;
       if (address === 0x8003) this.unlocked = value === 0x55aa;
       if (address >= 0x8400 && address < 0x8800) values.forEach((v, i) => { this.systemCopy[(address - 0x8400 + i) * 2] = v & 0xff; this.systemCopy[(address - 0x8400 + i) * 2 + 1] = v >> 8; });
       if (address >= 0x8c00) values.forEach((v, i) => { this.copy[(address - 0x8c00 + i) * 2] = v & 0xff; this.copy[(address - 0x8c00 + i) * 2 + 1] = v >> 8; });
       if (address >= 0x8800 && address < 0x8c00) values.forEach((v, i) => { this.listCopy[(address - 0x8800 + i) * 2] = v & 0xff; this.listCopy[(address - 0x8800 + i) * 2 + 1] = v >> 8; });
-      if (address === 0x8004) assert.ok(value === 3 || value === 4 || value === 5, 'an order that this program must never give');
+      if (address === 0x8004) assert.ok([0, 3, 4, 5].includes(value), 'an order that this program must never give');
       if (address === 0x8004 && !this.unlocked) { answer(fn | 0x80, 4); return; }
+      if (address === 0x8004 && value === 0 && this.onStop === 'stop') { // as seen on a DX12
+        const at = 0x100 * (this.channel + 1);
+        const running = this.input.get(at + 55) !== 1;
+        this.input.set(at + 55, running ? 1 : 0);
+        this.input.set(at + 4, 0);
+        if (!running) this.input.set(at + 7, 0);
+      }
       if (address === 0x8004 && value === 3) {
         const does = this.onSystem.shift() ?? 'store';
         if (does === 'damage') this.systemCopy[0xa0]! ^= 1; // a byte that is no known setting
@@ -632,6 +644,92 @@ test('USB setup: a connection lost at every step says whether the setup may have
       assert.equal(usb.usable, false);
     }
   }
+});
+
+/** A DX12 with both channels charging. */
+function charging(): FakeCharger {
+  const fake = fakeDx12();
+  for (const at of [0x100, 0x200]) { fake.input.set(at + 4, 49); fake.input.set(at + 7, 11); fake.input.set(at + 55, 7); }
+  return fake;
+}
+const stops = (f: FakeCharger) => f.writes.filter(([a]) => a === 0x8004);
+
+test('USB stop: only the chosen channel stops, its results stay until they are cleared', async () => {
+  const fake = charging();
+  const stored = Uint8Array.from(fake.bak);
+  const usb = new UsbCharger(fake);
+  const c = await usb.stopChannel(2);
+  assert.deepEqual([c.run, c.currentA, c.capacityMAh], [1, 0, 11]);
+  assert.deepEqual(fake.writes, [[0x8002, 1], [0x8003, 0x55aa], [0x8004, 0], [0x8003, 0], [0x8002, 0]]);
+  assert.equal((await usb.channel(1)).currentA, 0.49);
+  await usb.stopChannel(2); // a second click must not clear the results
+  assert.equal(stops(fake).length, 1);
+  const cleared = await usb.clearChannel(2);
+  assert.deepEqual([cleared.run, cleared.capacityMAh], [0, 0]);
+  await usb.clearChannel(2);
+  await usb.stopChannel(2);
+  assert.equal(stops(fake).length, 2);
+  assert.deepEqual(fake.bak, stored);
+  assert.equal(fake.unlocked, false);
+});
+
+test('USB stop: both channels right after each other, and one that is just starting', async () => {
+  const fake = charging();
+  const usb = new UsbCharger(fake);
+  await Promise.all([usb.stopChannel(1), usb.stopChannel(2)]);
+  assert.deepEqual([(await usb.channel(1)).run, (await usb.channel(2)).run], [1, 1]);
+  await usb.stopChannel(1, true);
+  assert.equal((await usb.channel(1)).run, 0);
+});
+
+test('USB stop: refused for a running channel to clear, another model or firmware, and an unknown channel', async () => {
+  const refused = async (change: (f: FakeCharger) => void, work: (u: UsbCharger) => Promise<unknown>, message: RegExp) => {
+    const fake = charging();
+    change(fake);
+    await assert.rejects(work(new UsbCharger(fake)), message);
+    assert.deepEqual(fake.writes, []);
+  };
+  await refused(() => {}, (u) => u.clearChannel(1), /is running/);
+  await refused((f) => f.input.set(0, 0xa6), (u) => u.stopChannel(1), /not supported/);
+  await refused((f) => f.input.set(7, 1110), (u) => u.stopChannel(1), /not supported/);
+  await refused(() => {}, (u) => u.stopChannel(3), /no channel 3/);
+});
+
+test('USB stop: an ignored order or a lost connection is never taken for a stop', async () => {
+  const fake = charging();
+  fake.onStop = 'ignore';
+  await assert.rejects(new UsbCharger(fake, 1500, 5).stopChannel(1), /Channel 1 still runs/);
+  assert.equal(fake.unlocked, false);
+  const whole = charging();
+  await new UsbCharger(whole).stopChannel(1);
+  for (let n = 1; n < whole.requests; n++) { // the last request only puts the selection back
+    const lost = charging();
+    lost.lostAt = n;
+    await assert.rejects(new UsbCharger(lost, 5, 5).stopChannel(1), /did not answer/, `request ${n}`);
+  }
+});
+
+test('USB stop: a start that goes on despite the order is not taken for a stop', async () => {
+  const fake = charging();
+  fake.onStop = 'ignore';
+  for (const [offset, value] of [[4, 0], [55, 1]]) fake.input.set(0x100 + offset!, value!); // starting: status 1, no current yet
+  setTimeout(() => { fake.input.set(0x104, 49); fake.input.set(0x137, 7); }, 10);
+  await assert.rejects(new UsbCharger(fake, 1500, 100).stopChannel(1, true), /Channel 1 still runs/);
+});
+
+test('Live: status 1 means starting, stopped or neither, depending on what came before', () => {
+  const at = (run: number, currentA = 0): ChannelStatus => ({ run, error: 0, inputV: 0, outputV: 0, currentA, capacityMAh: 0, internalC: 0, externalC: 0, cellsMV: [] });
+  const play = (steps: [ms: number, c: ChannelStatus][]) => {
+    let seen: Seen | null = null;
+    return steps.map(([ms, c]) => { seen = follow(seen, c, ms); return stateText(seen, c) + (canClear(seen, ms) ? '+clear' : ''); });
+  };
+  assert.deepEqual(play([[0, at(0)], [1000, at(1)], [2000, at(7)], [3000, at(7, 0.49)], [4000, at(1)], [5000, at(1)], [6000, at(0)]]),
+    ['Ready', 'Starting', 'Charging', 'Charging', 'Stopped+clear', 'Stopped+clear', 'Ready']);
+  assert.deepEqual(play([[0, at(13, -0.5)], [1000, at(1)]]), ['Discharging', 'Stopped+clear']);
+  assert.deepEqual(play([[0, at(1)], [3000, at(1)], [6000, at(1)]]), ['Not running', 'Not running', 'Not running+clear']);
+  assert.deepEqual(play([[0, at(7, 1)], [60000, at(1)]]), ['Charging', 'Not running']); // not looked at for a minute
+  assert.deepEqual(play([[0, at(0)], [1000, at(1)], [4000, at(1)], [7000, at(1)]]), ['Ready', 'Starting', 'Starting', 'Not running']);
+  assert.deepEqual(play([[0, at(0, 1)], [1000, at(1, 1)], [2000, at(22)]]), ['Charging', 'Charging', 'Status 22']);
 });
 
 test('USB: firmware as the charger shows it', () => {

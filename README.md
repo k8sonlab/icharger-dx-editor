@@ -78,7 +78,8 @@ On firmware 1.19 you can add memories, edit your own and use "Review and write",
 write, refuses while a channel is in use or when the memory was changed on the charger in the meantime, and reads every
 memory back to compare it. "Undo last write" puts the old version back while the page stays open. The charger setup is
 written the same way, for the settings the editor knows; only one change each has been tried on a real DX8 and DX12 so far.
-Moving memories over USB has not been tried on a real charger yet. Built-in memories cannot be edited over USB. How it works: `docs/usb.md`.
+Moving a memory was tried on one real DX12. On a DX12 (firmware 1.19) the Live tab can also
+stop a channel and clear its results. It cannot start one. Built-in memories cannot be edited over USB. How it works: `docs/usb.md`.
 
 ## Command line
 Needs Node.js >= 22.18 and no installed packages.
