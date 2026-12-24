@@ -135,7 +135,7 @@ legend:not(.visually-hidden) { font-weight: 600; padding: 0 0 .3rem; }
 .group legend:not(.visually-hidden) { float: left; width: calc(100% + 1rem); margin: 0 -.5rem .5rem; padding: .6rem 1.1rem; background: var(--pick); border-bottom: 1px solid var(--line); font-size: 1.05rem; }
 .group legend + * { clear: both; }
 .channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; padding: .3rem .6rem .8rem; }
-.watch { max-width: 56rem; margin: 0 auto; padding: .8rem; }
+.watch { padding: 1rem 1.25rem; }
 .watch > p:first-child { margin: 0 0 .8rem; }
 .watch .buttons { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
 .channel { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .2rem; }
@@ -256,6 +256,7 @@ a.button { text-decoration: none; }
   .top .actions { gap: .35rem; }
   .top button, .top .button, #convert, #theme { padding: .35rem .6rem; font-size: .9rem; }
   .workspace { grid-template-columns: minmax(0, 1fr); padding: .75rem; }
+  .watch { padding: .75rem; }
   .sources { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .channels { grid-template-columns: minmax(0, 1fr); }
   .memories { max-height: 32dvh; }
