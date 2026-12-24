@@ -93,7 +93,7 @@ export interface ChannelStatus {
   balancing: boolean; // any cell
   cellsBalancing: boolean[]; // one for each of cellsMV
   cycles: number;
-  control: number | null; // the charger's number for what limits it (O.CC, O.CV, I.CC…); which number is which is not known
+  control: number | null; // the charger's number for what limits it (O.CC, O.CV, I.CC…); names in live.ts
 }
 
 /** The start of a report, for the debug log. Never its data, which can hold the serial number. */

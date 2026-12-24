@@ -15,7 +15,7 @@ import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { logUsb, setUpUsbLog } from './usblog.ts';
-import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
+import { QUESTION, canClear, controlText, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
 import { addSample, recordingCsv, type Recording } from '../src/core/record.ts';
 import { drawCells, drawCharts } from './chart.ts';
 import { PROGRAM_NAME, canBeStarted, planStart, type Program } from '../src/core/start.ts';
@@ -495,8 +495,8 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   byId(`state-${n}`).textContent = own.busy === 'stop' ? 'Stopping\u2026' : stateText(own.seen, c);
   // The charger's own numbers, to report when something looks wrong. An unknown status is only a number anyway.
   const code = byId(`state-${n}`).textContent!.startsWith('Status ') ? 'not known here yet' : `status ${c.run}`;
-  // Only with current: it says what limits it, and which number is which is not known yet.
-  byId(`code-${n}`).textContent = c.currentA !== 0 && c.control !== null ? `${code}, control ${c.control}` : code;
+  // Only with current: it says what limits it, and not every number has a name yet.
+  byId(`code-${n}`).textContent = c.currentA !== 0 && c.control !== null ? `${code}, ${controlText(c.control)}` : code;
   const finished = byId(`finished-${n}`);
   finished.hidden = own.seen.state !== 'finished';
   const end = finished.hidden ? '' : `CH-${n} finished: ${c.capacityMAh} mAh in ${timeText(c.timeS)}. Clear the results to use it again.`;

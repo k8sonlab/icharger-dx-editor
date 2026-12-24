@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, getField, listRecords } from '../src/core/bak.ts';
 import { CHARGERS } from '../src/core/chargers.ts';
-import { canClear, follow, stateText, type Seen } from '../src/core/live.ts';
+import { canClear, controlText, follow, stateText, type Seen } from '../src/core/live.ts';
 import { FIELD_BY_KEY, fieldFor } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
@@ -1108,4 +1108,9 @@ test('USB amps: without the order the old limits are put back', async () => {
 test('USB amps: order 2 is never given by another call', async () => {
   const { usb } = await chargingAt();
   await assert.rejects((usb as unknown as { giveOrder(o: number): Promise<void> }).giveOrder(2), /Refused to write/);
+});
+
+test('live: known control numbers are named, others stay numbers', () => {
+  assert.deepEqual([0, 2, 4].map((n) => controlText(n).split(':')[0]), ['O.CC', 'B.CV', 'C.CP']);
+  assert.equal(controlText(3), 'control 3');
 });

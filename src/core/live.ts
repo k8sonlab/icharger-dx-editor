@@ -46,6 +46,16 @@ export function follow(before: Seen | null, c: ChannelStatus, now: number): Seen
 /** Results may be cleared only when it is sure that nothing is about to start. */
 export const canClear = (s: Seen, now: number) => s.state === 'stopped' || s.state === 'finished' || (s.state === 'open' && now - s.since >= STARTING_MS);
 
+// What limits the current, by the control status number: the name on the charger's screen and the meaning from the X8 manual.
+// Only the numbers that the owner read off a screen (2026-12-24). The order in the manual is not the numbering.
+const CONTROL: Readonly<Record<number, string>> = {
+  0: 'O.CC: holding the output current',
+  2: 'B.CV: holding the cell voltage',
+  4: 'C.CP: at the charger\u2019s power limit',
+};
+
+export const controlText = (control: number) => CONTROL[control] ?? `control ${control}`;
+
 /** As on the charger: 1:15, or 1:02:03 from an hour. */
 export function timeText(seconds: number): string {
   const s = Math.floor(seconds);
