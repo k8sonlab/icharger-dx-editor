@@ -18,6 +18,8 @@ A browser editor in `web/` uses the same core and also talks to a DX8 or DX12 ov
 - Safety-relevant fields (currents, voltages, cell count) are range-checked on write. Fields with `confidence: low` are read-only until verified on the real charger.
 - Zero runtime dependencies. Requires Node >= 22.18 (runs `.ts` directly via type stripping). Tests use `node:test`.
 
+- `esp32/` is ESP32-S3 firmware that publishes what it reads over USB to MQTT. Its setting tables are generated from `src/core` (`npm run esp32:fields`); it writes only the memory selection.
+
 ## Commands
 - `npm test` — run tests
 - `npm run typecheck` — needs `npm install` first (typescript, @types/node)
