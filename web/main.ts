@@ -148,7 +148,7 @@ async function openFile(file: File): Promise<void> {
 }
 
 function closeFile(): void {
-  if (hasUnsaved() && !confirm('Close the file and discard your unsaved changes?')) return;
+  if (hasUnsaved() && !confirm(`${connection ? 'Disconnect' : 'Close the file'} and discard your unsaved changes?`)) return;
   openRequest++;
   disconnect();
   session = null;
@@ -1755,6 +1755,7 @@ function render(): void {
   const app = byId('app');
   const scroll = document.querySelector('.memories')?.scrollTop ?? 0;
   byId('actions').hidden = !s;
+  byId('close').textContent = connection ? 'Disconnect' : 'Close file';
   if (!s) byId('review').hidden = true;
   byId('filename').textContent = s ? s.fileName : '';
   const device = byId('device');
