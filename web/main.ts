@@ -421,6 +421,12 @@ function showChannel(mine: Connection, index: number, c: ChannelStatus): void {
   (byId(`clear-${n}`) as HTMLButtonElement).disabled = own.busy !== null || !canClear(own.seen, now);
 }
 
+/** Once the charger is gone there is no Live tab, but what was recorded can still be saved. */
+function savedRuns(): HTMLElement | false {
+  const runs = recordings.flatMap((rec, index) => (rec.length > 1 ? [el('button', { type: 'button', id: `saved-csv-${index + 1}`, onclick: () => saveCsv(index) }, `Save CH-${index + 1} graph as CSV`)] : []));
+  return !connection && runs.length > 0 && el('p', { class: 'saved-runs' }, el('span', { class: 'hint' }, 'Recorded before the connection ended:'), ...runs);
+}
+
 /** The graphs of a channel, from what was recorded of its last run. */
 function showGraph(index: number): void {
   const n = index + 1;
@@ -1616,11 +1622,14 @@ function render(): void {
   if (!s) {
     app.className = '';
     app.replaceChildren(connection?.watching ? watchView(connection.watching) : startScreen());
+    const runs = savedRuns();
+    if (runs) app.prepend(runs);
     return;
   }
   app.className = 'workspace';
   const setup = !!s.setup && !!s.bak.charger.system;
-  app.replaceChildren(...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(s.live ? [liveView()] : setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));
+  const runs = savedRuns();
+  app.replaceChildren(...(runs ? [runs] : []), ...(s.bak.charger.system ? [viewSwitch(s)] : []), ...(s.live ? [liveView()] : setup ? [setupEditor(s)] : [memoryList(s), editor(s)]));
   const list = document.querySelector('.memories');
   if (list) list.scrollTop = scroll;
   const tabs = document.querySelector<HTMLElement>('.tabs');

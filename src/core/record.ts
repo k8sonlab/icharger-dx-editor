@@ -17,7 +17,7 @@ export interface Sample {
 export type Recording = readonly Sample[];
 
 const SAME_RUN_S = 15; // how far the charger's run time and this computer's clock may drift apart between two samples
-export const MAX_SAMPLES = 20_000; // over five hours at one a second; a longer run keeps every other sample
+export const MAX_SAMPLES = 20_000; // over five hours at one a second; a longer run keeps every other sample, but all balancing
 
 /** Whether the values belong to a run that is going on: the ones left from the last run do not count. */
 export const isLive = (c: ChannelStatus) => c.timeS > 0 && (c.run === 7 || c.run === 13 || c.currentA !== 0 || (c.run !== 0 && c.balancing));
@@ -37,11 +37,30 @@ export function addSample(rec: Recording, c: ChannelStatus, now: number): Record
     internalC: c.internalC, externalC: c.externalC, cellsMV: [...c.cellsMV], balancing: [...c.cellsBalancing],
   };
   if (!same) return [sample];
-  const kept = rec.length >= MAX_SAMPLES ? rec.filter((_, i) => i % 2 === 0) : rec;
+  const kept = rec.length >= MAX_SAMPLES ? thin(rec) : rec;
   return [...kept, sample];
 }
 
+/** Every other sample. A dropped one passes its balancing on to the one before it, unless that is in another minute. */
+function thin(rec: Recording): Recording {
+  const minute = (s: Sample) => Math.floor(s.timeS / 60);
+  return rec.flatMap((s, i) => {
+    if (i % 2) {
+      return minute(s) !== minute(rec[i - 1]!) && s.balancing.some(Boolean) ? [s] : [];
+    }
+    const next = rec[i + 1];
+    if (!next || minute(next) !== minute(s)) return [s];
+    return [{ ...s, balancing: s.balancing.map((on, n) => on || next.balancing[n] === true) }];
+  });
+}
+
 /** Highest minus lowest cell, or null for fewer than two cells. */
+/** For each sample, the stretch it belongs to: a new one starts after a pause longer than this. */
+export function stretches(rec: Recording, pauseS: number): number[] {
+  let n = 0;
+  return rec.map((s, i) => (i && s.timeS - rec[i - 1]!.timeS > pauseS ? ++n : n));
+}
+
 export const cellDifference = (s: Sample) => (s.cellsMV.length > 1 ? Math.max(...s.cellsMV) - Math.min(...s.cellsMV) : null);
 
 export interface Minute { minute: number; balancing: boolean[] } // of the charger's run time

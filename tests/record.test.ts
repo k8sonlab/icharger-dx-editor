@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_SAMPLES, addSample, balancingByMinute, cellDifference, recordingCsv, type Recording } from '../src/core/record.ts';
+import { MAX_SAMPLES, addSample, balancingByMinute, stretches, cellDifference, recordingCsv, type Recording } from '../src/core/record.ts';
 import type { ChannelStatus } from '../src/core/usb.ts';
 
 const status = (timeS: number, over: Partial<ChannelStatus> = {}): ChannelStatus => ({
@@ -46,4 +46,18 @@ test('record: balancing by minute lights a cell that balanced at any moment of i
   rec = addSample(rec, status(62, { cellsBalancing: [false, false] }), 62_000);
   rec = addSample(rec, status(200, { cellsBalancing: [false, true] }), 200_000);
   assert.deepEqual(balancingByMinute(rec), [{ minute: 0, balancing: [false, false] }, { minute: 1, balancing: [true, false] }, { minute: 3, balancing: [false, true] }]);
+});
+
+test('record: thinning a long run keeps every minute that balanced', () => {
+  let rec: Recording = [];
+  // Cell 1 balances in one reading only, at an odd position.
+  for (let t = 1; t <= MAX_SAMPLES + 1; t++) rec = addSample(rec, status(t, { cellsBalancing: [t === 1000, false] }), t * 1000);
+  assert.ok(rec.length < MAX_SAMPLES);
+  assert.deepEqual(balancingByMinute(rec).filter((m) => m.balancing[0]).map((m) => m.minute), [16]);
+});
+
+test('record: stretches are split at long pauses only', () => {
+  let rec: Recording = [];
+  for (const t of [1, 61, 121, 300, 301]) rec = addSample(rec, status(t), t * 1000);
+  assert.deepEqual(stretches(rec, 90), [0, 0, 0, 1, 1]);
 });

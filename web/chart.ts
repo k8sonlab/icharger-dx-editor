@@ -1,7 +1,7 @@
 // Graphs of a recorded run: one small chart for each measure, on a shared time axis. Drawn as SVG; all styling is in
 // style.css, because the page's Content-Security-Policy refuses style attributes.
 
-import { balancingByMinute, cellDifference, type Recording, type Sample } from '../src/core/record.ts';
+import { balancingByMinute, cellDifference, stretches, type Recording, type Sample } from '../src/core/record.ts';
 import { timeText } from '../src/core/live.ts';
 
 const W = 480, H = 110, LEFT = 46, RIGHT = 8, TOP = 8, BOTTOM = 18;
@@ -56,9 +56,10 @@ function stack(rec: Recording, cells: number, hover: number | null, onHover: (ti
   }
   // Runs of samples without a long pause between them: a band is not drawn across a lost connection.
   const parts: Sample[][] = [];
+  const stretch = stretchOf(rec);
   for (const s of drawn) {
     const part = parts.at(-1);
-    if (part && s.timeS - part.at(-1)!.timeS <= GAP_S) part.push(s);
+    if (part && stretch.get(part[0]!) === stretch.get(s)) part.push(s);
     else parts.push([s]);
   }
   const line = (part: Sample[], n: number) => part.map((s) => `${x(s.timeS).toFixed(1)} ${y(sum(s, n)).toFixed(1)}`);
@@ -112,9 +113,11 @@ export function drawCells(box: HTMLElement, rec: Recording, hover: number | null
   const old = box.querySelector('.dots');
   const back = old && old.scrollLeft + old.clientWidth < old.scrollWidth - 4 ? old.scrollLeft : null;
   const dots = matrix(rec, cells);
+  const focused = document.activeElement === old;
   box.replaceChildren(when, stack(rec, cells, hover, onHover), dots);
   const scroll = dots.querySelector('.dots')!;
   scroll.scrollLeft = back ?? scroll.scrollWidth;
+  if (old && focused) (scroll as HTMLElement).focus({ preventScroll: true });
 }
 
 const DOT = 14, NAMES = 46;
@@ -152,6 +155,11 @@ function matrix(rec: Recording, cells: number): HTMLElement {
   return box;
 }
 
+const stretchOf = (rec: Recording) => {
+  const n = stretches(rec, GAP_S);
+  return new Map(rec.map((s, i) => [s, n[i]!]));
+};
+
 /** The sample under the pointer, or the latest one. */
 const at = (rec: Recording, hover: number | null) => (hover === null ? rec.at(-1)! : rec.reduce((a, b) => (Math.abs(b.timeS - hover) < Math.abs(a.timeS - hover) ? b : a)));
 
@@ -167,6 +175,7 @@ export function drawCharts(box: HTMLElement, rec: Recording, hover: number | nul
   const every = Math.ceil(rec.length / MAX_POINTS);
   const drawn = every === 1 ? rec : rec.filter((_, i) => i % every === 0 || i === rec.length - 1);
 
+  const stretch = stretchOf(rec);
   const figures = MEASURES.flatMap((m) => {
     const values = drawn.map(m.value);
     const real = values.filter((v): v is number => v !== null);
@@ -192,10 +201,11 @@ export function drawCharts(box: HTMLElement, rec: Recording, hover: number | nul
     drawn.forEach((s, i) => {
       const v = values[i]!;
       if (v === null) { before = null; return; }
-      d += `${before === null || s.timeS - before > GAP_S ? 'M' : 'L'}${x(s.timeS).toFixed(1)} ${y(v).toFixed(1)}`;
+      const starts = before !== stretch.get(s);
+      d += `${starts ? 'M' : 'L'}${x(s.timeS).toFixed(1)} ${y(v).toFixed(1)}`;
       // A point with nothing on either side would not show as a line.
-      if (d.endsWith(`${y(v).toFixed(1)}`) && (before === null || s.timeS - before > GAP_S)) d += 'h0.1';
-      before = s.timeS;
+      if (starts) d += 'h0.1';
+      before = stretch.get(s)!;
     });
     root.append(svg('path', { d, class: 'series' }));
     const now = m.value(shown);
