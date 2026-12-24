@@ -3,7 +3,7 @@ import { applyJson, exportJson } from '../src/core/json.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { diffBytes, getField, getName, getDisplayName, listRecords, parseBak, setField, setName, addMemory, moveInOrder, recordOffset } from '../src/core/bak.ts';
+import { diffBytes, getField, getName, getDisplayName, listRecords, parseBak, setField, setName, addMemory, moveInOrder, recordOffset, serialNumber } from '../src/core/bak.ts';
 import { FIELD_BY_KEY } from '../src/core/fields.ts';
 import { applyCsv, exportCsv } from '../src/core/csv.ts';
 import { syntheticBak } from './helpers.ts';
@@ -383,4 +383,15 @@ test('each Show switch changes only its own bit', () => {
   setField(bak, 1, 'show_cycle', 1);
   assert.equal(bak.bytes[at], 0xfe);
   assert.deepEqual(unexpectedChanges(parseBak(syntheticBak()), bak), []);
+});
+
+test('the serial number is 10 digits in the header, or nothing', () => {
+  const bytes = new Uint8Array(0x40);
+  assert.equal(serialNumber(bytes), null);
+  bytes.set(new TextEncoder().encode('1234567890'), 0x10);
+  assert.equal(serialNumber(bytes), '1234567890');
+  bytes[0x1a] = 0x31; // a longer string is something else
+  assert.equal(serialNumber(bytes), null);
+  bytes.fill(0xff);
+  assert.equal(serialNumber(bytes), null);
 });
