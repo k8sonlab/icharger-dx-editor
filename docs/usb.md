@@ -40,7 +40,8 @@ not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 outp
 
 ## Capture from a model that is not known
 `web/capture.html` (`src/core/capture.ts`) is a page for someone who has such a charger. It reads the model registers
-without the serial number, both channels, the setup, the list and every listed memory, using the sizes the charger
+without the serial number, both channels (also their whole blocks of 256 registers, to find values such as the
+charge of each cell, which the DX12 shows on its screen but which is not among the known 58), the setup, the list and every listed memory, using the sizes the charger
 reports, and saves them as a JSON file to send by hand. The only write is the memory selection, which is put back; it
 is left out when a channel does not read as ready. What is refused or missing is named in the file. It has not been run
 on any charger yet. Selecting memories while the charger's screen is used most likely froze a DX8, so the page asks to leave the
