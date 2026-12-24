@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Junsi iCharger Backup Editor</title>
-<meta name="description" content="Edit the battery memories in an iCharger DX8, 406 Duo or 4010 Duo backup file, in your browser.">
+<meta name="description" content="Edit the battery memories of a Junsi iCharger in your browser, from a backup file or over USB.">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="./style.css">
@@ -24,6 +24,8 @@
       <button type="button" id="undo-write" hidden>Undo last write</button>
       <button type="button" id="review" class="primary">Review and save</button>
     </div>
+    <!-- A new tab, so that open edits and a USB connection are not lost. -->
+    <a class="button" href="./help.html" target="_blank" rel="noopener">Help</a>
     <select id="theme" aria-label="Light or dark mode">
       <option value="auto">Theme: Auto</option>
       <option value="light">Theme: Light</option>
