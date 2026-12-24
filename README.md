@@ -32,8 +32,9 @@ voltages become the new type's defaults; not to or from Power), change the DX8's
 power, input limits, anti-spark, USB PD, language, beep tones and LCD screen), review every
 change, and download a new file. "Export JSON" saves all memories and the
 DX8 charger setup with the charger model, editor version and a format version (raw record bytes optional), and "Import JSON"
-applies your edits to the open `.bak`, with the same range checks and review. Everything runs in the browser: the file is never uploaded, and the
-page's security policy blocks it from sending data. Files with an unknown header open view-only.
+applies your edits to the open `.bak`, with the same range checks and review. Everything runs in the browser: the file is never uploaded. The published
+page counts visits with GoatCounter, by an image and without its script: the view opened, the charger model and the
+referring site (`web/count.ts`). Its security policy allows nothing else to be contacted. Files with an unknown header open view-only.
 
 ```
 npm install

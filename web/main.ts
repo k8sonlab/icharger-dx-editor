@@ -14,6 +14,7 @@ import { dx8Defaults } from './defaults/dx8.ts';
 import { reordering, startReorder } from './reorder.ts';
 import { setUpTheme } from './theme.ts';
 import { setUpMenu } from './menu.ts';
+import { countModel, countView, type View } from './count.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { logUsb, setUpUsbLog } from './usblog.ts';
 import { QUESTION, canClear, controlText, errorText, follow, hasFailed, isAsking, isKnownStatus, stateText, timeText, type Seen } from '../src/core/live.ts';
@@ -127,6 +128,7 @@ async function openFile(file: File): Promise<void> {
     const problems = layoutProblems(original);
     if (problems.length) throw new Error(problems.join(' '));
     const bak = parseBak(bytes);
+    countModel(isKnownCharger(bak) || bak.charger.match.model !== undefined ? bak.charger : undefined, 'file');
     disconnect();
     session = {
       fileName: file.name, original, bak, baseline: parseBak(bytes), readOnly: !isKnownCharger(bak),
@@ -259,6 +261,7 @@ async function connectUsb(): Promise<void> {
     // Only reads: the charger may be in use on its own screen. Reading the memories selects each one, so that waits for a click.
     const info = await usb.info();
     logUsb(`Connected: ${info.model ?? `unknown ID ${info.deviceId}`}, firmware ${firmwareText(info.firmware)}, hardware ${info.hardware}`);
+    countModel(CHARGERS.find((c) => c.name === info.model), 'usb');
     if (!info.model) await usb.pull(); // says why this charger cannot be used, before anything is selected
     if (connection !== mine) return;
     mine.watching = info;
@@ -282,6 +285,7 @@ async function openUsbBackup(file: File): Promise<void> {
     if (file.size > 1_000_000) throw new Error('This file is too large to be a USB backup');
     const usb = importSnapshot(await file.text());
     if (request !== openRequest) return;
+    countModel(CHARGERS.find((c) => c.name === modelOf(usb)), 'file');
     disconnect();
     showSnapshot(usb, file.name, 'View only: this is a USB backup. It cannot be restored to a charger yet.');
   } catch (e) {
@@ -1775,6 +1779,27 @@ function refreshKeepingFocus(fallbackId: string): void {
   runRefresh();
 }
 
+// Each view has its own address, and visits are counted by view. Entries are replaced, not added, so Back
+// leaves the page as before, past the same "unsaved changes" prompt.
+function showAddress(): void {
+  const s = session;
+  const view = s ? (s.live ? '#live' : s.setup && s.bak.charger.system ? '#setup' : '#memories') : connection?.watching ? '#live' : '';
+  if (location.hash !== view) history.replaceState(history.state, '', `${location.pathname}${location.search}${view}`);
+  countView(view ? `/${view.slice(1)}` as View : '/');
+}
+
+/** An address typed or picked in the browser. One that cannot be shown now is put back by render(). */
+function openAddress(): void {
+  const s = session;
+  const want = location.hash;
+  if (s && want === '#live' && s.usb && connection) s.live = true;
+  else if (s && (want === '#memories' || (want === '#setup' && s.bak.charger.system))) {
+    s.live = false;
+    s.setup = want === '#setup';
+  } else return showAddress(); // nothing to switch to, so the page is left as it is
+  render();
+}
+
 function render(): void {
   refresh = null; // this render covers it
   const s = session;
@@ -1805,6 +1830,7 @@ function render(): void {
     app.replaceChildren(connection?.watching ? watchView(connection.watching) : startScreen());
     const runs = savedRuns();
     if (runs) app.prepend(runs);
+    showAddress();
     return;
   }
   app.className = 'workspace';
@@ -1819,6 +1845,7 @@ function render(): void {
     tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; // keep it visible on phones
   }
   updateReviewButton(s);
+  showAddress();
 }
 
 function updateReviewButton(s: Session): void {
@@ -1879,5 +1906,6 @@ document.addEventListener('drop', (e) => {
   else if (!session) void openUsbBackup(f);
   else notice('Open a .bak file first, then import the JSON into it.');
 });
+window.addEventListener('hashchange', openAddress);
 window.addEventListener('beforeunload', (e) => { if (writing || hasUnsaved()) e.preventDefault(); });
 render();
