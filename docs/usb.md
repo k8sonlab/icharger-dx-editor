@@ -148,7 +148,8 @@ ran, which was at position 12. This is `usb.startBy`; for a model without it, on
 
 ### Questions of the charger
 A channel can wait at run status 11 for an answer to a question on the charger's screen; register 57 then holds its number. The number can follow up to a second after the status. At other times
-that register holds other values (16384 and 28672 were seen), so it counts only at status 11. Orders 8 (yes) and 9 (no) answer it for the selected channel.
+that register holds other values (0x4000 and 0x7000 were seen), so it counts only at status 11. The top four bits
+stay set with a question: channel 2 of a DX8 gave 0x7012 for question 18, so only the lower twelve are the number. What the top bits mean is not known. Orders 8 (yes) and 9 (no) answer it for the selected channel.
 Seen on one DX8 (firmware 1.19, 2026-12-24) with a storage on a 1S LiPo without a balance lead: number 18, "Check Cells: User Set 01S, Auto Check 01-02S.
 Yes can run by user set". Order 8 was accepted, and the storage began two to three seconds later (status 12, then 13) while the other channel kept charging.
 The owner then used both No and Yes on the page with the same DX8, and they worked. Stop while a question waits has not been tried. The numbers on the screen do not come over USB. Known questions are in `QUESTION`. For others the page shows the number, asks the person to read the text on the charger first, and keeps the number after the answer. How to add one: `.claude/skills/charger-question/SKILL.md`.

@@ -35,7 +35,7 @@ If any of these is missing, ask for it. Never guess the text for a number.
 - Only with the person at the charger and their clear yes: Yes can start a charge or discharge.
 - Only one program may use the USB connection. Close the page before running a script, or the answers get mixed up.
 - Reports whose second byte is 0x10 are the charger's own log lines from a running channel. Answers have 0x30.
-- Register 57 counts only at status 11. Read it again right before answering, as `answerQuestion()` does.
+- Only the lower twelve bits of register 57 are the number: 0x7012 on channel 2 was question 18. It counts only at status 11. Read it again right before answering, as `answerQuestion()` does.
 
 ## Known so far
 | No. | On the screen | Seen on | Yes | No |

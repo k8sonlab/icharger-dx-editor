@@ -856,6 +856,11 @@ test('USB: a question of the charger is answered, only the one that was shown, a
   fake.ask(1);
   assert.equal((await usb.answerQuestion(1, 18, false)).run, 1);
   assert.deepEqual(fake.writes.filter(([a]) => a === 0x8004).map(([, v]) => v), [1, 8, 9]);
+  fake.ask(2, 0x7000); // the number follows a moment later
+  assert.equal((await usb.channel(2)).question, 0);
+  fake.ask(2, 0x7012); // as channel 2 of a DX8 asks question 18
+  assert.equal((await usb.channel(2)).question, 18);
+  assert.equal((await usb.answerQuestion(2, 18, true)).question, 0);
   fake.ask(1);
   fake.input.set(0, 0xa5);
   usb.trial = false;
