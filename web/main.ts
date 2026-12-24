@@ -16,7 +16,7 @@ import { setUpTheme } from './theme.ts';
 import { openCharger, usbSupported } from './hid.ts';
 import { QUESTION, canClear, follow, hasFailed, isAsking, stateText, timeText, type Seen } from '../src/core/live.ts';
 import { PROGRAM_NAME, canBeStarted, planStart, type Program } from '../src/core/start.ts';
-import { ChannelInUseError, canReadRunning, MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, StartError, canStart, canStop, canWrite, startNumberProblem, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbInfo, type UsbSnapshot } from '../src/core/usb.ts';
+import { canReadRunning, MEMORY_BYTES, SYSTEM_BYTES, SYSTEM_OFFSET, UsbCharger, WriteError, StartError, canStart, canStop, canWrite, startNumberProblem, exportSnapshot, firmwareText, importSnapshot, listWith, modelOf, snapshotToBak, type ChannelStatus, type UsbInfo, type UsbSnapshot } from '../src/core/usb.ts';
 import { cautions, isKnownCharger, layoutProblems, listChanges, unexpectedChanges } from '../src/core/review.ts';
 
 declare const __APP_VERSION__: string;
@@ -204,7 +204,8 @@ async function readWatched(): Promise<void> {
 /** The whole page while a charger is watched: the live values, and the way on. */
 function watchView(info: UsbInfo): HTMLElement {
   return el('div', { class: 'watch' },
-    el('p', {}, `${info.model}, firmware ${firmwareText(info.firmware)}. A channel is in use, so only the live values are shown. ${readsRunning(info) ? 'Read the memories to start one on the other channel. Watch the running channel meanwhile: it is stopped if reading disturbs it.' : 'Memories can be read once both channels are ready, with the main screen showing on the charger.'}`),
+    el('p', {}, `${info.model}, firmware ${firmwareText(info.firmware)}. Connected. Only live values are read, and nothing on the charger is changed until you use a button here.`),
+    el('p', { class: 'hint' }, `Read the memories to edit them or to start one. This selects each memory on the charger for a moment, so leave the charger's screen and buttons alone until it is done. ${readsRunning(info) ? 'If a channel is running, it is stopped when reading disturbs it.' : 'Both channels must be ready.'}`),
     liveView(),
     el('div', { class: 'buttons' },
       el('button', { type: 'button', id: 'read-memories', class: 'primary', disabled: true, onclick: () => void readWatched() }, 'Read the memories'),
@@ -234,19 +235,14 @@ async function connectUsb(): Promise<void> {
     usb.trial = TRIAL;
     mine = { usb, channels: [1, 2].map(() => ({ seen: null, busy: null, problem: '', now: null, job: '', cells: '', reply: '' })), close: () => link.close() };
     connection = mine;
-    try {
-      const snapshot = await usb.pull((done, total) => { status.textContent = `Reading memory ${done} of ${total}\u2026`; });
-      if (connection !== mine) return;
-      showUsb(snapshot);
-    } catch (e) {
-      if (!(e instanceof ChannelInUseError)) throw e;
-      const info = await usb.info();
-      if (connection !== mine) return;
-      mine.watching = info;
-      session = null;
-      notice(null);
-      render();
-    }
+    // Only reads: the charger may be in use on its own screen. Reading the memories selects each one, so that waits for a click.
+    const info = await usb.info();
+    if (!info.model) await usb.pull(); // says why this charger cannot be used, before anything is selected
+    if (connection !== mine) return;
+    mine.watching = info;
+    session = null;
+    notice(null);
+    render();
     void pollLive(mine);
   } catch (e) {
     if (mine && connection === mine) disconnect();
