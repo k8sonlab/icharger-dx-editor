@@ -44,7 +44,7 @@ static void charger_topic(chg_bridge_t *b) {
   json_bool(&j, "responding", b->responding);
   if (b->attached && b->identified) {
     char firmware[12];
-    snprintf(firmware, sizeof firmware, "%u.%u%02u", b->info.firmware / 1000, b->info.firmware % 1000 / 100, b->info.firmware % 100);
+    snprintf(firmware, sizeof firmware, "%u.%u%u", b->info.firmware / 1000, b->info.firmware % 1000 / 100, b->info.firmware % 100);
     json_str(&j, "model", b->model ? b->model->name : "unknown");
     json_int(&j, "id", b->info.device_id);
     json_str(&j, "firmware", firmware);

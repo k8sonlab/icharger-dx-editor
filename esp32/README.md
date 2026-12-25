@@ -79,6 +79,75 @@ commands; nothing listens there yet.
 **For monitoring:** alert on `ch/+/alert` with `active` true, and also on `status` being `offline` or `charger` having
 `responding` false: silence otherwise looks like all is well.
 
+## Messages
+Examples from the code run against the fake charger, not from a real one. `time` (ms since 1970) is on `live` and `events`
+once the clock is set.
+
+### `ch/N/live`
+
+```json
+{"state":"charging","status":7,"error":0,"question":0,"control_status":3,"control":"O.CC",
+ "current_A":2.50,"output_V":11.736,"input_V":24.100,"power_W":29.34,"capacity_mAh":412,"time_s":57,
+ "internal_C":29.4,"external_C":0.0,"balancing":false,"cycles":0,"pack_mOhm":0.0,"line_mOhm":0.0,
+ "cells_V":[3.912,3.908,3.916],"cells_mOhm":[2.1,2.2,2.3],"time":1798186200123}
+```
+
+| Field | Meaning |
+|---|---|
+| `state`, `status` | the word (as on `ch/N/state`) and the charger's run status number |
+| `error` | the error code while the status is 41, else 0 |
+| `question` | the number of the question that waits on the screen, else 0 |
+| `control_status`, `control` | what limits the channel: number and name |
+| `current_A` | negative while discharging |
+| `output_V`, `input_V`, `power_W` | power is negative while discharging |
+| `capacity_mAh`, `time_s`, `cycles` | of the run; they stay after it until the next one |
+| `internal_C`, `external_C` | temperatures of the charger and of the probe |
+| `balancing` | true when any cell is balancing |
+| `pack_mOhm`, `line_mOhm`, `cells_mOhm` | internal resistance; 0 where not measured |
+| `cells_V` | one per connected cell; empty without a balance lead |
+
+### `ch/N/state` and `ch/N/alert`
+`state` is the bare word, such as `charging`. `alert` is one of:
+
+```json
+{"active":false}
+{"active":true,"type":"finished","capacity_mAh":412,"time_s":57}
+{"active":true,"type":"error","code":1280,"text":"Low battery voltage"}
+{"active":true,"type":"question","number":18,"text":"Check cells. …"}
+{"active":true,"type":"connection_lost","text":"The charger stopped answering while this channel was in use"}
+```
+
+### `events`
+
+```json
+{"type":"state","channel":1,"from":"ready","to":"charging","status":7,"capacity_mAh":412,"time_s":57,"time":1798186200123}
+```
+
+A change to `error` also has `error` (the code) and `text`; a change to `question` has `question`. The other types are
+`charger_connected`, `charger_disconnected`, `no_answer`, `answering_again`, `memories_read` and `memories_failed`;
+`no_answer` and `memories_failed` carry a `message`.
+
+### `bridge` and `charger`
+
+```json
+{"version":"0.1.0","ip":"192.168.1.50","rssi":-58,"uptime_s":3600,"free_heap":180000,"restart_reason":1}
+{"connected":true,"responding":true,"model":"DX8","id":166,"firmware":"1.19","memoriesSupported":true}
+```
+
+`charger` has only `connected` and `responding` while none is plugged in.
+
+### `setup`, `memories` and `memory/SLOT`
+
+```json
+{"settings":{"temp_unit":"Celsius","temp_shut_down_C":80.0,"fan_off_delay_min":2,"key_tone":"On","…":"…"}}
+[{"slot":1,"position":0,"name":"LiPo_test","type":"LiPo","builtIn":false}]
+{"slot":1,"position":0,"name":"LiPo_test","type":"LiPo","builtIn":false,
+ "settings":{"cells":"3S","capacity_mAh":5600,"charge_current_A":8.90,"charge_mode":"Normal Balance","full_charge_mV":4200,"…":"…"}}
+```
+
+The names under `settings` depend on the charger and the battery type. They are the ones in `src/core/system.ts` and
+`src/core/fields.ts`.
+
 ## Code
 `main/core` holds what is read and published, in plain C; `tests/esp32.test.ts` runs it on a computer against the web
 editor's fake charger. `main/core/fields_gen.h` is generated from `src/core`: run `npm run esp32:fields` after changing

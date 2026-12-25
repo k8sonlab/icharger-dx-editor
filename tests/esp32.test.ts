@@ -12,6 +12,7 @@ import { batteryType, getDisplayName, getField, parseBak } from '../src/core/bak
 import { DX8 } from '../src/core/chargers.ts';
 import { FIELDS, appliesTo, fieldFor, findOption } from '../src/core/fields.ts';
 import { DX8_SYSTEM, getSystem } from '../src/core/system.ts';
+import { firmwareText } from '../src/core/usb.ts';
 import { FakeCharger } from './fake-charger.ts';
 
 test('the generated tables of the ESP32 bridge match src/core', () => {
@@ -79,6 +80,7 @@ test('the bridge tells the states and alerts of a channel', { skip }, () => with
   await run('attach');
   let { messages } = await run('poll');
   assert.equal(json(messages, 'charger').model, 'DX8');
+  assert.equal(json(messages, 'charger').firmware, firmwareText(1109));
   assert.equal(last(messages, 'ch/1/state'), 'ready');
   assert.deepEqual(json(messages, 'ch/1/alert'), { active: false });
   assert.equal(json(messages, 'ch/1/live').input_V, 11.292);
