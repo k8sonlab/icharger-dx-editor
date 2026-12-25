@@ -34,7 +34,8 @@ To build it yourself, with [ESP-IDF](https://docs.espressif.com/projects/esp-idf
 ## Setup
 1. Without settings the bridge opens the Wi-Fi network `icharger-bridge-xxxx`, password `icharger-setup`.
 2. Join it and open <http://192.168.4.1>.
-3. Enter your Wi-Fi (2.4 GHz), the MQTT server, the topic prefix and a password for this page. Save.
+3. Enter your Wi-Fi (2.4 GHz), the MQTT server, the topic prefix and a password for this page. Save. The time server is
+   `pool.ntp.org` unless you give your own.
 
 The page is then at the address your router gives the bridge (also in the `bridge` topic), user `admin`. When the Wi-Fi
 cannot be joined for a minute, the setup network opens again. Holding **BOOT** for five seconds erases all settings.
@@ -68,6 +69,9 @@ read off a charger, the rest from the order of the table in the DX8 manual, whic
 
 The `text` of an error is the DX8 manual's message for the code's high byte (1280 is number 5, `Low battery voltage`).
 Only that one has been seen; a number the manual does not list comes without `text`.
+
+`live` and `events` carry `time`, in milliseconds since 1970, once the clock has been set from the time server. Until
+then they have none.
 
 Events that happen while the server cannot be reached are kept (the last 32) and sent afterwards. `cmd/` is reserved for
 commands; nothing listens there yet.

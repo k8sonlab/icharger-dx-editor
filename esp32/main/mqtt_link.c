@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include <sys/time.h>
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "mqtt_client.h"
@@ -61,13 +61,16 @@ void mqtt_start(void) {
 
 bool mqtt_connected(void) { return connected; }
 
-/** Events carry the time, once the clock is set: they can be sent late. */
+/** Events and live values carry the time in milliseconds since 1970, once the clock is set. */
 static char *stamped(const char *payload) {
   size_t n = strlen(payload), size = n + 32;
   char *out = malloc(size);
   if (!out) return NULL;
-  time_t now = time(NULL);
-  if (n > 1 && now > 1700000000) snprintf(out, size, "%.*s,\"time\":%lld}", (int)(n - 1), payload, (long long)now);
+  struct timeval now;
+  gettimeofday(&now, NULL);
+  if (n > 1 && now.tv_sec > 1700000000) {
+    snprintf(out, size, "%.*s,\"time\":%lld}", (int)(n - 1), payload, (long long)now.tv_sec * 1000 + now.tv_usec / 1000);
+  }
   else snprintf(out, size, "%s", payload);
   return out;
 }
@@ -97,8 +100,10 @@ void mqtt_send(void *unused, const char *topic, const char *payload, bool retain
       waiting_count--;
     }
     waiting[waiting_count++] = event;
-  } else if (connected) {
-    send_now(topic, payload, 0, false);
+  } else if (connected) { // live values
+    char *live = stamped(payload);
+    if (live) send_now(topic, live, 0, false);
+    free(live);
   }
 }
 

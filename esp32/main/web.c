@@ -90,6 +90,7 @@ static esp_err_t page(httpd_req_t *req) {
   input(req, "MQTT user", "muser", "text", config.mqtt_user, "");
   input(req, "MQTT password", "mpass", "password", "", config.mqtt_password[0] ? "unchanged" : "");
   input(req, "Topic prefix", "prefix", "text", config.mqtt_prefix, "icharger");
+  input(req, "Time server (NTP), name or address", "ntp", "text", config.ntp_server, "pool.ntp.org");
   chunk(req, "<label>CA certificate, only for a server with a private one (PEM)<textarea name=ca rows=4>");
   escaped(req, config.mqtt_ca);
   chunk(req, "</textarea></label>");
@@ -168,6 +169,7 @@ static esp_err_t save(httpd_req_t *req) {
   TEXT("uri", mqtt_uri)
   TEXT("muser", mqtt_user)
   TEXT("prefix", mqtt_prefix)
+  TEXT("ntp", ntp_server)
   TEXT("ca", mqtt_ca)
   SECRET("wpass", wifi_password)
   SECRET("mpass", mqtt_password)
@@ -179,6 +181,7 @@ static esp_err_t save(httpd_req_t *req) {
   next->poll_seconds = form_value(body, "poll", number, sizeof number) ? atoi(number) : 0;
   next->auto_read = form_value(body, "auto", number, sizeof number);
   size_t prefix = strlen(next->mqtt_prefix);
+  if (!next->ntp_server[0]) strcpy(next->ntp_server, "pool.ntp.org");
   if (!problem && !next->wifi_ssid[0]) problem = "Give the Wi-Fi name";
   if (!problem && strncmp(next->mqtt_uri, "mqtt://", 7) && strncmp(next->mqtt_uri, "mqtts://", 8)) problem = "The server starts with mqtt:// or mqtts://";
   if (!problem && (!prefix || next->mqtt_prefix[prefix - 1] == '/' || strpbrk(next->mqtt_prefix, "+#"))) problem = "The prefix may not be empty, end in / or hold + or #";

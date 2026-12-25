@@ -113,7 +113,7 @@ void app_main(void) {
   ESP_ERROR_CHECK(err);
   config_load();
   wifi_start();
-  esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+  esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(config.ntp_server);
   esp_netif_sntp_init(&sntp);
   mqtt_start();
   usb_start();
