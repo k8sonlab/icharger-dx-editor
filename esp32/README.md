@@ -89,7 +89,7 @@ once the clock is set.
 {"state":"charging","status":7,"error":0,"question":0,"control_status":3,"control":"O.CC",
  "current_A":2.50,"output_V":11.736,"input_V":24.100,"power_W":29.34,"capacity_mAh":412,"time_s":57,
  "internal_C":29.4,"external_C":0.0,"balancing":false,"cycles":0,"pack_mOhm":0.0,"line_mOhm":0.0,
- "cells_V":[3.912,3.908,3.916],"cells_mOhm":[2.1,2.2,2.3],"time":1798186200123}
+ "cells":3,"cells_V":[3.912,3.908,3.916],"cells_mOhm":[2.1,2.2,2.3],"time":1798186200123}
 ```
 
 | Field | Meaning |
@@ -104,7 +104,8 @@ once the clock is set.
 | `internal_C`, `external_C` | temperatures of the charger and of the probe |
 | `balancing` | true when any cell is balancing |
 | `pack_mOhm`, `line_mOhm`, `cells_mOhm` | internal resistance; 0 where not measured |
-| `cells_V` | one per connected cell; empty without a balance lead |
+| `cells` | number of cells read on the balance port; 0 without a balance lead |
+| `cells_V` | their voltages |
 
 ### `ch/N/state` and `ch/N/alert`
 `state` is the bare word, such as `charging`. `alert` is one of:

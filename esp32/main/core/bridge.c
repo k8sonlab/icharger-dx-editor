@@ -216,6 +216,7 @@ static void live_topic(chg_bridge_t *b, int n, int state, const chg_status_t *s)
   json_int(&j, "cycles", s->cycles);
   json_num(&j, "pack_mOhm", s->pack_mohm, 1);
   json_num(&j, "line_mOhm", s->line_mohm, 1);
+  json_int(&j, "cells", s->cell_count); // as read on the balance port: 0 without one
   json_open(&j, "cells_V", '[');
   for (int i = 0; i < s->cell_count; i++) json_num(&j, NULL, s->cells_mv[i] / 1000.0, 3);
   json_close(&j, ']');
