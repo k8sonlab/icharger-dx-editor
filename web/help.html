@@ -64,6 +64,7 @@
       <li>Copy the new file to the SD card, then choose <strong>Load Configuration from SD card</strong> on the charger.</li>
       <li>Check the changed memories on the charger before you connect a battery.</li>
     </ol>
+    <p>Everything else, such as export, import, converting, closing the file (or disconnecting over USB), this help page and the light or dark theme, is under <strong>Menu</strong> at the top right.</p>
     <p>Loading a file replaces all of the charger&rsquo;s memories and settings, except its calibration. Make a fresh backup before you edit, so that you do not lose changes made on the charger since the last one.</p>
     <p>On a DX8, DX12 or DX6 file, the <strong>Charger setup</strong> tab changes temperature, fans, power limits, sounds, screen and other settings. <strong>Export JSON</strong> saves your settings in a readable file, and <strong>Import JSON</strong> applies such a file to an open backup.</p>
   </section>
@@ -89,6 +90,7 @@
       <li>Press <strong>Read the memories</strong> to edit them. Leave the charger&rsquo;s screen and buttons alone until this is done. It can be done while a channel runs on a DX8 or DX12 with firmware 1.19, although on a DX12 that has not been tried.</li>
     </ol>
     <p>To change something, edit it and press <strong>Review and write</strong>. Both channels must be ready. The page offers a backup first, then reads back what it wrote. <strong>Undo last write</strong> works until you close the page. You can add, edit, move and delete your own memories. Built-in memories cannot be changed over USB.</p>
+    <p>The editor stays blank when another site shows it inside its own page. Open it in its own tab.</p>
     <p><strong>Save USB backup</strong> stores what was read. It opens in the editor again, but it is not a <code>.bak</code> and cannot be restored yet. To have something you can restore, also make a backup to the SD card.</p>
   </section>
 
@@ -97,12 +99,14 @@
     <p>The <strong>Live</strong> tab shows both channels about once a second. It can:</p>
     <ul>
       <li><strong>Start</strong> a charge, storage or discharge with a lithium memory. Read the memories first. The memory needs a fixed number of cells that fits the measured voltage. With Cells on Auto, connect a balance lead: the page counts the cells from it, checks that they add up to the measured voltage and asks you to confirm the number.</li>
-      <li>Show the charger&rsquo;s own numbers next to the state, such as <em>status 7, control 2</em>. Status says what it is doing. Control says what limits the current (the screen&rsquo;s O.CC, O.CV, I.CC and so on), but which number means which is not known yet. If you note what the screen shows with a number, please report it; the USB debug log records each change.</li>
+      <li>While current flows, show what limits it, as on the charger&rsquo;s screen, such as <em>O.CC</em> (holding the output current), <em>B.CV</em> (holding the cell voltage) or <em>C.CP</em> (at the charger&rsquo;s power limit). A status or limit that the page does not know shows as a number. Please report it with what the screen says, also when a name differs from the screen; the USB debug log records each number.</li>
+      <li>When a program ends with an error, show the message from the DX8 manual with the charger&rsquo;s code. Check the charger&rsquo;s screen: only the low-battery-voltage message has been compared with a charger.</li>
       <li><strong>Stop</strong> a channel. <strong>Clear results</strong> then makes it ready again.</li>
       <li>Answer a question that the charger asks. Read the question on the charger&rsquo;s screen if the page only shows its number.</li>
     </ul>
-    <p>While a channel charges or discharges, the tab draws graphs of its voltage, current, capacity and, with a balance lead, the difference between the cells. They start when this page first reads the run, so parts of a run before you connected are missing. After a dropped connection, connect again and the graph goes on, with a gap. The <strong>Live graph</strong> box on each channel shows or hides its graph, also during a run; a hidden graph goes on being recorded. <strong>Cell details</strong>, below the graph, opens one chart with the cells added on top of each other. Below it, a row of dots for each cell shows one dot a minute, large where the charger reported the cell as balancing; this has not been tried on a charger, so compare it with the charger&rsquo;s screen. <strong>Save as CSV</strong> keeps the values: they are lost when you close or reload the page, and the next run on a channel replaces them. Logs that the charger saved to its SD card cannot be opened here yet.</p>
-    <p><strong>Change amps (being tried, not on the normal page yet).</strong> With <code>?amps</code> at the end of the address, a charge that you started from this page shows a <strong>Change amps</strong> box. It goes no higher than the charge current saved in the memory, and changes nothing unless the charger reports the limits that the page expects. It has not been tried on a charger, so start by lowering the current on a small pack.</p>
+    <p>With a balance lead, a table lists the voltage and resistance of each cell. A filled dot means that the charger reports the cell as balancing right now. This matched the screen of a DX12 with a 3S LiPo.</p>
+    <p>While a channel charges or discharges, the tab draws graphs of its voltage, current, capacity and, with a balance lead, the difference between the cells. They start when this page first reads the run, so parts of a run before you connected are missing. After a dropped connection, connect again and the graph goes on, with a gap. The <strong>Live graph</strong> box on each channel shows or hides its graph, also during a run; a hidden graph goes on being recorded. <strong>Cell details</strong>, below the graph, opens one chart with the cells added on top of each other. Below it, a row of dots for each cell shows one dot a minute, large where the charger reported the cell as balancing. <strong>Save as CSV</strong> keeps the values: they are lost when you close or reload the page, and the next run on a channel replaces them. Logs that the charger saved to its SD card cannot be opened here yet.</p>
+    <p><strong>Change amps (being tried, not on the normal page yet).</strong> With <code>?amps</code> at the end of the address, a charge or discharge that you started from this page shows a box to change its current, and for a discharge the voltage it ends at. It goes no higher than the current saved in the memory, a discharge no lower than the voltage saved there, and nothing is changed unless the charger reports the limits that the page expects. It has not been tried on a charger, so start by lowering the current on a small pack.</p>
     <p class="care">Stay at the charger and never leave a battery unattended. Stop on this page works only while it is connected, so be ready to use the charger&rsquo;s own button.</p>
     <p>Starting and stopping has been tried with 1S LiPo batteries only, not with larger packs or a balance lead.</p>
   </section>
@@ -130,7 +134,8 @@
 
   <section id="privacy">
     <h2>Your data</h2>
-    <p>Files are read and changed in your browser and are never uploaded. The page&rsquo;s security policy blocks it from sending data. When you open a backup file that holds the charger&rsquo;s serial number, it is shown at the top of the page, so cover it in a screenshot you share. The serial number is not kept when you use USB.</p>
+    <p>Files are read and changed in your browser and are never uploaded. When you open a backup file that holds the charger&rsquo;s serial number, it is shown at the top of the page, so cover it in a screenshot you share. The serial number is not kept when you use USB.</p>
+    <p>Visits to the published page are counted with <a href="https://www.goatcounter.com/help/privacy" target="_blank" rel="noreferrer">GoatCounter</a>, without cookies. It is told which view you opened (start, memories, charger setup, live or help) with the charger model it shows, the charger model when you open a backup or connect a charger, and the address of the site you came from. It is told nothing else about your file or charger: no memories, settings, file names or serial number. Like any web server it also sees your IP address and browser name. The page runs no script of theirs, and its security policy lets it contact only that counting address besides its own site. If your browser blocks the counter, the editor works the same.</p>
   </section>
 </main>
 <footer>

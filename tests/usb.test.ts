@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ORDER_OFFSET, RECORDS_OFFSET, RECORD_SIZE, getField, listRecords } from '../src/core/bak.ts';
 import { CHARGERS } from '../src/core/chargers.ts';
-import { canClear, follow, stateText, type Seen } from '../src/core/live.ts';
+import { canClear, controlText, errorText, follow, isKnownStatus, stateText, type Seen } from '../src/core/live.ts';
 import { FIELD_BY_KEY, fieldFor } from '../src/core/fields.ts';
 import { isKnownCharger } from '../src/core/review.ts';
 import { getSystem } from '../src/core/system.ts';
@@ -1038,7 +1038,7 @@ async function chargingAt(limits = [50, 4200], change: (f: FakeCharger) => void 
   fake.limits = limits;
   fake.writes.length = 0;
   change(fake);
-  const amps = (over: Partial<ModifyRequest> = {}) => usb.changeChargeCurrent({ channel: 2, from: 0.5, to: 0.2, maxA: 0.5, fullMV: 4200, cells: 1, maxV: 4.4, ...over });
+  const amps = (over: Partial<ModifyRequest> = {}) => usb.changeLimits({ channel: 2, program: 'charge', from: 0.5, to: 0.2, maxA: 0.5, fromMV: 4200, toMV: 4200, floorMV: 3000, ceilingMV: 3800, cells: 1, minV: 0, maxV: 4.4, ...over });
   return { fake, usb, amps };
 }
 
@@ -1105,7 +1105,95 @@ test('USB amps: without the order the old limits are put back', async () => {
   assert.deepEqual([fake.limits, fake.modified], [[50, 4200], 0]);
 });
 
+test('USB amps: says so when the old limits cannot be put back', async () => {
+  const { fake, usb, amps } = await chargingAt();
+  const change = amps();
+  const send = fake.send.bind(fake);
+  let writes = 0;
+  let stopped = false;
+  fake.send = async (q) => {
+    if (q[2] === 0x10 && q[3] === 0x80 && q[4] === 5 && ++writes === 2) {
+      fake.replies.push(Uint8Array.of(4, 0x30, 0x90, 4));
+      return;
+    }
+    await send(q);
+    if (fake.limits[0] === 20 && !stopped) { stopped = true; void usb.stopChannel(2); } // once: the limit stays
+  };
+  await assert.rejects(change, /could not be put back/);
+  assert.equal(fake.modified, 0);
+});
+
+/** A 1S discharge to 3.3 V on CH-2 at 0.45 A, with a memory that allows 0.5 A. */
+async function dischargingAt(limits = [50, 3300]) {
+  const { fake, usb, start } = await startable(() => {}, 10, false);
+  fake.startCurrent = -45;
+  await start({ program: 'discharge', limits: { chargeA: 0, dischargeA: 0.5, maxV: 4.4 } });
+  fake.limits = limits;
+  fake.writes.length = 0;
+  // The fake sets the current to what was written; a discharge reads it as negative.
+  const send = fake.send.bind(fake);
+  fake.send = async (q) => { await send(q); const c = fake.input.get(0x204)!; if (fake.modified && c > 0 && c < 0x8000) fake.input.set(0x204, 0x10000 - c); };
+  const change = (over: Partial<ModifyRequest> = {}) => usb.changeLimits({ channel: 2, program: 'discharge', from: 0.5, to: 0.2, maxA: 0.5, fromMV: 3300, toMV: 3500, floorMV: 3300, ceilingMV: 3800, cells: 1, minV: 2.9, maxV: 4.4, ...over });
+  return { fake, usb, change };
+}
+
+test('USB amps: a discharge gets a new current and end voltage', async () => {
+  const { fake, change } = await dischargingAt();
+  const r = await change();
+  assert.deepEqual([r.followed, r.status.currentA, r.status.run], [true, -0.2, 13]);
+  assert.deepEqual([fake.limits, fake.modified], [[20, 3500], 1]);
+});
+
+test('USB amps: a discharge is not taken below the memory, above its current, or with other registers', async () => {
+  const { fake, change } = await dischargingAt();
+  await assert.rejects(change({ toMV: 3200 }), /3\.3 to 3\.8 V/);
+  await assert.rejects(change({ toMV: 3900 }), /3\.3 to 3\.8 V/);
+  await assert.rejects(change({ to: 0.6 }), /from 0.05 to 0.5 A/);
+  await assert.rejects(change({ program: 'charge', toMV: 3300 }), /is not charging/);
+  assert.deepEqual(fake.writes, []);
+  fake.limits = [50, 4200];
+  await assert.rejects(change(), /not understood/);
+  assert.equal(fake.modified, 0);
+});
+
+test('USB amps: a pack is written in the form it was read, for one cell or all', async () => {
+  for (const [read, written] of [[3300, 3500], [9900, 10500]]) {
+    const { fake, change } = await dischargingAt([50, read!]);
+    fake.input.set(0x206, 11400);
+    await change({ cells: 3, maxV: 13, minV: 8.7 });
+    assert.equal(fake.limits[1], written);
+  }
+});
+
+test('USB amps: a discharge that goes too low is stopped', async () => {
+  const { fake, change } = await dischargingAt();
+  const send = fake.send.bind(fake);
+  fake.send = (q) => { if (fake.modified) fake.input.set(0x206, 2800); return send(q); };
+  await assert.rejects(change(), (e) => e instanceof StartError && e.stopped && /down to 2\.80 V/.test(e.message));
+});
+
 test('USB amps: order 2 is never given by another call', async () => {
   const { usb } = await chargingAt();
   await assert.rejects((usb as unknown as { giveOrder(o: number): Promise<void> }).giveOrder(2), /Refused to write/);
+});
+
+test('live: known control numbers are named, others stay numbers', () => {
+  assert.deepEqual([3, 2, 4].map((n) => controlText(n).split(':')[0]), ['O.CC', 'B.CV', 'C.CP']);
+  assert.equal(controlText(0), '');
+  assert.deepEqual([1, 7].map((n) => controlText(n).split(':')[0]), ['O.CV', 'I.CC']);
+  assert.equal(controlText(13), 'control 13');
+});
+
+test('live: an error code gets the manual message of its high byte', () => {
+  assert.equal(errorText(1280), 'Low battery voltage');
+  assert.equal(errorText((21 << 8) | 3), 'Balance port connection error');
+  assert.equal(errorText(14 << 8), '');
+});
+
+test('live: every status with a name is known, others are not', () => {
+  const c = { run: 0, currentA: 0, question: 0 } as Parameters<typeof stateText>[1];
+  for (let run = 0; run < 64; run++) {
+    const named = !stateText({ state: 'running', since: 0, at: 0 }, { ...c, run }).startsWith('Status ');
+    if (run > 1) assert.equal(isKnownStatus(run), named || run === 40, `status ${run}`); // 40 is told apart by follow()
+  }
 });

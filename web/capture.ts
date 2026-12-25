@@ -1,5 +1,6 @@
 // The page for sending in what an unknown charger answers: capture.html.
 
+import './frame.ts'; // first, so that nothing else runs in a frame
 import { captureCharger, capturedNames, type Capture } from '../src/core/capture.ts';
 import { UsbCharger, firmwareText } from '../src/core/usb.ts';
 import { openCharger, usbSupported } from './hid.ts';

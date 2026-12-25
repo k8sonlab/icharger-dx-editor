@@ -33,7 +33,7 @@ The match with the `.bak` was checked by content (known defaults, input sources,
 comparing a `.bak` and a USB read of the same charger at the same time. The file header, 0x0000 to 0x01FF, was not
 found over USB, so a USB backup is not a complete `.bak`.
 
-Live values, by register offset: 0-1 run time (ms), 2-3 power (10 mW, signed), 27-34 balancing (a byte for each cell, cell 1 in the low byte of 27, as Data Explorer reads it; not seen yet), 53 cycles, 54 control status (what limits the channel, listed in the X8 manual's appendix. The owner read 2 B.CV, 3 O.CC and 4 C.CP off the screen, and 0 shows nothing; the ESP32 bridge takes 1 and 5-12 from the order of the DX8 manual's table, which the owner takes as right. The page shows the number and logs its changes), 35-50 resistance of each cell, 51 of all cells and 52 of the wires (0.1 mOhm; assumed,
+Live values, by register offset: 0-1 run time (ms), 2-3 power (10 mW, signed), 27-34 balancing (a byte for each cell, cell 1 in the low byte of 27, as Data Explorer reads it; the owner saw the page match the screen of a DX12 with a 3S LiPo on 2026-12-24, as did the cell voltages and resistances), 53 cycles, 54 control status (what limits the current: O.CC, O.CV, I.CC and so on, neither the manuals nor Junsi's protocol document gives the numbers; they follow the DX8 manual's table "Status Indication of Channel Control", left column and then right. Read off the screen by the owner, 2026-12-24: 0 = nothing shown, 2 = B.CV, 3 = O.CC, 4 = C.CP. Taken from the manual's order only, not seen on a charger: 1 = O.CV, 5 = C.TP, 6 = I.CV, 7 = I.CC, 8 = I.CP, 9 = O.AP, 10 = O.BV, 11 = O.BC, 12 = O.PC. The owner said to take the order as right, so the page names them like the others; the debug log records the numbers), 35-50 resistance of each cell, 51 of all cells and 52 of the wires (0.1 mOhm; assumed,
 not compared with the screen yet), 4 current (10 mA, signed), 5 input and 6 output voltage (mV), 7-8 capacity (mAh),
 9 internal and 10 external temperature (0.1 C), 11-26 cell voltages (mV; 0x8000 for cells the model does not have, so a DX8 uses 8 and a DX12 12), 55 run status (0 = ready), 56 error.
 0x8000 means "no value". Cell voltages have not been read from a pack with a balance lead yet; the current's scale was checked with a charge (see Stopping a channel).
@@ -51,7 +51,7 @@ charger alone, and checks that both channels are still ready before each selecti
 - Reading writes only 0x8001, the memory selection. It is put back afterwards.
 - `mayWrite()` lists every register and value that can be written: the memory selection, the 96 registers of the
   selected memory, the 33 of the memory list, the 90 of the charger setup, the order lock, the program (0 to 2) and channel selection, the two limits at 0x8005, and orders 0 (stop), 1 (run), 2 (modify), 3, 4, 5, 8 (yes) and 9 (no).
-  Order 1 is refused outside `startChannel()`, order 2 outside `changeChargeCurrent()`, and order 8 outside `answerQuestion()`.
+  Order 1 is refused outside `startChannel()`, order 2 outside `changeLimits()`, and order 8 outside `answerQuestion()`.
 - Writing needs a firmware listed under `usb.write` in the charger's profile.
 - A pull is refused unless both channels are ready and without current. After connecting to a charger that is in use, the person can
   have them read all the same (`usb.readRunning`). Tried by the owner on one DX8 (firmware 1.19, 2026-12-24) during a charge, after which the other
@@ -129,7 +129,7 @@ Run status, as seen on one DX12 (firmware 1.19, 2026-12-23) with a 1S LiPo on ea
 | 17 | balance only (named by the owner, 2026-12-24) |
 | 41 | ended by an error, which waits on the screen; a stop dismisses it |
 
-The error code (register 56) stays after that, also during the next run, so only status 41 tells of an error. Started without a
+The error code (register 56) stays after that, also during the next run, so only status 41 tells of an error. Its high byte seems to be the number in the DX8 manual's "Error Messages" (02XX to 32XX; 1280 = 05XX, low battery voltage, seen with no battery). The page shows that message with the code. Only 05XX has been seen on a charger. Started without a
 battery, the code is 1280.
 
 The first stop ends the current within a second, only on the selected channel, and leaves the results (status 1). A second
@@ -162,14 +162,15 @@ In a start, 0x8001 is the slot, not the place in the list: with number 1 a DX12 
 which was at position 2, as its run counter shows. A DX8 (firmware 1.19, same day, once, no battery) did the same: slot 1
 ran, which was at position 12. This is `usb.startBy`; for a model without it, only a memory where both are the same can be started.
 
-### Changing the current of a charge (not tried on a charger)
+### Changing the limits of a charge or discharge (not tried on a charger)
 Junsi's later document (4010 Duo, 2019-09-11) calls order 2 "Modify the limited current and voltage parameters when
-running", with "Limit current" at 0x8005 and "Limit voltage" at 0x8006, without units. `changeChargeCurrent()` selects the
+running", with "Limit current" at 0x8005 and "Limit voltage" at 0x8006, without units. `changeLimits()` selects the
 channel, reads both registers and goes on only when the first is the expected current in 10 mA or in mA and the second the
-memory's full voltage in mV, per cell or for the pack. It writes the new current with the voltage as read, gives order 2 and
+memory's voltage in mV (full charge, or for a discharge the end voltage), per cell or for the pack. It writes the new
+current, and the voltage in the form it was read (changed only for a discharge, never below the memory's), gives order 2 and
 watches the current for 12 seconds. A current above both the old and the new limit, or anything else `beyond()` refuses,
 stops the channel. What the registers hold is written to the USB debug log. The page offers it only with `?amps` in the
-address, for a charge it started itself. To try: a small pack, lower the amps, and compare with the charger's screen.
+address, for a charge or discharge it started itself. A discharge is also stopped 0.1 V a cell below the lowest voltage of its type. To try: a small pack, lower the amps, and compare with the charger's screen.
 Once it works on a model, record the units here and drop the switch.
 
 ### Questions of the charger

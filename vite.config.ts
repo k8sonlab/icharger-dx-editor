@@ -17,15 +17,19 @@ function appVersion(): string {
   }
 }
 
-// The published page may load its own files and nothing else. connect-src 'none' means the browser
-// itself blocks any attempt to send data, which backs up the "never uploaded" promise.
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'";
+// The published page may load its own files, plus the visit counter's image on the pages that count (web/count.ts).
+// connect-src 'none' and form-action 'none' stay, which backs up the "files are never uploaded" promise.
+const csp = (images: string) => `default-src 'none'; script-src 'self'; style-src 'self'; img-src ${images}; connect-src 'none'; form-action 'none'; base-uri 'none'`;
+const COUNTER = 'https://k8sonlab.goatcounter.com/count';
 
 export default defineConfig({
   plugins: [{
     name: 'csp',
     apply: 'build',
-    transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP }, injectTo: 'head-prepend' }],
+    transformIndexHtml: (_html, { path }) => {
+      const content = csp(path.endsWith('capture.html') ? "'self'" : `'self' ${COUNTER}`);
+      return [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content }, injectTo: 'head-prepend' }];
+    },
   }],
   root: 'web',
   base: './', // relative URLs, so the build works at any path (GitHub Pages, a sub-path, a container)
