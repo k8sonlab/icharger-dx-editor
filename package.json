@@ -16,7 +16,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "docs:fields": "node scripts/fields-csv.ts > docs/fields.csv"
+    "docs:fields": "node scripts/fields-csv.ts > docs/fields.csv",
+    "esp32:fields": "node scripts/esp32-fields.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
